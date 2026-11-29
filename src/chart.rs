@@ -2284,6 +2284,9 @@ where
                     let plot_area_tree = &scene_tree.children[6];
                     let bars_tag =
                         tree::Tag::of::<plot_area::bars::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
+                    let waterfall_tag = tree::Tag::of::<
+                        plot_area::waterfall::State<<Renderer as crate::core::text::Renderer>::Paragraph>,
+                    >();
                     let pie_tag =
                         tree::Tag::of::<plot_area::pie::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
                     let treemap_tag = tree::Tag::of::<
@@ -2312,6 +2315,22 @@ where
                                         return;
                                     }
                                 }
+                            }
+                        } else if mark_tree.tag == waterfall_tag {
+                            let state = mark_tree.state.downcast_ref::<
+                                plot_area::waterfall::State<<Renderer as crate::core::text::Renderer>::Paragraph>,
+                            >();
+                            if let Some(index) = state
+                                .rects
+                                .iter()
+                                .position(|rect| rect.width > 0.0 && rect.height > 0.0 && rect.contains(local))
+                            {
+                                shell.publish(on_action(Action::Clicked(crate::Target::Entry {
+                                    mark: mark_idx,
+                                    series: 0,
+                                    index,
+                                })));
+                                return;
                             }
                         } else if mark_tree.tag == pie_tag {
                             let pie_state = mark_tree
@@ -4568,6 +4587,73 @@ mod tests {
         replant_annotation(&old.children[0], &mut still.children[0], false);
         let state = still.children[0].state.downcast_ref::<annotation::State<Paragraph>>();
         assert!(!state.tick.pending_start, "a static chart doesn't replay");
+    }
+
+    #[test]
+    fn clicks_on_waterfall_rectangles_preserve_source_slots() {
+        use crate::core::renderer::{Headless, Settings};
+        use crate::core::{Theme, shell, text};
+        use crate::mark::waterfall::{EntryKind, entry};
+        use iced::futures::executor;
+        type Paragraph = <Renderer as text::Renderer>::Paragraph;
+        let renderer = executor::block_on(Renderer::new(Settings::default(), None)).expect("headless renderer");
+        let data = crate::data(crate::waterfall([
+            entry(10., EntryKind::Total),
+            entry(f64::NAN, EntryKind::Increase),
+            entry(5., EntryKind::Increase),
+            entry(-3., EntryKind::Decrease),
+            entry(12., EntryKind::Total),
+        ]))
+        .animate(false);
+        let mut chart = chart::<Action, Theme>(&data)
+            .width(460)
+            .height(240)
+            .on_action(|action| action);
+        let mut tree = Tree::new(&chart);
+        chart.diff(&mut tree);
+        chart.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(460., 240.)),
+        );
+        let layout = Layout::new(tree.size).move_to((61., 33.));
+        let (scene, scene_tree) = layout.iter(&tree.children).next().unwrap();
+        let (plot, plot_tree) = scene.iter(&scene_tree.children).nth(6).unwrap();
+        let rects = plot_tree.children[0]
+            .state
+            .downcast_ref::<plot_area::waterfall::State<Paragraph>>()
+            .rects
+            .clone();
+        let offset = plot.bounds().position() - Point::ORIGIN;
+        let viewport = Rectangle::with_size(Size::new(700., 400.));
+        for index in [0, 2, 3, 4] {
+            let position = rects[index].center() + offset;
+            let mut bus = shell::Bus::new();
+            for event in [
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
+                chart.update(
+                    &mut tree,
+                    &Event::Mouse(event),
+                    layout,
+                    mouse::Cursor::Available(position),
+                    &renderer,
+                    &mut shell,
+                    &viewport,
+                );
+            }
+            assert!(
+                bus.drain().any(|(action, _)| action
+                    == Action::Clicked(crate::Target::Entry {
+                        mark: 0,
+                        series: 0,
+                        index
+                    })),
+                "waterfall entry {index}"
+            );
+        }
     }
 
     #[test]
