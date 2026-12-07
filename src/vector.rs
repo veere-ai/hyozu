@@ -155,7 +155,7 @@ impl Grid {
         let direction = |p| {
             let [u, v] = self.at(p)?;
             let magnitude = u.hypot(v);
-            (magnitude > 0. && magnitude.is_finite()).then(|| [u / magnitude, v / magnitude])
+            (magnitude > 0. && magnitude.is_finite()).then_some([u / magnitude, v / magnitude])
         };
         let advance = |p: [f64; 2], k: [f64; 2], s: f64| [p[0] + s * k[0], p[1] + s * k[1]];
         let mut p = seed;

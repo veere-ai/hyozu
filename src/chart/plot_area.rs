@@ -1500,7 +1500,6 @@ where
 
     /// Draws the plot area by delegating to each series
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub fn draw<D>(
         &self,
         tree: &crate::core::widget::Tree,

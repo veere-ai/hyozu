@@ -57,7 +57,7 @@ impl Squeeze {
     pub(crate) fn new(start: f64, end: f64) -> Option<Self> {
         let (start, end) = (start.clamp(0.0, 1.0), end.clamp(0.0, 1.0));
         let kept = 1.0 - (end - start);
-        (end > start && kept > 0.0).then(|| Self {
+        (end > start && kept > 0.0).then_some(Self {
             start,
             end,
             scale: (1.0 - Break::GAP) / kept,

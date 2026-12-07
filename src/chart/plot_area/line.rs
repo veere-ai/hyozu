@@ -1020,11 +1020,7 @@ fn is_valid_placement(
     let hits_label = existing_labels
         .iter()
         .any(|existing| crate::geometry::intersect::rects(rect, *existing));
-    if hits_label {
-        return false;
-    }
-
-    true
+    !hits_label
 }
 
 /// Search outward from a starting rect to find a valid placement
