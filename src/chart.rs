@@ -51,7 +51,7 @@ where
     padding: Padding,
     width: Length,
     height: Length,
-    on_action: Option<Box<dyn Fn(Action) -> Message + 'a>>,
+    on_action: Option<Box<dyn Fn(Action) -> Option<Message> + 'a>>,
     design: Option<Cow<'a, Design>>,
     style: StyleFn<'a>,
     kind: Kind<'a, Message, Theme>,
@@ -292,6 +292,13 @@ where
 
     /// Sets the action handler for the chart.
     pub fn on_action(mut self, f: impl Fn(Action) -> Message + 'a) -> Self {
+        self.on_action = Some(Box::new(move |action| Some(f(action))));
+        self
+    }
+
+    /// Sets an action handler that publishes a message only for the
+    /// actions it maps to `Some`, so a caller ignores the rest.
+    pub fn filter_map_action(mut self, f: impl Fn(Action) -> Option<Message> + 'a) -> Self {
         self.on_action = Some(Box::new(f));
         self
     }
@@ -1766,6 +1773,13 @@ fn replant_geo_plane(old_children: &mut [Tree], new_children: &mut [Tree]) {
 /// first redraw that carries an `Instant` and asks for another redraw
 /// while any sweep is still in flight. Gated at the top by the
 /// chart-level `animate` toggle so opted-out charts don't churn.
+/// Publishes `message` when the action handler produced one.
+fn publish<Message>(shell: &mut Shell<'_, Message>, message: Option<Message>) {
+    if let Some(message) = message {
+        shell.publish(message);
+    }
+}
+
 fn advance_mark_animations<Message>(tree: &mut Tree, now: Instant, animate: bool, shell: &mut Shell<'_, Message>) {
     if !animate {
         return;
@@ -2213,7 +2227,7 @@ where
                                 _ => crate::sync::Cursor::IDLE,
                             };
                             if x != group {
-                                shell.publish(on_action(Action::Hovered(x)));
+                                publish(shell, on_action(Action::Hovered(x)));
                             }
                         }
 
@@ -2267,14 +2281,17 @@ where
                     shell.capture_event();
 
                     if let Some(target) = label_hit {
-                        shell.publish(on_action(Action::Clicked(target)));
+                        publish(shell, on_action(Action::Clicked(target)));
                         return;
                     }
 
                     // Use position_in to get plot-area-local coordinates
                     let Some(local) = cursor.position_in(plot_bounds) else {
                         // Released outside plot area — deselect
-                        shell.publish(on_action(Action::Clicked(crate::target::Target::Mark(usize::MAX))));
+                        publish(
+                            shell,
+                            on_action(Action::Clicked(crate::target::Target::Mark(usize::MAX))),
+                        );
                         return;
                     };
 
@@ -2295,7 +2312,7 @@ where
                     let choropleth_tag = tree::Tag::of::<plot_area::choropleth::State>();
 
                     if let Some(target) = find_geo_feature_click(local, plot_area_tree, self.scene.plot_area()) {
-                        shell.publish(on_action(Action::Clicked(target)));
+                        publish(shell, on_action(Action::Clicked(target)));
                         return;
                     }
 
@@ -2307,11 +2324,14 @@ where
                             for (series_idx, rects) in bars_state.series_rects.iter().enumerate() {
                                 for (bar_idx, rect) in rects.iter().enumerate() {
                                     if rect.contains(local) {
-                                        shell.publish(on_action(Action::Clicked(crate::target::Target::Entry {
-                                            mark: mark_idx,
-                                            series: series_idx,
-                                            index: bar_idx,
-                                        })));
+                                        publish(
+                                            shell,
+                                            on_action(Action::Clicked(crate::target::Target::Entry {
+                                                mark: mark_idx,
+                                                series: series_idx,
+                                                index: bar_idx,
+                                            })),
+                                        );
                                         return;
                                     }
                                 }
@@ -2325,11 +2345,14 @@ where
                                 .iter()
                                 .position(|rect| rect.width > 0.0 && rect.height > 0.0 && rect.contains(local))
                             {
-                                shell.publish(on_action(Action::Clicked(crate::Target::Entry {
-                                    mark: mark_idx,
-                                    series: 0,
-                                    index,
-                                })));
+                                publish(
+                                    shell,
+                                    on_action(Action::Clicked(crate::Target::Entry {
+                                        mark: mark_idx,
+                                        series: 0,
+                                        index,
+                                    })),
+                                );
                                 return;
                             }
                         } else if mark_tree.tag == pie_tag {
@@ -2337,11 +2360,14 @@ where
                                 .state
                                 .downcast_ref::<plot_area::pie::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
                             if let Some(slice_idx) = pie_slice_at(local, pie_state) {
-                                shell.publish(on_action(Action::Clicked(crate::target::Target::Entry {
-                                    mark: mark_idx,
-                                    series: 0,
-                                    index: slice_idx,
-                                })));
+                                publish(
+                                    shell,
+                                    on_action(Action::Clicked(crate::target::Target::Entry {
+                                        mark: mark_idx,
+                                        series: 0,
+                                        index: slice_idx,
+                                    })),
+                                );
                                 return;
                             }
                         } else if mark_tree.tag
@@ -2351,11 +2377,14 @@ where
                         {
                             let state = mark_tree.state.downcast_ref::<plot_area::diagram::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
                             if let Some(index) = state.pick(local) {
-                                shell.publish(on_action(Action::Clicked(crate::Target::Entry {
-                                    mark: mark_idx,
-                                    series: 0,
-                                    index,
-                                })));
+                                publish(
+                                    shell,
+                                    on_action(Action::Clicked(crate::Target::Entry {
+                                        mark: mark_idx,
+                                        series: 0,
+                                        index,
+                                    })),
+                                );
                                 return;
                             }
                         } else if mark_tree.tag == treemap_tag {
@@ -2365,11 +2394,14 @@ where
 
                             for (item_idx, rect) in tm_state.item_rects.iter().enumerate() {
                                 if rect.contains(local) {
-                                    shell.publish(on_action(Action::Clicked(crate::target::Target::Entry {
-                                        mark: mark_idx,
-                                        series: 0,
-                                        index: item_idx,
-                                    })));
+                                    publish(
+                                        shell,
+                                        on_action(Action::Clicked(crate::target::Target::Entry {
+                                            mark: mark_idx,
+                                            series: 0,
+                                            index: item_idx,
+                                        })),
+                                    );
                                     return;
                                 }
                             }
@@ -2402,10 +2434,13 @@ where
                                     }
                                 }
                                 if inside && let Some(id) = geo_plane.filtered_ids.get(feat_idx) {
-                                    shell.publish(on_action(Action::Clicked(crate::target::Target::Feature {
-                                        mark: mark_idx,
-                                        id: id.clone(),
-                                    })));
+                                    publish(
+                                        shell,
+                                        on_action(Action::Clicked(crate::target::Target::Feature {
+                                            mark: mark_idx,
+                                            id: id.clone(),
+                                        })),
+                                    );
                                     return;
                                 }
                             }
@@ -2413,7 +2448,10 @@ where
                     }
 
                     // No element hit — report empty click
-                    shell.publish(on_action(Action::Clicked(crate::target::Target::Mark(usize::MAX))));
+                    publish(
+                        shell,
+                        on_action(Action::Clicked(crate::target::Target::Mark(usize::MAX))),
+                    );
                 }
             }
             _ => {}
@@ -2920,7 +2958,7 @@ where
                         Rectangle::new(origin, Size::ZERO).union(&Rectangle::new(to, Size::ZERO)),
                     );
                     if let (Some(region), Some(on_action)) = (region, &self.on_action) {
-                        shell.publish(on_action(Action::Selected(region)));
+                        publish(shell, on_action(Action::Selected(region)));
                     }
                     shell.request_redraw();
                     shell.capture_event();
@@ -2942,7 +2980,7 @@ where
         shell.invalidate_layout();
         shell.request_redraw();
         if let Some(on_action) = &self.on_action {
-            shell.publish(on_action(Action::Viewport(state.zoom.viewport(plot))));
+            publish(shell, on_action(Action::Viewport(state.zoom.viewport(plot))));
         }
     }
 
@@ -3016,7 +3054,7 @@ where
             && group.x().is_some()
             && let Some(on_action) = &self.on_action
         {
-            shell.publish(on_action(Action::Hovered(crate::sync::Cursor::IDLE)));
+            publish(shell, on_action(Action::Hovered(crate::sync::Cursor::IDLE)));
         }
     }
 }
