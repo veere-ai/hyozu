@@ -6,6 +6,24 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 and this project will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 once it stabilizes past 0.x.
 
+## Unreleased
+
+### Added
+
+- **`hyozu::record`** — a `Recorder` renderer and `Recording::new`, which
+  lay out and draw any element built for the recorder once and return its
+  vector primitives in paint order: quads, paths with fill or stroke and
+  their gradients, text as glyph runs with their face and size, and clip
+  pushes and pops. What can't be held as vectors (images, blurred shadows,
+  composites, rounded clips) becomes a typed `Unrecorded` region.
+
+### Changed
+
+- **`Chart` is generic over its renderer.** `chart()`, `donut()`,
+  `hover::Annotation`, the donut centre and `facet::Grid::view_with` take a
+  `Renderer` parameter that defaults to iced's. Explicit turbofish calls
+  name it: `chart::<Message, Theme, Renderer>(data)`.
+
 ## [0.2.0] — 2026-04-14
 
 First substantive release. Hyozu is an iced-based grammar-of-graphics charting

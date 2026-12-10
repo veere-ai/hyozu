@@ -351,7 +351,7 @@ impl App {
 
     fn preview(&self, id: ChartId, interactive: bool, height: iced::Length) -> Element<'_, Message> {
         let render = |panel, chart| {
-            let c = hyozu::chart::<Message, iced::Theme>(chart)
+            let c = hyozu::chart::<Message, iced::Theme, iced::Renderer>(chart)
                 .style(hyozu::chart::transparent)
                 .padding(if interactive { 18 } else { 8 })
                 .height(Fill);
@@ -382,7 +382,7 @@ impl App {
             },
             charts::Preview::Linked(linked) => {
                 let charts = linked.charts.iter().enumerate().map(|(panel, chart)| {
-                    hyozu::chart::<Message, iced::Theme>(chart)
+                    hyozu::chart::<Message, iced::Theme, iced::Renderer>(chart)
                         .style(hyozu::chart::transparent)
                         .padding(12)
                         .height(Fill)
@@ -397,7 +397,7 @@ impl App {
                 // Pan mode zooms, pans and Shift-drag selects; select mode
                 // turns a plain drag into a selection. The zoom window
                 // lives in the chart's widget state either way.
-                let chart = hyozu::chart::<Message, iced::Theme>(&zoom.chart)
+                let chart = hyozu::chart::<Message, iced::Theme, iced::Renderer>(&zoom.chart)
                     .style(hyozu::chart::transparent)
                     .padding(18)
                     .height(Fill)

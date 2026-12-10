@@ -6,11 +6,12 @@ use crate::core::widget::Tree;
 use crate::core::{Point, text};
 use crate::data::Datum;
 use crate::mark::xy::CoordKind;
-use crate::widget::Renderer;
+use crate::widget::renderer::geometry;
 
-type Paragraph = <Renderer as text::Renderer>::Paragraph;
-
-pub(super) fn targets<Message>(plot: &plot_area::PlotArea<'_, Message, Renderer>, tree: &Tree) -> Vec<Point> {
+pub(super) fn targets<Message, Renderer>(plot: &plot_area::PlotArea<'_, Message, Renderer>, tree: &Tree) -> Vec<Point>
+where
+    Renderer: text::Renderer + geometry::Renderer,
+{
     let mut points = Vec::new();
     let mut discrete = Vec::new();
     let mut append = |data: &[Datum], pixels: &[Point]| {
@@ -22,11 +23,11 @@ pub(super) fn targets<Message>(plot: &plot_area::PlotArea<'_, Message, Renderer>
     for (series, child) in plot.series.iter().zip(&tree.children) {
         match series {
             plot_area::Series::Line(mark) => {
-                let state = child.state.downcast_ref::<line::State<Paragraph>>();
+                let state = child.state.downcast_ref::<line::State<Renderer::Paragraph>>();
                 append(&mark.data.points, &state.pixel_points);
             }
             plot_area::Series::Area(mark) => {
-                let state = child.state.downcast_ref::<area::State<Paragraph>>();
+                let state = child.state.downcast_ref::<area::State<Renderer::Paragraph>>();
                 for (series, pixels) in mark.data.series.iter().zip(&state.series_points) {
                     append(&series.points, pixels);
                 }
@@ -36,14 +37,14 @@ pub(super) fn targets<Message>(plot: &plot_area::PlotArea<'_, Message, Renderer>
                 append(&mark.data.points, &state.pixel_points);
             }
             plot_area::Series::Bars(mark) => {
-                let state = child.state.downcast_ref::<bars::State<Paragraph>>();
+                let state = child.state.downcast_ref::<bars::State<Renderer::Paragraph>>();
                 for (series, rects) in mark.data.series.iter().zip(&state.series_rects) {
                     let pixels: Vec<_> = rects.iter().map(|rect| rect.center()).collect();
                     append(&series.points, &pixels);
                 }
             }
             plot_area::Series::Pie(_) => {
-                let st = child.state.downcast_ref::<plot_area::pie::State<Paragraph>>();
+                let st = child.state.downcast_ref::<plot_area::pie::State<Renderer::Paragraph>>();
                 let r = st.inner_radius.midpoint(st.outer_radius);
                 discrete.extend(st.slice_angles.iter().filter(|(a, b)| a != b).map(|(a, b)| {
                     let angle = a.midpoint(*b);
@@ -51,7 +52,9 @@ pub(super) fn targets<Message>(plot: &plot_area::PlotArea<'_, Message, Renderer>
                 }));
             }
             plot_area::Series::Diagram(mark) if !mark.data.cartesian && !mark.data.smooth_faces => {
-                let st = child.state.downcast_ref::<plot_area::diagram::State<Paragraph>>();
+                let st = child
+                    .state
+                    .downcast_ref::<plot_area::diagram::State<Renderer::Paragraph>>();
                 discrete.extend(st.category_targets(mark.data.entries().len()));
             }
             _ => {}

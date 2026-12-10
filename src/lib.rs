@@ -20,6 +20,7 @@ pub mod parts;
 pub mod pattern;
 pub mod polar;
 pub mod props;
+pub mod record;
 pub mod scale;
 pub mod sparkline;
 pub mod spatial;

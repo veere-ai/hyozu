@@ -184,7 +184,8 @@ pub struct Group {
     pub entries: Vec<crate::data::tooltip::TooltipEntry>,
 }
 
-pub(crate) type GroupFn<'a, Message, Theme> = Box<dyn Fn(&Group) -> Annotation<'a, Message, Theme> + 'a>;
+pub(crate) type GroupFn<'a, Message, Theme, Renderer> =
+    Box<dyn Fn(&Group) -> Annotation<'a, Message, Theme, Renderer> + 'a>;
 
 /// Where the annotation positions itself relative to its anchor.
 ///
@@ -213,8 +214,8 @@ pub enum Position {
 /// builder methods.
 ///
 /// [`Element`]: crate::core::Element
-pub struct Annotation<'a, Message, Theme = crate::core::Theme> {
-    pub(crate) content: crate::core::Element<'a, Message, Theme, crate::widget::Renderer>,
+pub struct Annotation<'a, Message, Theme = crate::core::Theme, Renderer = crate::widget::Renderer> {
+    pub(crate) content: crate::core::Element<'a, Message, Theme, Renderer>,
     pub(crate) position: Position,
     pub(crate) transparent: bool,
     pub(crate) padding: crate::core::Padding,
@@ -222,14 +223,14 @@ pub struct Annotation<'a, Message, Theme = crate::core::Theme> {
     pub(crate) snap_within_viewport: bool,
 }
 
-impl<'a, Message, Theme> Annotation<'a, Message, Theme> {
+impl<'a, Message, Theme, Renderer> Annotation<'a, Message, Theme, Renderer> {
     /// Wraps `content` in an annotation with default chrome
     /// (cursor-following, 8px padding, 8px gap, viewport-snapped).
-    pub fn new(content: impl crate::core::Widget<Message, Theme, crate::widget::Renderer> + 'a) -> Self {
+    pub fn new(content: impl crate::core::Widget<Message, Theme, Renderer> + 'a) -> Self {
         Self::with_element(crate::widget::Widget::boxed(content))
     }
 
-    fn with_element(content: crate::core::Element<'a, Message, Theme, crate::widget::Renderer>) -> Self {
+    fn with_element(content: crate::core::Element<'a, Message, Theme, Renderer>) -> Self {
         Self {
             content,
             position: Position::default(),
@@ -276,10 +277,10 @@ impl<'a, Message, Theme> Annotation<'a, Message, Theme> {
     }
 }
 
-impl<'a, Message, Theme> From<crate::core::Element<'a, Message, Theme, crate::widget::Renderer>>
-    for Annotation<'a, Message, Theme>
+impl<'a, Message, Theme, Renderer> From<crate::core::Element<'a, Message, Theme, Renderer>>
+    for Annotation<'a, Message, Theme, Renderer>
 {
-    fn from(element: crate::core::Element<'a, Message, Theme, crate::widget::Renderer>) -> Self {
+    fn from(element: crate::core::Element<'a, Message, Theme, Renderer>) -> Self {
         Annotation::with_element(element)
     }
 }
@@ -292,7 +293,8 @@ impl<'a, Message, Theme> From<crate::core::Element<'a, Message, Theme, crate::wi
 /// the chart's widget-tree state, not in the user's `&'a Data`
 /// borrow. Closure callers `.to_string()` any short-lived strings
 /// they want to embed in their owned [`Annotation`].
-pub(crate) type HoverFn<'a, Message, Theme> = Box<dyn for<'b> Fn(&Entry<'b>) -> Annotation<'a, Message, Theme> + 'a>;
+pub(crate) type HoverFn<'a, Message, Theme, Renderer> =
+    Box<dyn for<'b> Fn(&Entry<'b>) -> Annotation<'a, Message, Theme, Renderer> + 'a>;
 
 #[cfg(test)]
 mod tests {

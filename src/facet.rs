@@ -376,22 +376,23 @@ impl Grid {
 
     /// Each panel uses the caller's ordinary chart widget and event mapping.
     /// `render` receives the panel index, as used by [`Self::panel_mut`].
-    pub fn view_with<'a, M: 'a, T>(
+    pub fn view_with<'a, M: 'a, T, R>(
         &'a self,
-        mut render: impl FnMut(usize, &'a Data) -> Element<'a, M, T, crate::widget::Renderer>,
-    ) -> Element<'a, M, T, crate::widget::Renderer>
+        mut render: impl FnMut(usize, &'a Data) -> Element<'a, M, T, R>,
+    ) -> Element<'a, M, T, R>
     where
         T: crate::widget::text::Catalog + crate::widget::container::Catalog + 'a,
+        R: crate::core::text::Renderer + 'a,
     {
-        type Cell<'a, M, T> = Element<'a, M, T, crate::widget::Renderer>;
+        type Cell<'a, M, T, R> = Element<'a, M, T, R>;
         let label_text = |label: &'a str| crate::widget::text::<T>(label).size(12);
-        let strip = |label: &'a str| -> Cell<'a, M, T> {
+        let strip = |label: &'a str| -> Cell<'a, M, T, R> {
             crate::widget::container(label_text(label))
                 .center_x(Length::Fill)
                 .padding([2, 4])
                 .boxed()
         };
-        let row_strip = |label: Option<&'a str>, width: f32| -> Cell<'a, M, T> {
+        let row_strip = |label: Option<&'a str>, width: f32| -> Cell<'a, M, T, R> {
             crate::widget::container(label_text(label.unwrap_or_default()))
                 .width(width)
                 .height(Length::Fill)
@@ -407,20 +408,20 @@ impl Grid {
             }
             _ => None,
         };
-        let mut column = Column::<Cell<'a, M, T>>::new().spacing(6);
+        let mut column = Column::<Cell<'a, M, T, R>>::new().spacing(6);
         if let (Strips::Margins { columns, .. }, Some(width)) = (&self.strips, row_width) {
-            let mut header = Row::<Cell<'a, M, T>>::new().spacing(6);
+            let mut header = Row::<Cell<'a, M, T, R>>::new().spacing(6);
             for label in columns {
                 header = header.push(strip(label));
             }
             column = column.push(header.push(crate::widget::space().width(width).boxed()).boxed());
         }
         for (row, cells) in self.slots.chunks(self.columns).enumerate() {
-            let mut line = Row::<Cell<'a, M, T>>::new().spacing(6).height(Length::Fill);
+            let mut line = Row::<Cell<'a, M, T, R>>::new().spacing(6).height(Length::Fill);
             for slot in cells {
                 let cell = match slot.and_then(|index| Some((index, self.panels.get(index)?))) {
                     Some((index, panel)) => match &self.strips {
-                        Strips::Panels(labels) => Column::<Cell<'a, M, T>>::new()
+                        Strips::Panels(labels) => Column::<Cell<'a, M, T, R>>::new()
                             .push(strip(labels.get(index).map_or("", String::as_str)))
                             .push(render(index, panel))
                             .width(Length::Fill)

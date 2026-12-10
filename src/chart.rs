@@ -25,7 +25,7 @@ use crate::core::{
     overlay, touch, window,
 };
 use crate::data::tooltip::TooltipEntry;
-use crate::widget::Renderer;
+use crate::widget::renderer::geometry;
 
 use crate::{Action, Data, design};
 use scene::Scene;
@@ -42,9 +42,15 @@ const LEGEND_HIT_PADDING: f32 = 2.0;
 /// participate in keyboard focus traversal: arrows move between categories,
 /// Home and End jump to the first and last category, and Escape dismisses
 /// the tooltip. Disable tooltips with [`Data::show_tooltip`].
-pub struct Chart<'a, Message, Design = crate::core::Theme, Theme = crate::core::Theme>
-where
+pub struct Chart<
+    'a,
+    Message,
+    Design = crate::core::Theme,
+    Theme = crate::core::Theme,
+    Renderer = crate::widget::Renderer,
+> where
     Design: design::Design + Clone,
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
     scene: Scene<'a, Message, Renderer>,
     generation: u64,
@@ -54,7 +60,7 @@ where
     on_action: Option<Box<dyn Fn(Action) -> Option<Message> + 'a>>,
     design: Option<Cow<'a, Design>>,
     style: StyleFn<'a>,
-    kind: Kind<'a, Message, Theme>,
+    kind: Kind<'a, Message, Theme, Renderer>,
     /// Mirror of [`Data::animate`] captured at construction. Gates the
     /// animation tick and the data-change snapshot so opted-out charts
     /// don't keep requesting redraws.
@@ -64,8 +70,8 @@ where
     /// hovered mark and renders the returned [`hover::Annotation`]
     /// as an overlay above the chart. When unset, the chart falls
     /// back to its built-in canvas-drawn tooltip box.
-    hover_fn: Option<hover::HoverFn<'a, Message, Theme>>,
-    hover_group_fn: Option<hover::GroupFn<'a, Message, Theme>>,
+    hover_fn: Option<hover::HoverFn<'a, Message, Theme, Renderer>>,
+    hover_group_fn: Option<hover::GroupFn<'a, Message, Theme, Renderer>>,
     interaction: Interaction,
     _theme: std::marker::PhantomData<Theme>,
 }
@@ -104,11 +110,11 @@ enum Gesture {
 /// `Kind::Donut(donut::Chart { .. })` so the donut variant can host a
 /// center overlay element without forcing every chart to pay for it.
 #[non_exhaustive]
-pub enum Kind<'a, Message, Theme> {
+pub enum Kind<'a, Message, Theme, Renderer> {
     /// No variant-specific overlay; the chart renders only its scene.
     Generic,
     /// Donut variant with optional center overlay; see [`donut::Chart`].
-    Donut(donut::Chart<'a, Message, Theme>),
+    Donut(donut::Chart<'a, Message, Theme, Renderer>),
 }
 
 /// Internal state for the chart widget.
@@ -196,9 +202,10 @@ impl Focusable for State {
 ///
 /// The Theme type is inferred from context (e.g., the Element type in your view).
 /// Call `.design()` to use a custom design type separate from your Theme.
-pub fn chart<'a, Message, Theme>(data: &'a Data) -> Chart<'a, Message, Theme, Theme>
+pub fn chart<'a, Message, Theme, Renderer>(data: &'a Data) -> Chart<'a, Message, Theme, Theme, Renderer>
 where
     Theme: design::Design + Clone,
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
     Chart::new(data)
 }
@@ -209,18 +216,20 @@ where
 /// donut-only knobs (`.hole`, `.center`, `.center_inset`) take effect.
 /// The default hole radius is `0.5`; pass `.hole(0.0)` for a full pie
 /// or any other proportion in roughly `0.0..1.0`.
-pub fn donut<'a, Message, Theme>(data: &'a Data) -> Chart<'a, Message, Theme, Theme>
+pub fn donut<'a, Message, Theme, Renderer>(data: &'a Data) -> Chart<'a, Message, Theme, Theme, Renderer>
 where
     Theme: design::Design + Clone,
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
     let mut chart = Chart::new(data);
     chart.kind = Kind::Donut(donut::Chart::new());
     chart
 }
 
-impl<'a, Message, Design, Theme> Chart<'a, Message, Design, Theme>
+impl<'a, Message, Design, Theme, Renderer> Chart<'a, Message, Design, Theme, Renderer>
 where
     Design: design::Design + Clone,
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
     /// Creates a new chart widget from data.
     ///
@@ -271,7 +280,7 @@ where
     pub fn design<D: design::Design + Clone + 'a>(
         self,
         design: impl design::IntoDesign<'a, D>,
-    ) -> Chart<'a, Message, D, Theme> {
+    ) -> Chart<'a, Message, D, Theme, Renderer> {
         Chart {
             scene: self.scene,
             generation: self.generation,
@@ -354,7 +363,7 @@ where
     /// [`Data::tooltip`]: crate::Data::tooltip
     pub fn hover<F>(mut self, f: F) -> Self
     where
-        F: for<'b> Fn(&hover::Entry<'b>) -> hover::Annotation<'a, Message, Theme> + 'a,
+        F: for<'b> Fn(&hover::Entry<'b>) -> hover::Annotation<'a, Message, Theme, Renderer> + 'a,
     {
         self.hover_fn = Some(Box::new(f));
         self.hover_group_fn = None;
@@ -366,10 +375,10 @@ where
     /// The owned or borrowed design also styles this chart. Supplying it here
     /// lets the overlay resolve colors before the first draw, including after
     /// a theme change. The last call to `hover` or `hover_group` takes precedence.
-    pub fn hover_group<D, F>(self, design: D, f: F) -> Chart<'a, Message, D, Theme>
+    pub fn hover_group<D, F>(self, design: D, f: F) -> Chart<'a, Message, D, Theme, Renderer>
     where
         D: design::Design + Clone + 'a,
-        F: Fn(&hover::Group) -> hover::Annotation<'a, Message, Theme> + 'a,
+        F: Fn(&hover::Group) -> hover::Annotation<'a, Message, Theme, Renderer> + 'a,
     {
         let mut chart = self.design(Cow::Owned(design));
         chart.hover_fn = None;
@@ -473,14 +482,17 @@ fn pointer_cursor(event: &Event, cursor: mouse::Cursor) -> mouse::Cursor {
 /// proximity to a projected point). The Cartesian "nearest pixel-x"
 /// snap is the fallback because it accepts any cursor inside its
 /// 30px x-snap threshold and would otherwise swallow precise hits.
-fn find_nearest_hover<Message>(
+fn find_nearest_hover<Message, Renderer>(
     local: Point,
     plot_area_tree: &Tree,
     plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
     domain: &plot_area::Domain,
     content_rect: Rectangle,
     geo_plane: Option<&plot_area::geo::Plane>,
-) -> Option<hover::Geometry> {
+) -> Option<hover::Geometry>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     for (mark_idx, (mark, tree)) in plot_area.series.iter().zip(&plot_area_tree.children).enumerate().rev() {
         if let plot_area::Series::Diagram(_) = mark {
             let state = tree
@@ -495,7 +507,7 @@ fn find_nearest_hover<Message>(
             }
         }
     }
-    if let Some(pie_hover) = find_pie_hover(local, plot_area_tree) {
+    if let Some(pie_hover) = find_pie_hover::<Renderer>(local, plot_area_tree) {
         return Some(pie_hover);
     }
     if let Some(geo_hover) = find_geo_hover(local, plot_area_tree, plot_area) {
@@ -517,13 +529,16 @@ fn find_nearest_hover<Message>(
 /// `(lon, lat)` positions, not cartesian data, so snap-to-x against them
 /// would produce nonsensical hover state. Those bubbles get hit-tested
 /// by [`find_geo_hover`] before this function runs.
-fn find_nearest_cartesian_hover<Message>(
+fn find_nearest_cartesian_hover<Message, Renderer>(
     local: Point,
     plot_area_tree: &Tree,
     plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
     domain: &plot_area::Domain,
     content_rect: Rectangle,
-) -> Option<hover::Geometry> {
+) -> Option<hover::Geometry>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let line_tag = tree::Tag::of::<plot_area::line::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
     let area_tag = tree::Tag::of::<plot_area::area::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
     let xy_tag = tree::Tag::of::<plot_area::xy::State>();
@@ -748,9 +763,9 @@ fn find_nearest_cartesian_hover<Message>(
 /// the point is in the donut hole, outside the outer radius, or in
 /// an inter-slice gap. Shared by the pie hover scan and the pie click
 /// dispatch in `update` so both use the exact same hit region.
-fn pie_slice_at(
+fn pie_slice_at<Paragraph: crate::core::text::Paragraph>(
     local: Point,
-    pie_state: &plot_area::pie::State<<Renderer as crate::core::text::Renderer>::Paragraph>,
+    pie_state: &plot_area::pie::State<Paragraph>,
 ) -> Option<usize> {
     let (cx, cy) = pie_state.center;
     let dx = local.x - cx;
@@ -778,7 +793,10 @@ fn pie_slice_at(
 /// The cursor must lie within `[inner_radius, outer_radius]` of the
 /// pie's center and inside one slice's `[start_angle, end_angle]`
 /// sweep. Returns the first matching slice across pie marks.
-fn find_pie_hover(local: Point, plot_area_tree: &Tree) -> Option<hover::Geometry> {
+fn find_pie_hover<Renderer>(local: Point, plot_area_tree: &Tree) -> Option<hover::Geometry>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let pie_tag = tree::Tag::of::<plot_area::pie::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
 
     for (mark_idx, mark_tree) in plot_area_tree.children.iter().enumerate() {
@@ -803,11 +821,14 @@ fn find_pie_hover(local: Point, plot_area_tree: &Tree) -> Option<hover::Geometry
 /// overlapping bubbles snaps to the one whose interior it penetrates
 /// further. Returns `None` when no geo bubble is in range — the
 /// caller falls through to the cartesian snap-to-x.
-fn find_geo_hover<Message>(
+fn find_geo_hover<Message, Renderer>(
     local: Point,
     plot_area_tree: &Tree,
     plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
-) -> Option<hover::Geometry> {
+) -> Option<hover::Geometry>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let xy_tag = tree::Tag::of::<plot_area::xy::State>();
     let mut best: Option<(usize, usize, f32)> = None;
 
@@ -852,11 +873,14 @@ fn find_geo_hover<Message>(
     best.map(|(mark_idx, point_idx, _)| hover::Geometry::Geographic { mark_idx, point_idx })
 }
 
-fn find_geo_feature_click<Message>(
+fn find_geo_feature_click<Message, Renderer>(
     local: Point,
     plot_area_tree: &Tree,
     plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
-) -> Option<crate::target::Target> {
+) -> Option<crate::target::Target>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let hover::Geometry::Geographic { mark_idx, point_idx } = find_geo_hover(local, plot_area_tree, plot_area)? else {
         return None;
     };
@@ -886,12 +910,15 @@ fn geo_feature_target_for_point(
 /// `&'b mut Chart` inside [`Widget::overlay`], so the inferred
 /// lifetime is the reborrow lifetime, not the chart's `'a` data
 /// borrow. The closure type accepts this via HRTB.
-fn build_hover_entry<'b, Message>(
+fn build_hover_entry<'b, Message, Renderer>(
     geometry: &'b hover::Geometry,
     plot_area: &'b plot_area::PlotArea<'_, Message, Renderer>,
     plot_area_tree: &'b Tree,
     geo_plane: Option<&'b plot_area::geo::Plane>,
-) -> Option<hover::Entry<'b>> {
+) -> Option<hover::Entry<'b>>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     match geometry {
         hover::Geometry::Cartesian { entries, .. } => {
             let (mark_idx, series_idx, point_idx) = *entries.first()?;
@@ -1045,22 +1072,23 @@ fn build_hover_entry<'b, Message>(
 /// paragraphs, button hover state, etc.) survives across frames,
 /// since iced creates a fresh overlay instance each time it asks
 /// the chart for its overlays.
-struct AnnotationOverlay<'a, 'b, Message, Theme> {
-    annotation: hover::Annotation<'a, Message, Theme>,
+struct AnnotationOverlay<'a, 'b, Message, Theme, Renderer> {
+    annotation: hover::Annotation<'a, Message, Theme, Renderer>,
     tree: &'b mut Tree,
     /// Absolute bounds of the annotation box, padding included.
     bounds: Rectangle,
     window: Size,
 }
 
-impl<'a, 'b, Message, Theme> AnnotationOverlay<'a, 'b, Message, Theme>
+impl<'a, 'b, Message, Theme, Renderer> AnnotationOverlay<'a, 'b, Message, Theme, Renderer>
 where
     Theme: design::Design,
+    Renderer: crate::core::Renderer,
 {
     /// Lays out the annotation content and positions its box relative to
     /// the cursor / mark anchor within the `window`.
     fn new(
-        mut annotation: hover::Annotation<'a, Message, Theme>,
+        mut annotation: hover::Annotation<'a, Message, Theme, Renderer>,
         tree: &'b mut Tree,
         renderer: &Renderer,
         cursor: Point,
@@ -1143,9 +1171,11 @@ where
     }
 }
 
-impl<Message, Theme> overlay::Overlay<Message, Theme, Renderer> for AnnotationOverlay<'_, '_, Message, Theme>
+impl<Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer>
+    for AnnotationOverlay<'_, '_, Message, Theme, Renderer>
 where
     Theme: design::Design,
+    Renderer: crate::core::Renderer,
 {
     fn draw(
         &self,
@@ -1154,8 +1184,6 @@ where
         defaults: &crate::core::renderer::Style,
         cursor: mouse::Cursor,
     ) {
-        use crate::core::renderer::Renderer as _;
-
         let bounds = self.bounds;
         let background = theme.background_color();
         let text_pair = theme.text_pair();
@@ -1213,11 +1241,14 @@ where
 /// In practice a chart only carries one choropleth mark at a time, so
 /// the first match wins; the loop is structured to accommodate future
 /// multi-choropleth layers without ordering surprises.
-fn find_choropleth_hover<Message>(
+fn find_choropleth_hover<Message, Renderer>(
     local: Point,
     plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
     geo_plane: &plot_area::geo::Plane,
-) -> Option<hover::Geometry> {
+) -> Option<hover::Geometry>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     for (mark_idx, series) in plot_area.series.iter().enumerate() {
         let plot_area::Series::Choropleth(c) = series else {
             continue;
@@ -1246,7 +1277,10 @@ fn choropleth_feature_has_hover_value(
 /// whichever per-mark `State` the tree node carries, or `None` when
 /// the mark type doesn't host a tick. Tag is matched linearly so each
 /// new animated mark adds exactly one branch.
-fn animation_tick_mut(tree: &mut Tree) -> Option<&mut animation::Tick> {
+fn animation_tick_mut<Renderer>(tree: &mut Tree) -> Option<&mut animation::Tick>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let tag = tree.tag;
     if tag == tree::Tag::of::<plot_area::pie::State<<Renderer as crate::core::text::Renderer>::Paragraph>>() {
         return Some(
@@ -1355,7 +1389,10 @@ fn animation_tick_mut(tree: &mut Tree) -> Option<&mut animation::Tick> {
 /// tree's `previous_angles` and arms the next redraw to interpolate
 /// from there. The caller is responsible for confirming both nodes
 /// carry a `pie::State`.
-fn replant_pie(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_pie<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::pie::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1374,7 +1411,10 @@ fn replant_pie(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// post-rebuild tree's `previous_series_rects` and arms the next
 /// redraw to interpolate from there. The caller is responsible for
 /// confirming both nodes carry a `bars::State`.
-fn replant_bars(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_bars<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::bars::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1393,7 +1433,10 @@ fn replant_bars(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// post-rebuild tree's `previous_rects` and `previous_tops` and arms
 /// the next redraw to interpolate from there. The caller is responsible
 /// for confirming both nodes carry a `waterfall::State`.
-fn replant_waterfall(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_waterfall<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::waterfall::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1413,7 +1456,10 @@ fn replant_waterfall(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// post-rebuild tree's `previous_pixel_points` and arms the next
 /// redraw to interpolate from there. The caller is responsible for
 /// confirming both nodes carry a `line::State`.
-fn replant_line(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_line<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::line::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1433,7 +1479,10 @@ fn replant_line(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// `previous_series_points` and `previous_series_baselines` and arms
 /// the next redraw to interpolate from there. The caller is
 /// responsible for confirming both nodes carry an `area::State`.
-fn replant_area(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_area<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::area::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1470,7 +1519,10 @@ fn replant_xy(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// post-rebuild tree's `previous_cell_colors` and arms the next redraw
 /// to interpolate from there. The caller is responsible for confirming
 /// both nodes carry a `heatmap::State`.
-fn replant_heatmap(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_heatmap<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::heatmap::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1489,7 +1541,10 @@ fn replant_heatmap(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// post-rebuild tree's `previous_item_rects` and arms the next redraw
 /// to interpolate from there. The caller is responsible for confirming
 /// both nodes carry a `treemap::State`.
-fn replant_treemap(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_treemap<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::treemap::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1527,7 +1582,10 @@ fn replant_choropleth(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// post-rebuild tree's `previous_value_angle` and arms the next redraw
 /// to interpolate from there. The caller is responsible for confirming
 /// both nodes carry a `gauge::State`.
-fn replant_gauge(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_gauge<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::gauge::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1547,7 +1605,10 @@ fn replant_gauge(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// `previous_upper_pixel` and arms the next redraw to interpolate from
 /// there. The caller is responsible for confirming both nodes carry a
 /// `band::State`.
-fn replant_band(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_band<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::band::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1600,7 +1661,10 @@ fn replant_violin(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// their entrance plays once per mount and a data change redraws in place
 /// rather than replaying it. The caller confirms both nodes carry a
 /// `diagram::State`.
-fn replant_diagram(old_mark: &Tree, new_mark: &mut Tree) {
+fn replant_diagram<Renderer>(old_mark: &Tree, new_mark: &mut Tree)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old = &old_mark
         .state
         .downcast_ref::<plot_area::diagram::State<<Renderer as crate::core::text::Renderer>::Paragraph>>()
@@ -1617,7 +1681,10 @@ fn replant_diagram(old_mark: &Tree, new_mark: &mut Tree) {
 /// Carries an annotation's anchor onto the rebuilt tree so it glides to
 /// its new placement. One that wasn't placed before fades in again. The
 /// caller confirms both nodes carry an `annotation::State`.
-fn replant_annotation(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
+fn replant_annotation<Renderer>(old_mark: &Tree, new_mark: &mut Tree, animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let old_state = old_mark
         .state
         .downcast_ref::<plot_area::annotation::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -1635,7 +1702,10 @@ fn replant_annotation(old_mark: &Tree, new_mark: &mut Tree, animate: bool) {
 /// Walks old/new plot-area children pairwise and dispatches per-tag
 /// to the matching `replant_<mark>` snapshot helper. A no-op when
 /// either tree lacks a plot area.
-fn replant_mark_animations(old_children: &[Tree], new_children: &mut [Tree], animate: bool) {
+fn replant_mark_animations<Renderer>(old_children: &[Tree], new_children: &mut [Tree], animate: bool)
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let pie_tag = tree::Tag::of::<plot_area::pie::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
     let bars_tag = tree::Tag::of::<plot_area::bars::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
     let waterfall_tag =
@@ -1671,23 +1741,23 @@ fn replant_mark_animations(old_children: &[Tree], new_children: &mut [Tree], ani
 
     for (old_mark, new_mark) in old_plot_area.children.iter().zip(new_plot_area.children.iter_mut()) {
         if old_mark.tag == pie_tag && new_mark.tag == pie_tag {
-            replant_pie(old_mark, new_mark, animate);
+            replant_pie::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
         if old_mark.tag == bars_tag && new_mark.tag == bars_tag {
-            replant_bars(old_mark, new_mark, animate);
+            replant_bars::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
         if old_mark.tag == waterfall_tag && new_mark.tag == waterfall_tag {
-            replant_waterfall(old_mark, new_mark, animate);
+            replant_waterfall::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
         if old_mark.tag == line_tag && new_mark.tag == line_tag {
-            replant_line(old_mark, new_mark, animate);
+            replant_line::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
         if old_mark.tag == area_tag && new_mark.tag == area_tag {
-            replant_area(old_mark, new_mark, animate);
+            replant_area::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
         if old_mark.tag == xy_tag && new_mark.tag == xy_tag {
@@ -1695,11 +1765,11 @@ fn replant_mark_animations(old_children: &[Tree], new_children: &mut [Tree], ani
             continue;
         }
         if old_mark.tag == heatmap_tag && new_mark.tag == heatmap_tag {
-            replant_heatmap(old_mark, new_mark, animate);
+            replant_heatmap::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
         if old_mark.tag == treemap_tag && new_mark.tag == treemap_tag {
-            replant_treemap(old_mark, new_mark, animate);
+            replant_treemap::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
         if old_mark.tag == choropleth_tag && new_mark.tag == choropleth_tag {
@@ -1707,11 +1777,11 @@ fn replant_mark_animations(old_children: &[Tree], new_children: &mut [Tree], ani
             continue;
         }
         if old_mark.tag == gauge_tag && new_mark.tag == gauge_tag {
-            replant_gauge(old_mark, new_mark, animate);
+            replant_gauge::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
         if old_mark.tag == band_tag && new_mark.tag == band_tag {
-            replant_band(old_mark, new_mark, animate);
+            replant_band::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
         if old_mark.tag == boxplot_tag && new_mark.tag == boxplot_tag {
@@ -1723,11 +1793,11 @@ fn replant_mark_animations(old_children: &[Tree], new_children: &mut [Tree], ani
             continue;
         }
         if old_mark.tag == diagram_tag && new_mark.tag == diagram_tag {
-            replant_diagram(old_mark, new_mark);
+            replant_diagram::<Renderer>(old_mark, new_mark);
             continue;
         }
         if old_mark.tag == annotation_tag && new_mark.tag == annotation_tag {
-            replant_annotation(old_mark, new_mark, animate);
+            replant_annotation::<Renderer>(old_mark, new_mark, animate);
             continue;
         }
     }
@@ -1780,7 +1850,14 @@ fn publish<Message>(shell: &mut Shell<'_, Message>, message: Option<Message>) {
     }
 }
 
-fn advance_mark_animations<Message>(tree: &mut Tree, now: Instant, animate: bool, shell: &mut Shell<'_, Message>) {
+fn advance_mark_animations<Message, Renderer>(
+    tree: &mut Tree,
+    now: Instant,
+    animate: bool,
+    shell: &mut Shell<'_, Message>,
+) where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     if !animate {
         return;
     }
@@ -1792,7 +1869,7 @@ fn advance_mark_animations<Message>(tree: &mut Tree, now: Instant, animate: bool
     };
 
     for mark_tree in plot_area_tree.children.iter_mut() {
-        if let Some(tick) = animation_tick_mut(mark_tree) {
+        if let Some(tick) = animation_tick_mut::<Renderer>(mark_tree) {
             tick.advance(now, shell);
         }
     }
@@ -1806,7 +1883,7 @@ fn advance_mark_animations<Message>(tree: &mut Tree, now: Instant, animate: bool
 /// for `Stack`. When pie state isn't ready (no slices yet, or no
 /// `Mark::Pie` in the scene), the center is collapsed to a zero size
 /// so `draw` becomes a no-op.
-fn layout_donut_center<Message, Theme>(
+fn layout_donut_center<Message, Theme, Renderer>(
     padding: Padding,
     plot_area_offset: Point,
     scene_tree: &Tree,
@@ -1814,7 +1891,9 @@ fn layout_donut_center<Message, Theme>(
     placement: donut::Placement,
     center_tree: &mut Tree,
     renderer: &Renderer,
-) {
+) where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let collapse = |center_tree: &mut Tree| {
         center_tree.size = Size::ZERO;
         center_tree.translation = Vector::ZERO;
@@ -1870,10 +1949,12 @@ fn layout_donut_center<Message, Theme>(
     center_tree.translation = Vector::new(origin.x, origin.y);
 }
 
-impl<'a, Message, Design, Theme> Widget<Message, Theme, Renderer> for Chart<'a, Message, Design, Theme>
+impl<'a, Message, Design, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for Chart<'a, Message, Design, Theme, Renderer>
 where
     Design: design::Design + Clone + 'a,
     Theme: design::Design,
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
@@ -1906,7 +1987,7 @@ where
                 new_children.push(center_tree);
             }
             let mut old_children = std::mem::replace(&mut tree.children, new_children);
-            replant_mark_animations(&old_children, &mut tree.children, self.animate);
+            replant_mark_animations::<Renderer>(&old_children, &mut tree.children, self.animate);
             replant_geo_plane(&mut old_children, &mut tree.children);
             return;
         }
@@ -2043,7 +2124,7 @@ where
         // Animation tick — independent of capture / tooltip / action so
         // mark sweeps run regardless of which widgets are listening.
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
-            advance_mark_animations(tree, *now, self.animate, shell);
+            advance_mark_animations::<Message, Renderer>(tree, *now, self.animate, shell);
         }
 
         if shell.is_event_captured() {
@@ -2468,8 +2549,6 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        use crate::core::Renderer as _;
-
         // Get the design to use (explicit or from theme)
         let design: &dyn design::Design = match &self.design {
             Some(d) => d.as_ref(),
@@ -2543,7 +2622,6 @@ where
             && let Some(center_layout) = children_layouts.next()
             && let Some(center_tree) = tree.children.get(1)
         {
-            use crate::core::renderer::Renderer as _;
             renderer.with_layer(layout.bounds(), |renderer| {
                 center
                     .element
@@ -2667,10 +2745,11 @@ where
     }
 }
 
-impl<'a, Message, Design, Theme> Chart<'a, Message, Design, Theme>
+impl<'a, Message, Design, Theme, Renderer> Chart<'a, Message, Design, Theme, Renderer>
 where
     Design: design::Design + Clone + 'a,
     Theme: design::Design,
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
     /// Builds the widget-based hover annotation overlay, if a hover
     /// closure is installed and a mark is hovered.
@@ -2754,10 +2833,11 @@ where
     }
 }
 
-impl<'a, Message, Design, Theme> Chart<'a, Message, Design, Theme>
+impl<'a, Message, Design, Theme, Renderer> Chart<'a, Message, Design, Theme, Renderer>
 where
     Design: design::Design + Clone + 'a,
     Theme: design::Design,
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
     /// Hit-tests the cursor against legend entry rectangles.
     ///
@@ -2826,10 +2906,11 @@ where
     }
 }
 
-impl<'a, Message, Design, Theme> Chart<'a, Message, Design, Theme>
+impl<'a, Message, Design, Theme, Renderer> Chart<'a, Message, Design, Theme, Renderer>
 where
     Design: design::Design + Clone + 'a,
     Theme: design::Design,
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
     /// The data rectangle in window coordinates and its zoomable axes, as
     /// of the last layout. `None` before layout and for charts without a
@@ -3062,19 +3143,21 @@ where
 /// Entries of Cartesian marks whose plotted position falls inside `rect`,
 /// in plot-local pixels: line, area and scatter points by their center,
 /// bars by any overlap. Geo-projected scatter points are skipped.
-fn entries_in<Message>(
+fn entries_in<Message, Renderer>(
     rect: Rectangle,
     plot_area_tree: &Tree,
     plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
-) -> Vec<crate::Target> {
-    type Paragraph = <Renderer as crate::core::text::Renderer>::Paragraph;
+) -> Vec<crate::Target>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let inside = |point: &Point| point.x.is_finite() && point.y.is_finite() && rect.contains(*point);
     let entry = |mark, series, index| crate::Target::Entry { mark, series, index };
     let mut targets = Vec::new();
     for (mark, (series, tree)) in plot_area.series.iter().zip(&plot_area_tree.children).enumerate() {
         match series {
             plot_area::Series::Line(_) => {
-                let state = tree.state.downcast_ref::<plot_area::line::State<Paragraph>>();
+                let state = tree.state.downcast_ref::<plot_area::line::State<Renderer::Paragraph>>();
                 targets.extend(
                     state
                         .pixel_points
@@ -3085,7 +3168,7 @@ fn entries_in<Message>(
                 );
             }
             plot_area::Series::Area(_) => {
-                let state = tree.state.downcast_ref::<plot_area::area::State<Paragraph>>();
+                let state = tree.state.downcast_ref::<plot_area::area::State<Renderer::Paragraph>>();
                 for (s, points) in state.series_points.iter().enumerate() {
                     targets.extend(
                         points
@@ -3108,7 +3191,7 @@ fn entries_in<Message>(
                 );
             }
             plot_area::Series::Bars(_) => {
-                let state = tree.state.downcast_ref::<plot_area::bars::State<Paragraph>>();
+                let state = tree.state.downcast_ref::<plot_area::bars::State<Renderer::Paragraph>>();
                 for (s, rects) in state.series_rects.iter().enumerate() {
                     targets.extend(
                         rects
@@ -3125,12 +3208,18 @@ fn entries_in<Message>(
     targets
 }
 
-impl<Message, Design, Theme> widget::Meta for Chart<'_, Message, Design, Theme> where Design: design::Design + Clone {}
+impl<Message, Design, Theme, Renderer> widget::Meta for Chart<'_, Message, Design, Theme, Renderer>
+where
+    Design: design::Design + Clone,
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
+}
 
 /// Draws the background of a [`Chart`] given its [`Style`] and its `bounds`.
-pub fn draw_background(renderer: &mut Renderer, style: &Style, bounds: Rectangle) {
-    use crate::core::renderer::Renderer as _;
-
+pub fn draw_background<Renderer>(renderer: &mut Renderer, style: &Style, bounds: Rectangle)
+where
+    Renderer: crate::core::Renderer,
+{
     if style.background.is_some() || style.border.width > 0.0 {
         renderer.fill_quad(
             crate::core::renderer::Quad {
@@ -3154,7 +3243,7 @@ pub fn draw_background(renderer: &mut Renderer, style: &Style, bounds: Rectangle
 /// they're the visual indicator of *what* is hovered, independent
 /// of how the data card is presented.
 #[allow(clippy::too_many_arguments)]
-fn draw_tooltip_overlay<Message>(
+fn draw_tooltip_overlay<Message, Renderer>(
     renderer: &mut Renderer,
     design: &dyn design::Design,
     chart_bounds: Rectangle,
@@ -3171,7 +3260,9 @@ fn draw_tooltip_overlay<Message>(
     draw_box: bool,
     corners: crate::core::border::Radius,
     hidden_series: &HashSet<String>,
-) {
+) where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     if !hover_mark_indices_are_current(hover, scene.plot_area().series.len()) {
         return;
     }
@@ -3212,7 +3303,6 @@ fn draw_tooltip_overlay<Message>(
                 .color
                 .unwrap_or_else(|| palette.get(scene.plot_area().color_offset_for(*mark_idx, *entry_idx)))
                 .resolve(bg, text, &design.seed(), None);
-            use crate::core::renderer::Renderer as _;
             use crate::widget::canvas::{Frame, Path, Stroke};
             use crate::widget::renderer::geometry;
             let plot_bounds = compute_plot_bounds(chart_bounds, padding, plot_area_offset, content_rect);
@@ -3371,12 +3461,15 @@ fn hover_mark_indices_are_current(hover: &hover::Geometry, mark_count: usize) ->
 }
 
 /// Category-wide plot-local rectangle, using the same spacing as bar layout.
-fn category_band<Message>(
+fn category_band<Message, Renderer>(
     geometry: &hover::Geometry,
     scene: &scene::Scene<'_, Message, Renderer>,
     scene_tree: &Tree,
     hidden_series: &HashSet<String>,
-) -> Option<Rectangle> {
+) -> Option<Rectangle>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let hover::Geometry::Cartesian { entries, .. } = geometry else {
         return None;
     };
@@ -3425,7 +3518,7 @@ fn category_band<Message>(
 
 /// Resolve the same visible rows and colors for built-in and custom tooltips.
 #[allow(clippy::too_many_arguments)]
-fn cartesian_rows<Message>(
+fn cartesian_rows<Message, Renderer>(
     design: &dyn design::Design,
     scene: &scene::Scene<'_, Message, Renderer>,
     scene_tree: &Tree,
@@ -3433,7 +3526,10 @@ fn cartesian_rows<Message>(
     content_rect: Rectangle,
     cartesian_entries: &[(usize, usize, usize)],
     hidden_series: &HashSet<String>,
-) -> Vec<hover::Row> {
+) -> Vec<hover::Row>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let plot_area = scene.plot_area();
     let plot_area_tree = &scene_tree.children[6];
     let horizontal = plot_area.series.iter().any(
@@ -3641,7 +3737,7 @@ fn cartesian_rows<Message>(
 /// annotations on a canvas frame, then composites the tooltip box via
 /// [`draw_tooltip_box`].
 #[allow(clippy::too_many_arguments, clippy::unit_arg)]
-fn draw_cartesian_tooltip_overlay<Message>(
+fn draw_cartesian_tooltip_overlay<Message, Renderer>(
     renderer: &mut Renderer,
     design: &dyn design::Design,
     chart_bounds: Rectangle,
@@ -3657,8 +3753,9 @@ fn draw_cartesian_tooltip_overlay<Message>(
     viewport: &Rectangle,
     draw_box: bool,
     hidden_series: &HashSet<String>,
-) {
-    use crate::core::renderer::Renderer as _;
+) where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     use crate::widget::canvas::{Frame, Path, Stroke};
     use crate::widget::renderer::geometry;
 
@@ -3788,7 +3885,7 @@ fn draw_cartesian_tooltip_overlay<Message>(
 /// so any user-supplied `tooltip_config.format` closure can read the
 /// slice value uniformly with line/bar entries.
 #[allow(clippy::too_many_arguments)]
-fn draw_pie_tooltip_overlay<Message>(
+fn draw_pie_tooltip_overlay<Message, Renderer>(
     renderer: &mut Renderer,
     design: &dyn design::Design,
     chart_bounds: Rectangle,
@@ -3805,8 +3902,9 @@ fn draw_pie_tooltip_overlay<Message>(
     cursor: mouse::Cursor,
     draw_box: bool,
     corners: crate::core::border::Radius,
-) {
-    use crate::core::renderer::Renderer as _;
+) where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     use crate::widget::canvas::{Frame, Stroke};
     use crate::widget::renderer::geometry;
 
@@ -3956,7 +4054,7 @@ fn pie_hover_stroke(background: crate::core::Color) -> crate::core::Color {
 /// on a projected map. The tooltip box anchors at the bubble center
 /// and clamps to the chart bounds via the existing flip-axis logic.
 #[allow(clippy::too_many_arguments, clippy::unit_arg)]
-fn draw_geo_tooltip_overlay<Message>(
+fn draw_geo_tooltip_overlay<Message, Renderer>(
     renderer: &mut Renderer,
     design: &dyn design::Design,
     chart_bounds: Rectangle,
@@ -3971,8 +4069,9 @@ fn draw_geo_tooltip_overlay<Message>(
     scene_tree: &Tree,
     viewport: &Rectangle,
     draw_box: bool,
-) {
-    use crate::core::renderer::Renderer as _;
+) where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     use crate::widget::canvas::{Frame, Path, Stroke};
     use crate::widget::renderer::geometry;
 
@@ -4147,7 +4246,7 @@ fn draw_geo_tooltip_overlay<Message>(
 /// flips left/right around the chart's mid-x via the same logic
 /// [`draw_tooltip_box`] uses for cartesian charts.
 #[allow(clippy::too_many_arguments, clippy::unit_arg)]
-fn draw_choropleth_tooltip_overlay<Message>(
+fn draw_choropleth_tooltip_overlay<Message, Renderer>(
     renderer: &mut Renderer,
     design: &dyn design::Design,
     chart_bounds: Rectangle,
@@ -4163,8 +4262,9 @@ fn draw_choropleth_tooltip_overlay<Message>(
     viewport: &Rectangle,
     cursor: mouse::Cursor,
     draw_box: bool,
-) {
-    use crate::core::renderer::Renderer as _;
+) where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     use crate::widget::canvas::{Frame, Path, Stroke};
     use crate::widget::renderer::geometry;
 
@@ -4352,7 +4452,7 @@ fn draw_choropleth_tooltip_overlay<Message>(
 /// never fit, so it always flips). Returns nothing — the caller is
 /// responsible for the surrounding layering wrapper.
 #[allow(clippy::too_many_arguments)]
-fn draw_tooltip_box(
+fn draw_tooltip_box<Renderer>(
     renderer: &mut Renderer,
     design: &dyn design::Design,
     tooltip_config: &crate::data::tooltip::Tooltip,
@@ -4362,10 +4462,9 @@ fn draw_tooltip_box(
     clamp_bounds: Rectangle,
     text_color: crate::core::Color,
     viewport: &Rectangle,
-) {
-    use crate::core::renderer::Renderer as _;
-    use crate::core::text::Renderer as _;
-
+) where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let font = renderer.font();
     // Scale the tooltip with the chart's base font so it grows with the
     // design. The 1.5x line height reproduces the historical 18px at the
@@ -4599,6 +4698,7 @@ pub fn filled(design: &dyn design::Design) -> Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widget::Renderer;
 
     #[test]
     fn replanted_annotation_glides_from_its_old_anchor() {
@@ -4616,13 +4716,13 @@ mod tests {
             .downcast_mut::<annotation::State<Paragraph>>()
             .placement = Placement::new(&note, anchor, annotation::Text::default(), content, content);
 
-        replant_annotation(&old.children[0], &mut new.children[0], true);
+        replant_annotation::<Renderer>(&old.children[0], &mut new.children[0], true);
         let state = new.children[0].state.downcast_ref::<annotation::State<Paragraph>>();
         assert_eq!(state.previous_anchor, Some(anchor));
         assert!(state.tick.pending_start);
 
         let mut still = plot.state();
-        replant_annotation(&old.children[0], &mut still.children[0], false);
+        replant_annotation::<Renderer>(&old.children[0], &mut still.children[0], false);
         let state = still.children[0].state.downcast_ref::<annotation::State<Paragraph>>();
         assert!(!state.tick.pending_start, "a static chart doesn't replay");
     }
@@ -4643,7 +4743,7 @@ mod tests {
             entry(12., EntryKind::Total),
         ]))
         .animate(false);
-        let mut chart = chart::<Action, Theme>(&data)
+        let mut chart = chart::<Action, Theme, Renderer>(&data)
             .width(460)
             .height(240)
             .on_action(|action| action);
@@ -4710,7 +4810,7 @@ mod tests {
         )
         .y_axis_bounds(0., 1240.)
         .title("Revenue by Segment");
-        let mut chart = chart::<Action, Theme>(&data)
+        let mut chart = chart::<Action, Theme, Renderer>(&data)
             .width(410)
             .height(212)
             .padding(10)
@@ -4829,7 +4929,10 @@ mod tests {
                     axis
                 }
             });
-            let mut chart = chart::<(), Theme>(&data).padding([12, 18]).width(600).height(220);
+            let mut chart = chart::<(), Theme, Renderer>(&data)
+                .padding([12, 18])
+                .width(600)
+                .height(220);
             let mut tree = Tree::new(&chart);
             chart.diff(&mut tree);
             chart.layout(
@@ -4922,7 +5025,7 @@ mod tests {
         )
         .animate(false)
         .legend(crate::legend::Config::below().interactive(true));
-        let mut chart = chart::<(), Theme>(&data).width(600).height(220);
+        let mut chart = chart::<(), Theme, Renderer>(&data).width(600).height(220);
         let mut tree = Tree::new(&chart);
         chart.diff(&mut tree);
         chart.layout(
@@ -5023,7 +5126,7 @@ mod tests {
         let mut tree = Tree::empty();
         let mut desktop_colors = Vec::new();
         for theme in [Theme::Light, Theme::Dark] {
-            let mut chart = chart::<(), Theme>(&data)
+            let mut chart = chart::<(), Theme, Renderer>(&data)
                 .hover_group(theme.clone(), |group| {
                     observed.borrow_mut().push(group.clone());
                     hover::Annotation::new(crate::widget::text(group.label.clone()))
@@ -5133,7 +5236,7 @@ mod tests {
         );
         // A scoped design reference is accepted without requiring a static borrow.
         let theme = Theme::Light;
-        let mut borrowed = chart::<(), Theme>(&data)
+        let mut borrowed = chart::<(), Theme, Renderer>(&data)
             .hover_group(&theme, |group| {
                 observed.borrow_mut().push(group.clone());
                 hover::Annotation::new(crate::widget::text(group.label.clone()))
@@ -5178,7 +5281,7 @@ mod tests {
                 .transparent()
                 .padding(0)
             };
-            let chart = chart::<(), Theme>(&data).width(400).height(220);
+            let chart = chart::<(), Theme, Renderer>(&data).width(400).height(220);
             let mut chart = if grouped {
                 chart.hover_group(Theme::Light, |_| content())
             } else {
@@ -5319,7 +5422,9 @@ mod tests {
                     } else {
                         Size::new(extent, 220.0)
                     };
-                    let mut chart = chart::<(), Theme>(&data).width(size.width).height(size.height);
+                    let mut chart = chart::<(), Theme, Renderer>(&data)
+                        .width(size.width)
+                        .height(size.height);
                     let mut tree = Tree::new(&chart);
                     chart.diff(&mut tree);
                     chart.layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, size));

@@ -1,0 +1,98 @@
+use std::time::Duration;
+
+use crate::core::time::Instant;
+use crate::core::widget::Tree;
+use crate::core::{Element, Event, Layout, Rectangle, Shell, Size, Widget, layout, mouse, renderer, shell, window};
+
+use super::{Primitive, Recorder, Unrecorded};
+
+/// What a widget draws at rest, as vector primitives in paint order.
+///
+/// Coordinates are logical pixels with the origin at the widget's top left
+/// corner and y pointing down, as on screen.
+#[derive(Debug, Clone)]
+pub struct Recording {
+    size: Size,
+    primitives: Vec<Primitive>,
+}
+
+impl Recording {
+    /// Lays out `element` in `size`, lets its animations settle, and
+    /// records one draw of it themed by `theme`.
+    ///
+    /// The element is the same composition the screen draws, built for
+    /// the [`Recorder`] instead of iced's renderer.
+    pub fn new<'a, Message, Theme>(
+        mut element: Element<'a, Message, Theme, Recorder>,
+        theme: &Theme,
+        size: Size,
+    ) -> Self {
+        let viewport = Rectangle::with_size(size);
+        let mut recorder = Recorder::new(viewport);
+        let limits = layout::Limits::new(Size::ZERO, size);
+        let mut tree = Tree::new(&element);
+        element.diff(&mut tree);
+        element.layout(&mut tree, &recorder, &limits);
+
+        // Animated marks start their sweep on the first redraw and finish
+        // it by the second, long after.
+        let start = Instant::now();
+        let laid_out = Layout::new(tree.size);
+        for now in [start, start + Duration::from_secs(3600)] {
+            let mut bus = shell::Bus::new();
+            let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
+            element.update(
+                &mut tree,
+                &Event::Window(window::Event::RedrawRequested(now)),
+                laid_out,
+                mouse::Cursor::Unavailable,
+                &recorder,
+                &mut shell,
+                &viewport,
+            );
+        }
+        element.layout(&mut tree, &recorder, &limits);
+
+        element.draw(
+            &tree,
+            &mut recorder,
+            theme,
+            &renderer::Style::default(),
+            Layout::new(tree.size),
+            mouse::Cursor::Unavailable,
+            &viewport,
+        );
+
+        Self {
+            size,
+            primitives: recorder.finish(),
+        }
+    }
+
+    /// The size the widget was laid out in.
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    /// Every primitive, in paint order.
+    pub fn primitives(&self) -> &[Primitive] {
+        &self.primitives
+    }
+
+    /// The regions drawn by means the recording can't hold.
+    pub fn unrecorded(&self) -> impl Iterator<Item = &Unrecorded> {
+        self.primitives.iter().filter_map(|primitive| match primitive {
+            Primitive::Unrecorded(unrecorded) => Some(unrecorded),
+            _ => None,
+        })
+    }
+}
+
+impl<'a> IntoIterator for &'a Recording {
+    type Item = &'a Primitive;
+    type IntoIter = std::slice::Iter<'a, Primitive>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.primitives.iter()
+    }
+}
