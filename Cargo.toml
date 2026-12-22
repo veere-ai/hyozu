@@ -40,17 +40,12 @@ fount = { git = "https://github.com/airstrike/fount" }
 members = ["examples/*"]
 
 [patch.crates-io]
-iced = { git = "https://github.com/airstrike/iced.git", branch = "dev" }
-iced_core = { git = "https://github.com/airstrike/iced.git", branch = "dev" }
-iced_highlighter = { git = "https://github.com/airstrike/iced.git", branch = "dev" }
-iced_graphics = { git = "https://github.com/airstrike/iced.git", branch = "dev" }
-iced_runtime = { git = "https://github.com/airstrike/iced.git", branch = "dev" }
-iced_widget = { git = "https://github.com/airstrike/iced.git", branch = "dev" }
-cosmic-text = { git = "https://github.com/airstrike/cosmic-text", branch = "dev" }
-
-# cryoglyph depends on the `hecrj/cosmic-text` fork directly; unify it with ours.
-[patch."https://github.com/hecrj/cosmic-text.git"]
-cosmic-text = { git = "https://github.com/airstrike/cosmic-text", branch = "dev" }
+iced = { git = "https://github.com/iced-rs/iced.git", branch = "master" }
+iced_core = { git = "https://github.com/iced-rs/iced.git", branch = "master" }
+iced_highlighter = { git = "https://github.com/iced-rs/iced.git", branch = "master" }
+iced_graphics = { git = "https://github.com/iced-rs/iced.git", branch = "master" }
+iced_runtime = { git = "https://github.com/iced-rs/iced.git", branch = "master" }
+iced_widget = { git = "https://github.com/iced-rs/iced.git", branch = "master" }
 
 # iced = { path = "../iced" }
 # iced_core = { path = "../iced/core" }

@@ -4,17 +4,14 @@ mod charts;
 mod detail;
 mod distributions;
 mod icon;
+mod ui;
 
 use category::Category;
 use charts::{ChartId, Variant};
 
-use iced::widget::{button, column, container, row, scrollable, text, text_input, themer};
-use iced::{Alignment, Fill, Font, Subscription, Task, Widget};
-use icedcn::Theme;
-use icedcn::widget::button as control;
-use icedcn::widget::button::{Ghost, Outline};
-
-type Element<'a, Message> = iced::Element<'a, Message, Theme>;
+use iced::widget::{button, column, container, row, scrollable, text, text_editor, text_input};
+use iced::{Alignment, Element, Fill, Font, Subscription, Task, Theme, Widget};
+use ui::{control, ghost, outline};
 
 pub fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
@@ -42,6 +39,7 @@ enum Message {
     Select(ChartId),
     Back,
     Source(bool),
+    Code(text_editor::Action),
     Copy,
     Copied(bool),
     Chart(usize, hyozu::Action),
@@ -60,6 +58,7 @@ struct App {
     selected: Option<ChartId>,
     camera: hyozu::spatial::Camera,
     source: bool,
+    code: text_editor::Content,
     copied: bool,
 }
 
@@ -93,7 +92,7 @@ impl App {
             .map(|v| v.render(hyozu::spatial::Camera::default()))
             .collect();
         Self {
-            theme: Theme::light(),
+            theme: Theme::Light,
             dark: false,
             browse: false,
             width: 1200.,
@@ -104,6 +103,7 @@ impl App {
             selected: None,
             camera: hyozu::spatial::Camera::default(),
             source: false,
+            code: text_editor::Content::new(),
             copied: false,
         }
     }
@@ -133,7 +133,7 @@ impl App {
             }
             Message::ToggleDark => {
                 self.dark = !self.dark;
-                self.theme = if self.dark { Theme::dark() } else { Theme::light() };
+                self.theme = if self.dark { Theme::Dark } else { Theme::Light };
             }
             Message::Orbit(delta) => {
                 if let Some(id) = self.selected {
@@ -156,6 +156,7 @@ impl App {
             Message::Select(id) => {
                 self.selected = Some(id);
                 self.source = false;
+                self.code = text_editor::Content::with_text(self.variants[id.0].source.as_ref());
                 self.copied = false;
                 self.browse = false;
             }
@@ -164,6 +165,9 @@ impl App {
                 self.browse = false;
             }
             Message::Source(value) => self.source = value,
+            // The source is there to read and select, not to edit.
+            Message::Code(action) if action.is_edit() => {}
+            Message::Code(action) => self.code.perform(action),
             Message::Copy => {
                 if let Some(id) = self.selected {
                     return iced::clipboard::write(self.variants[id.0].source.to_string())
@@ -204,14 +208,19 @@ impl App {
             .width(if compact { 155. } else { 245. });
         let mode = if self.dark { icon::sun() } else { icon::moon() };
         let toggle: Element<'_, Message> = control(mode.size(16).boxed())
-            .style(Outline)
+            .style(outline)
             .on_press(Message::ToggleDark)
-            .into();
+            .boxed();
         let mut top = row![brand, spring(), search, toggle]
             .align_y(Alignment::Center)
             .spacing(12);
         if compact {
-            top = top.push(control("Browse").style(Ghost).on_press(Message::ToggleBrowse).into());
+            top = top.push(
+                control(text("Browse"))
+                    .style(ghost)
+                    .on_press(Message::ToggleBrowse)
+                    .boxed(),
+            );
         }
         let header = container(top)
             .width(Fill)
@@ -227,26 +236,22 @@ impl App {
             if compact {
                 main
             } else {
-                row![
-                    self.sidebar(),
-                    Element::<Message>::from(icedcn::separator().orientation(icedcn::Vertical)),
-                    main
-                ]
-                .height(Fill)
-                .boxed()
+                row![self.sidebar(), ui::vertical_separator(), main]
+                    .height(Fill)
+                    .boxed()
             }
         };
-        column![header, Element::<Message>::from(icedcn::separator()), content]
+        column![header, ui::separator(), content]
             .height(Fill)
             .width(Fill)
             .boxed()
     }
 
     fn sidebar(&self) -> Element<'_, Message> {
-        let mut nav = column![text("Library").size(12).color(self.theme.muted.foreground)].spacing(3);
+        let mut nav = column![text("Library").size(12).style(ui::muted)].spacing(3);
         nav = nav.push(self.nav_item(None, "All charts", self.variants.len()));
         nav = nav.push(
-            container(text("Chart families").size(12).color(self.theme.muted.foreground))
+            container(text("Chart families").size(12).style(ui::muted))
                 .padding([11, 0])
                 .boxed(),
         );
@@ -274,8 +279,8 @@ impl App {
             .style(move |theme: &Theme, status| {
                 let highlighted = active || matches!(status, button::Status::Hovered | button::Status::Pressed);
                 button::Style {
-                    background: highlighted.then(|| iced::Background::Color(theme.muted.base.into())),
-                    text_color: theme.neutral.foreground.into(),
+                    background: highlighted.then(|| theme.palette().background.weak.color.into()),
+                    text_color: theme.palette().background.base.text,
                     border: iced::Border::default().rounded(6),
                     ..Default::default()
                 }
@@ -306,7 +311,7 @@ impl App {
         let mut grid = column![
             heading(title, 30),
             text(format!("{count} {}", if count == 1 { "example" } else { "examples" }))
-                .color(self.theme.muted.foreground)
+                .style(ui::muted)
                 .size(14),
             iced::widget::space().height(8)
         ]
@@ -330,7 +335,7 @@ impl App {
         }
         if visible.is_empty() {
             grid = grid.push(
-                icedcn::card(
+                ui::card(
                     column![
                         heading("No matching charts", 18),
                         text("Try another name or choose a different family.")
@@ -340,7 +345,7 @@ impl App {
                 )
                 .padding(20)
                 .width(Fill)
-                .into(),
+                .boxed(),
             );
         }
         scrollable(grid.padding(if self.width < 760. { 16 } else { 26 }))
@@ -423,26 +428,19 @@ impl App {
                 column![chart, controls].spacing(6).boxed()
             }
         };
-        container(themer(Some(self.theme.iced_theme().clone()), content))
-            .width(Fill)
-            .height(height)
-            .boxed()
+        container(content).width(Fill).height(height).boxed()
     }
 
     fn card<'a>(&'a self, v: &'a Variant) -> Element<'a, Message> {
         let h = appearance::chart_height(self.width < 760.);
         let chart = self.preview(v.id, false, iced::Length::Fixed(h));
-        let header = row![
-            heading(v.name, 17),
-            spring(),
-            text("↗").size(17).color(self.theme.muted.foreground)
-        ]
-        .align_y(Alignment::Center);
-        let detail = text(v.category.label()).size(12).color(self.theme.muted.foreground);
-        let card: Element<'_, Message> = icedcn::card(column![header, detail, chart].spacing(4).boxed())
+        let header =
+            row![heading(v.name, 17), spring(), text("↗").size(17).style(ui::muted)].align_y(Alignment::Center);
+        let detail = text(v.category.label()).size(12).style(ui::muted);
+        let card: Element<'_, Message> = ui::card(column![header, detail, chart].spacing(4).boxed())
             .padding(16)
             .width(Fill)
-            .into();
+            .boxed();
         button(card)
             .width(Fill)
             .padding(0)

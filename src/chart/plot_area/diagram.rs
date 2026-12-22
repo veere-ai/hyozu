@@ -640,10 +640,6 @@ pub(super) fn layout<R: text::Renderer>(
             wrapping: text::Wrapping::None,
             ellipsis: text::Ellipsis::default(),
             hint_factor: renderer.hint_factor(),
-            font_features: Vec::new(),
-            font_variations: Vec::new(),
-            letter_spacing: Default::default(),
-            weight: None,
         });
         let spot = place(d, spec, placed.paragraph.min_bounds(), &plane);
         (placed.origin, placed.inside, placed.rotation) = (spot.origin, spot.inside, spot.rotation);
@@ -845,7 +841,7 @@ mod tests {
         )
         .expect("polygon with hole");
         let d = l.diagram(Labels::None, |_| "region".to_owned());
-        let renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia")))
+        let renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("software")))
             .expect("software renderer");
         let mut tree = state::<Paragraph>();
         let size = Size::new(200., 200.);
@@ -869,7 +865,7 @@ mod tests {
         use crate::core::renderer::{Headless, Settings};
         type Renderer = crate::widget::Renderer;
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
-        let renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia")))
+        let renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("software")))
             .expect("software renderer");
         let d = crate::rings(&["a", "b"], &[[1., 2.], [2., 1.]], 0.4).expect("two rings");
         let mut tree = state::<Paragraph>();

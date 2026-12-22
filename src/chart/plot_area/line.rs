@@ -291,10 +291,6 @@ where
                     wrapping: text::Wrapping::None,
                     ellipsis: text::Ellipsis::default(),
                     hint_factor,
-                    font_features: Vec::new(),
-                    font_variations: Vec::new(),
-                    letter_spacing: Default::default(),
-                    weight: None,
                 });
 
                 state.label_texts.push(label_text);
@@ -610,7 +606,7 @@ pub(super) fn stroke_runs<R: geometry::Renderer>(frame: &mut Frame<R>, runs: &[V
         frame.stroke(&polyline(runs), stroke);
     } else {
         for run in runs {
-            frame.stroke(&polyline(std::slice::from_ref(run)), stroke.clone());
+            frame.stroke(&polyline(std::slice::from_ref(run)), stroke);
         }
     }
 }

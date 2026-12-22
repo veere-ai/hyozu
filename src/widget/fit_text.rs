@@ -58,7 +58,7 @@ use crate::core::text::paragraph::{self, Paragraph};
 use crate::core::widget::text as core_text;
 use crate::core::widget::tree::{self, Tree};
 use crate::core::{
-    Color, Em, Font, Length, Pixels, Rectangle, Size, Widget, alignment, font, mouse, renderer, text, widget,
+    Color, Font, Length, Pixels, Rectangle, Size, Widget, alignment, font, mouse, renderer, text, widget,
 };
 
 pub use core_text::{Alignment, Catalog, Ellipsis, LineHeight, Shaping, Style, StyleFn, Wrapping};
@@ -73,6 +73,7 @@ where
 {
     fragment: text::Fragment<'a>,
     format: core_text::Format,
+    weight: Option<font::Weight>,
     min_size: Option<Pixels>,
     max_size: Option<Pixels>,
     class: Theme::Class<'a>,
@@ -104,6 +105,7 @@ where
         FitText {
             fragment: fragment.into_fragment(),
             format,
+            weight: None,
             min_size: None,
             max_size: None,
             class: Theme::default(),
@@ -154,7 +156,7 @@ where
     ///
     /// [`Weight`]: font::Weight
     pub fn weight(mut self, weight: font::Weight) -> Self {
-        self.format.weight = Some(weight);
+        self.weight = Some(weight);
         self
     }
 
@@ -203,36 +205,6 @@ where
     /// Sets the [`Ellipsis`] strategy of the [`FitText`].
     pub fn ellipsis(mut self, ellipsis: Ellipsis) -> Self {
         self.format.ellipsis = ellipsis;
-        self
-    }
-
-    /// Sets the letter spacing of the [`FitText`].
-    pub fn letter_spacing(mut self, letter_spacing: impl Into<Em>) -> Self {
-        self.format.letter_spacing = letter_spacing.into();
-        self
-    }
-
-    /// Adds a single font [`Feature`](font::Feature) to the [`FitText`].
-    pub fn font_feature(mut self, feature: impl Into<font::Feature>) -> Self {
-        self.format.font_features.push(feature.into());
-        self
-    }
-
-    /// Sets the font features of the [`FitText`].
-    pub fn font_features(mut self, features: Vec<font::Feature>) -> Self {
-        self.format.font_features = features;
-        self
-    }
-
-    /// Adds a single font [`Variation`](font::Variation) to the [`FitText`].
-    pub fn font_variation(mut self, variation: font::Variation) -> Self {
-        self.format.font_variations.push(variation);
-        self
-    }
-
-    /// Sets the font variations of the [`FitText`].
-    pub fn font_variations(mut self, variations: Vec<font::Variation>) -> Self {
-        self.format.font_variations = variations;
         self
     }
 
@@ -300,10 +272,6 @@ struct FitCache {
     shaping: Shaping,
     wrapping: Wrapping,
     ellipsis: Ellipsis,
-    letter_spacing: Em,
-    font_features: Vec<font::Feature>,
-    font_variations: Vec<font::Variation>,
-    weight: Option<font::Weight>,
     hint_factor: Option<f32>,
     min_size: Pixels,
     max_size: Pixels,
@@ -319,10 +287,6 @@ impl FitCache {
             && self.shaping == probe.shaping
             && self.wrapping == probe.wrapping
             && self.ellipsis == probe.ellipsis
-            && self.letter_spacing == probe.letter_spacing
-            && self.font_features == probe.font_features
-            && self.font_variations == probe.font_variations
-            && self.weight == probe.weight
             && self.hint_factor == probe.hint_factor
             && self.min_size == probe.min_size
             && self.max_size == probe.max_size
@@ -372,6 +336,10 @@ where
             );
 
             let font = self.format.font.unwrap_or_else(|| renderer.font());
+            let font = Font {
+                weight: self.weight.unwrap_or(font.weight),
+                ..font
+            };
             let line_height = self.format.line_height.unwrap_or_else(|| renderer.line_height());
             let hint_factor = renderer.hint_factor();
 
@@ -390,10 +358,6 @@ where
                 shaping: self.format.shaping,
                 wrapping: self.format.wrapping,
                 ellipsis: self.format.ellipsis,
-                letter_spacing: self.format.letter_spacing,
-                font_features: self.format.font_features.clone(),
-                font_variations: self.format.font_variations.clone(),
-                weight: self.format.weight,
                 hint_factor,
                 min_size,
                 max_size,
@@ -430,10 +394,6 @@ where
                 shaping: self.format.shaping,
                 wrapping: self.format.wrapping,
                 ellipsis: self.format.ellipsis,
-                letter_spacing: self.format.letter_spacing,
-                font_features: self.format.font_features.clone(),
-                font_variations: self.format.font_variations.clone(),
-                weight: self.format.weight,
                 hint_factor,
             });
 
@@ -511,10 +471,6 @@ fn fit<P: Paragraph>(
             shaping: format.shaping,
             wrapping: format.wrapping,
             ellipsis: format.ellipsis,
-            letter_spacing: format.letter_spacing,
-            font_features: format.font_features.clone(),
-            font_variations: format.font_variations.clone(),
-            weight: format.weight,
             hint_factor,
         });
         p.min_bounds()

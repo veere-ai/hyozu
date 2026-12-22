@@ -291,12 +291,14 @@ where
                     a: fill_color.a,
                     ..crate::core::Color::BLACK
                 };
-                let radial =
-                    gradient::Radial::new(Point::new(center.x - half * 0.32, center.y - half * 0.36), half * 1.36)
-                        .add_stop(0., fill_color.mix(light, 0.8))
-                        .add_stop(0.46, fill_color)
-                        .add_stop(1., fill_color.mix(dark, 0.5));
-                frame.fill(&path, Gradient::Radial(radial));
+                // iced has no radial gradient, so light the sphere from
+                // its upper left with a linear one.
+                let toward_light = crate::core::Vector::new(half * 0.66, half * 0.75);
+                let shading = gradient::Linear::new(center - toward_light, center + toward_light)
+                    .add_stop(0., fill_color.mix(light, 0.5))
+                    .add_stop(0.5, fill_color)
+                    .add_stop(1., fill_color.mix(dark, 0.5));
+                frame.fill(&path, Gradient::Linear(shading));
             } else if marker_config.shape != Shape::X {
                 frame.fill(&path, fill_color);
             }

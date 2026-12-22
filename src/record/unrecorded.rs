@@ -22,12 +22,6 @@ pub enum Reason {
     Shadow,
     /// An editable text editor.
     Editor,
-    /// A group drawn at partial opacity or with a blend mode.
-    Composite,
-    /// A group turned by a rotation.
-    Rotation,
-    /// A clip with rounded corners; the recording clips to its rectangle.
-    RoundedClip,
     /// A glyph whose face the font database doesn't hold.
     Face,
 }

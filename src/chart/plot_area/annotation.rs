@@ -627,10 +627,6 @@ fn shape<P: text::Paragraph, R: text::Renderer<Paragraph = P>>(
         },
         ellipsis: text::Ellipsis::default(),
         hint_factor: renderer.hint_factor(),
-        font_features: Vec::new(),
-        font_variations: Vec::new(),
-        letter_spacing: Default::default(),
-        weight: None,
     };
     let bounds = Size::new(wrap.unwrap_or(f32::INFINITY), f32::INFINITY);
     let _ = paragraph.update(text(bounds, text::Alignment::Left));

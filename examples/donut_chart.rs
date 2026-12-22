@@ -172,7 +172,10 @@ impl App {
                     let share = if *total > 0.0 { 100.0 * value / total } else { 0.0 };
                     hyozu::hover::Annotation::new(
                         column![
-                            text(name).size(14).weight(Weight::Semibold),
+                            text(name).size(14).font(iced::Font {
+                                weight: Weight::Semibold,
+                                ..iced::Font::DEFAULT
+                            }),
                             text(format!("{share:.1}%  ·  ${value:.1}M")).size(12),
                         ]
                         .spacing(2),

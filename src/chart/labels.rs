@@ -173,7 +173,7 @@ mod tests {
         use crate::core::{Font, Size};
         type Renderer = crate::widget::Renderer;
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
-        let mut renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia")))
+        let mut renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("software")))
             .expect("software renderer");
         let mut paragraph = text::paragraph::Plain::<Paragraph>::default();
         paragraph.update(text::Text {
@@ -188,10 +188,6 @@ mod tests {
             wrapping: text::Wrapping::None,
             hint_factor: None,
             ellipsis: text::Ellipsis::None,
-            letter_spacing: Default::default(),
-            font_features: Default::default(),
-            font_variations: Default::default(),
-            weight: None,
         });
         let clip = Rectangle::with_size(Size::new(180., 70.));
         let mut layer = Layer::new(Space::new(clip));

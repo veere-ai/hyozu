@@ -1474,10 +1474,6 @@ where
                 wrapping: text::Wrapping::None,
                 ellipsis: text::Ellipsis::None,
                 hint_factor,
-                font_features: Vec::new(),
-                font_variations: Vec::new(),
-                letter_spacing: Default::default(),
-                weight: None,
             })
             .min_bounds()
         })
@@ -1553,10 +1549,6 @@ where
                 wrapping: text::Wrapping::None,
                 ellipsis: text::Ellipsis::default(),
                 hint_factor: renderer.hint_factor(),
-                font_features: Vec::new(),
-                font_variations: Vec::new(),
-                letter_spacing: Default::default(),
-                weight: None,
             });
 
             max_label_width = max_label_width.max(paragraph.min_bounds().width);
@@ -1744,10 +1736,6 @@ where
                 wrapping,
                 ellipsis,
                 hint_factor: renderer.hint_factor(),
-                font_features: Vec::new(),
-                font_variations: Vec::new(),
-                letter_spacing: Default::default(),
-                weight: None,
             });
         }
 

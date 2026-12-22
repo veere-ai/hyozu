@@ -270,15 +270,5 @@ fn moved(style: Style, affine: &Affine) -> Style {
             linear.end = point(linear.end);
             Style::Gradient(Gradient::Linear(linear))
         }
-        Style::Gradient(Gradient::Radial(mut radial)) => {
-            let edge = point(Point::new(radial.center.x + radial.radius, radial.center.y));
-            radial.center = point(radial.center);
-            radial.radius = radial.center.distance(edge);
-            Style::Gradient(Gradient::Radial(radial))
-        }
-        Style::Gradient(Gradient::Conic(mut conic)) => {
-            conic.center = point(conic.center);
-            Style::Gradient(Gradient::Conic(conic))
-        }
     }
 }

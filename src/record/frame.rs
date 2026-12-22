@@ -175,7 +175,7 @@ impl geometry::frame::Backend for Frame {
     fn stroke_text<'a>(&mut self, text: impl Into<geometry::Text>, stroke: impl Into<geometry::Stroke<'a>>) {
         let text = text.into();
         let stroke = stroke.into();
-        text.draw_with(|glyph, _color| self.stroke(&glyph, stroke.clone()));
+        text.draw_with(|glyph, _color| self.stroke(&glyph, stroke));
     }
 
     fn fill(&mut self, path: &geometry::Path, fill: impl Into<geometry::Fill>) {
@@ -210,10 +210,6 @@ impl geometry::frame::Backend for Frame {
             shaping: text.shaping,
             wrapping: text.wrapping,
             ellipsis: text.ellipsis,
-            letter_spacing: text.letter_spacing,
-            font_features: text.font_features.clone(),
-            font_variations: text.font_variations.clone(),
-            weight: None,
             hint_factor: None,
         });
         let x = match text.align_x {

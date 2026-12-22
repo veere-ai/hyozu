@@ -4590,10 +4590,6 @@ fn draw_tooltip_box<Renderer>(
                 wrapping: crate::core::text::Wrapping::None,
                 ellipsis: crate::core::text::Ellipsis::default(),
                 hint_factor: renderer.hint_factor(),
-                font_features: Vec::new(),
-                font_variations: Vec::new(),
-                letter_spacing: Default::default(),
-                weight: None,
             },
             Point::new(text_x, row_y + (line_height_px - font_size) / 2.0),
             label_color,
@@ -4801,7 +4797,7 @@ mod tests {
         use iced::futures::executor;
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
         let renderer =
-            executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia"))).expect("software renderer");
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
         let data = crate::data(
             crate::bars!([320, 410, 390, 480, 520, 610], [220, 280, 310, 350, 290, 370], [
                 150, 190, 170, 210, 230, 260
@@ -4911,7 +4907,7 @@ mod tests {
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
 
         for numeric in [false, true] {
-            let renderer = executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia")))
+            let renderer = executor::block_on(Renderer::new(Settings::default(), Some("software")))
                 .expect("software renderer is available for headless tests");
             let data = crate::data(
                 crate::bars([
@@ -5014,7 +5010,7 @@ mod tests {
         use iced::futures::executor;
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
 
-        let mut renderer = executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia")))
+        let mut renderer = executor::block_on(Renderer::new(Settings::default(), Some("software")))
             .expect("software renderer is available for headless tests");
         let data = crate::data(
             crate::bars([
@@ -5111,7 +5107,7 @@ mod tests {
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
 
         let mut renderer =
-            executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia"))).expect("software renderer");
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
         let adaptive = crate::Color::contrast(Color::from_rgb(1.0, 0.0, 0.0), Color::from_rgb(0.0, 1.0, 0.0));
         let mut mobile = crate::bar([80, 200]).with_name("Mobile").with_color(0x0000ff);
         mobile.set_point_color(0, 0xff00ff);
@@ -5268,7 +5264,7 @@ mod tests {
         use crate::widget::{Space, container};
         use iced::futures::executor;
         let mut renderer =
-            executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia"))).expect("software renderer");
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
         let data = crate::data(crate::bars([crate::bar([10, 20])]).data_labels(None));
         let window = Size::new(800.0, 900.0);
         let viewport = Rectangle::with_size(window);
@@ -5335,7 +5331,7 @@ mod tests {
         use crate::widget::{Space, container};
         use iced::futures::executor;
         let mut renderer =
-            executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia"))).expect("software renderer");
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
         let viewport = Rectangle::with_size(Size::new(200.0, 100.0));
         let mut bounds = Vec::new();
         let mut shells = Vec::new();
@@ -5389,7 +5385,7 @@ mod tests {
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
 
         let renderer =
-            executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia"))).expect("software renderer");
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
         let start = 1_711_929_600.0;
         let day = 86_400.0;
         for horizontal in [false, true] {
@@ -5496,17 +5492,14 @@ mod tests {
             touch::Event::FingerPressed {
                 id: touch::Finger(1),
                 position: point,
-                timestamp: None,
             },
             touch::Event::FingerMoved {
                 id: touch::Finger(1),
                 position: point,
-                timestamp: None,
             },
             touch::Event::FingerLifted {
                 id: touch::Finger(1),
                 position: point,
-                timestamp: None,
             },
         ] {
             assert_eq!(

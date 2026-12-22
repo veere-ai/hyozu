@@ -266,10 +266,6 @@ where
                 wrapping: text::Wrapping::None,
                 ellipsis: text::Ellipsis::default(),
                 hint_factor: renderer.hint_factor(),
-                font_features: Vec::new(),
-                font_variations: Vec::new(),
-                letter_spacing: Default::default(),
-                weight: None,
             });
             state.widths.push(state.paragraph.min_width());
         }
@@ -296,10 +292,6 @@ where
                         wrapping: text::Wrapping::None,
                         ellipsis: text::Ellipsis::default(),
                         hint_factor: renderer.hint_factor(),
-                        font_features: Vec::new(),
-                        font_variations: Vec::new(),
-                        letter_spacing: Default::default(),
-                        weight: None,
                     });
                     state.paragraph.min_width()
                 } else {
@@ -553,10 +545,6 @@ where
                         wrapping: crate::core::text::Wrapping::None,
                         ellipsis: crate::core::text::Ellipsis::default(),
                         hint_factor: renderer.hint_factor(),
-                        font_features: Vec::new(),
-                        font_variations: Vec::new(),
-                        letter_spacing: Default::default(),
-                        weight: None,
                     },
                     crate::core::Point::new(x + sw + SWATCH_TEXT_GAP, row_y),
                     dim(text_color),
@@ -586,10 +574,6 @@ where
                             wrapping: crate::core::text::Wrapping::None,
                             ellipsis: crate::core::text::Ellipsis::default(),
                             hint_factor: renderer.hint_factor(),
-                            font_features: Vec::new(),
-                            font_variations: Vec::new(),
-                            letter_spacing: Default::default(),
-                            weight: None,
                         },
                         crate::core::Point::new(value_right_x, row_y),
                         dim(text_color),

@@ -22,7 +22,6 @@ pub struct Recorder {
     current: usize,
     previous: Vec<usize>,
     transformations: Vec<Transformation>,
-    descendants: Vec<Rectangle>,
 }
 
 /// One clip region of a [`Recorder`], with its primitives in the passes
@@ -71,7 +70,6 @@ impl Recorder {
             current: 0,
             previous: Vec::new(),
             transformations: Vec::new(),
-            descendants: Vec::new(),
         }
     }
 
@@ -121,14 +119,9 @@ impl Recorder {
         &mut self.layers[self.current]
     }
 
-    /// Opens a layer clipped to `bounds`, inside any content clip that
-    /// is open.
+    /// Opens a layer clipped to `bounds`.
     fn push_clip(&mut self, bounds: Rectangle) {
         let bounds = bounds * self.transformation();
-        let bounds = self
-            .descendants
-            .last()
-            .map_or(bounds, |parent| parent.intersection(&bounds).unwrap_or_default());
         self.previous.push(self.current);
         self.current = self.layers.len();
         self.layers.push(Layer::new(bounds));
@@ -138,14 +131,6 @@ impl Recorder {
         if let Some(previous) = self.previous.pop() {
             self.current = previous;
         }
-    }
-
-    /// Continues the current layer's clip in a new layer above every layer
-    /// opened so far.
-    fn split(&mut self) {
-        let bounds = self.layers[self.current].bounds;
-        self.current = self.layers.len();
-        self.layers.push(Layer::new(bounds));
     }
 
     /// Marks a region the recording can't hold at this point of the paint
@@ -174,46 +159,6 @@ impl Recorder {
 }
 
 impl renderer::Renderer for Recorder {
-    fn start_composite(&mut self, bounds: Rectangle, opacity: f32, blend: renderer::BlendMode) {
-        self.push_clip(bounds);
-        let isolated = matches!(blend, renderer::BlendMode::Normal | renderer::BlendMode::PassThrough);
-        if opacity < 1.0 || !isolated {
-            self.note(Reason::Composite, bounds);
-        }
-    }
-
-    fn start_rotation(&mut self, source: Rectangle, placement: renderer::Rotation) {
-        self.start_composite(source, 1.0, renderer::BlendMode::Normal);
-        self.note(Reason::Rotation, placement.bounds());
-    }
-
-    fn start_rotated_clip(&mut self, visible: Rectangle, frame: renderer::Rotation, radii: [f32; 4]) {
-        self.start_content_clip(visible, frame.frame, radii);
-        if frame.radians != 0.0 {
-            self.note(Reason::Rotation, frame.bounds());
-        }
-    }
-
-    fn end_opacity(&mut self) {
-        self.pop_clip();
-        self.split();
-    }
-
-    fn start_content_clip(&mut self, visible: Rectangle, frame: Rectangle, radii: [f32; 4]) {
-        self.push_clip(visible);
-        let bounds = self.layers[self.current].bounds;
-        self.descendants.push(bounds);
-        if radii.iter().any(|radius| *radius > 0.0) {
-            self.note(Reason::RoundedClip, frame);
-        }
-    }
-
-    fn end_content_clip(&mut self) {
-        let _ = self.descendants.pop();
-        self.pop_clip();
-        self.split();
-    }
-
     fn start_layer(&mut self, bounds: Rectangle) {
         self.push_clip(bounds);
     }
