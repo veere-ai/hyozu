@@ -2,6 +2,7 @@
 name = "hyozu"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 iced_core = "0.15.0-dev"
