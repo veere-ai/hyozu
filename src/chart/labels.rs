@@ -173,7 +173,7 @@ mod tests {
         use crate::core::{Font, Size};
         type Renderer = crate::widget::Renderer;
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
-        let mut renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia")))
+        let mut renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("software")))
             .expect("software renderer");
         let mut paragraph = text::paragraph::Plain::<Paragraph>::default();
         paragraph.update(text::Text {

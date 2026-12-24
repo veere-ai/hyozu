@@ -845,7 +845,7 @@ mod tests {
         )
         .expect("polygon with hole");
         let d = l.diagram(Labels::None, |_| "region".to_owned());
-        let renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia")))
+        let renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("software")))
             .expect("software renderer");
         let mut tree = state::<Paragraph>();
         let size = Size::new(200., 200.);
@@ -869,7 +869,7 @@ mod tests {
         use crate::core::renderer::{Headless, Settings};
         type Renderer = crate::widget::Renderer;
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
-        let renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("tiny-skia")))
+        let renderer = iced::futures::executor::block_on(Renderer::new(Settings::default(), Some("software")))
             .expect("software renderer");
         let d = crate::rings(&["a", "b"], &[[1., 2.], [2., 1.]], 0.4).expect("two rings");
         let mut tree = state::<Paragraph>();
