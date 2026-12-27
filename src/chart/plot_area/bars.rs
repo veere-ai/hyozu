@@ -204,20 +204,9 @@ where
         // No children to diff
     }
 
-    /// Returns the pixel inset required on each edge of the data-mapping region
-    /// so that `Position::Above` data labels don't clip against the plot area
-    /// boundary. Only labels that extend past the bar end (outside the bar)
-    /// contribute; inside-placement labels return zero insets.
-    ///
-    /// For each bar, solves `R >= extent - (extent - pad - label_extent) / v`
-    /// where `v ∈ [0, 1]` is the bar's normalized position along the value
-    /// axis. Returns the max across all bars.
-    ///
-    /// `label_extent` is the value-axis size of the *already-shaped* label
-    /// paragraph (`state.labels[series][bar].min_bounds()`): width for
-    /// horizontal bars (label at the bar's right end), height for vertical
-    /// (label above the bar top). The caller shapes the labels first via
-    /// [`super::PlotArea::shape_labels`]; this never reshapes.
+    /// Reserve the shaped label's extent beyond the signed tip. Negative
+    /// values need space on the left or bottom, positive values on the
+    /// right or top. A short bar can promote an inside label to outside.
     pub(super) fn min_insets(
         &self,
         state: &State<Renderer::Paragraph>,
@@ -258,11 +247,11 @@ where
             for (bar_idx, point) in series.points.iter().enumerate() {
                 // point.y carries the bar length in both orientations
                 let value = point.y;
-                let v = ((value - min_v) / range) as f32;
-                // Only bars past midpoint can really need a large inset; the
-                // formula naturally yields <=0 otherwise, but skip v<=0 to
-                // avoid negative-range division artefacts.
-                if v <= 0.0 {
+                let negative = value < 0.;
+                // Measure from the opposite edge towards this value's tip.
+                let distance = if negative { max_v - value } else { value - min_v };
+                let v = (distance / range) as f32;
+                if !v.is_finite() || v <= 0.0 {
                     continue;
                 }
 
@@ -272,13 +261,7 @@ where
                 if bounds.width <= 0.0 {
                     continue;
                 }
-                // The relevant label extent is along the value axis: the
-                // shaped paragraph's width for horizontal bars (label at the
-                // bar's right end), its height for vertical bars (label above
-                // the bar top). The +6/+4 pads mirror the ~3px-each-side /
-                // ~2px-top-bottom clearance drawn around a label. Using the
-                // wrong axis produces grossly wrong insets — the label clips
-                // against the plot area edge.
+                // Measure along the value axis and include the label padding.
                 let label_extent_along_value_axis = if is_horizontal {
                     bounds.width + 6.0
                 } else {
@@ -289,23 +272,22 @@ where
                 // label won't fit inside its bar (it will be promoted to
                 // Above at draw time).
                 if !is_above {
-                    let bar_value_pixels = v * extent;
+                    let bar_value_pixels = (value.abs() / range) as f32 * extent;
                     if label_extent_along_value_axis <= bar_value_pixels {
                         continue;
                     }
                 }
 
-                // Assumes the other-end inset on the same axis is 0 (safe
-                // under-estimate of extent; any actual other-end inset makes
-                // the true required value slightly larger, typically <2px).
                 let required = extent - (extent - pad - label_extent_along_value_axis) / v;
                 let required = required.max(0.0);
 
-                if is_horizontal {
-                    insets.right = insets.right.max(required);
-                } else {
-                    insets.top = insets.top.max(required);
-                }
+                let edge = match (is_horizontal, negative) {
+                    (true, true) => &mut insets.left,
+                    (true, false) => &mut insets.right,
+                    (false, true) => &mut insets.bottom,
+                    (false, false) => &mut insets.top,
+                };
+                *edge = edge.max(required);
             }
         }
 
@@ -676,7 +658,8 @@ where
             .series
             .iter()
             .zip(state.series_rects.iter())
-            .map(|(series, rects)| {
+            .enumerate()
+            .map(|(series_idx, (series, rects))| {
                 let Some(label_config) = &series.label else {
                     return rects.iter().map(|_| None).collect();
                 };
@@ -703,17 +686,18 @@ where
                             .map(|p| p.0)
                             .unwrap_or(label_size);
 
-                        // Estimate text bounds
-                        let char_width = size * 0.6;
-                        let text_width = text.len() as f32 * char_width + 6.0; // 3px padding each side
-                        let text_height = size * 1.2 + 4.0; // 2px padding top/bottom
-
-                        let label_extent = if is_horizontal { text_width } else { text_height };
-                        let label_cross = if is_horizontal { text_height } else { text_width };
+                        // Use the same shaped glyphs as draw. UTF-8 byte lengths
+                        // overestimate currency signs and the minus glyph.
+                        let bounds = state.labels.get(series_idx)?.get(bar_idx)?.min_bounds();
+                        let text_width = bounds.width + 6.;
+                        let text_height = bounds.height + 4.;
+                        let label_extent = if is_horizontal { bounds.width } else { bounds.height };
+                        let label_cross = if is_horizontal { bounds.height } else { bounds.width };
                         let (lx, ly, align_x, align_y, _) = label_position(
                             rect,
                             label_config.position,
                             is_horizontal,
+                            point.y < 0.,
                             0.0,
                             label_extent,
                             label_cross,
@@ -1177,6 +1161,7 @@ where
                         rect,
                         label_config.position,
                         is_horizontal,
+                        point.y < 0.,
                         max_end_radius,
                         label_extent,
                         label_cross,
@@ -1364,10 +1349,12 @@ where
 /// Returns the anchor point, text alignment, and the effective position
 /// (which may differ from `position` when the label doesn't fit inside the
 /// bar and gets promoted to `Above`).
+#[allow(clippy::too_many_arguments)]
 fn label_position(
     rect: &Rectangle,
     position: Position,
     is_horizontal: bool,
+    negative: bool,
     corner_radius: f32,
     label_extent: f32,
     label_cross: f32,
@@ -1398,8 +1385,23 @@ fn label_position(
         _ => Position::Above,
     };
 
+    // End and Base follow the value's direction. Reflect only their
+    // geometry so the requested placement and contrast stay intact.
+    let slot = match (negative, effective) {
+        (true, Position::Base) => Position::End,
+        (true, Position::End) => Position::Base,
+        _ => effective,
+    };
+
     if is_horizontal {
-        match effective {
+        match slot {
+            Position::Above if negative => (
+                rect.x - OUTSIDE,
+                rect.y + rect.height / 2.,
+                Horizontal::Right,
+                Vertical::Center,
+                effective,
+            ),
             Position::Above => (
                 rect.x + rect.width + OUTSIDE,
                 rect.y + rect.height / 2.0,
@@ -1430,7 +1432,14 @@ fn label_position(
             ),
         }
     } else {
-        match effective {
+        match slot {
+            Position::Above if negative => (
+                rect.x + rect.width / 2.,
+                rect.y + rect.height + OUTSIDE,
+                Horizontal::Center,
+                Vertical::Top,
+                effective,
+            ),
             Position::Above => (
                 rect.x + rect.width / 2.0,
                 rect.y - OUTSIDE,
@@ -1506,6 +1515,73 @@ fn animate_rect(
             y: baseline - (baseline - cur.y) * progress,
             width: cur.width,
             height: cur.height * progress,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::alignment::{Horizontal, Vertical};
+
+    fn place(
+        position: Position,
+        horizontal: bool,
+        negative: bool,
+        length: f32,
+    ) -> (f32, f32, Horizontal, Vertical, Position) {
+        let rect = Rectangle {
+            x: 100.,
+            y: 200.,
+            width: if horizontal { length } else { 32. },
+            height: if horizontal { 32. } else { length },
+        };
+        label_position(&rect, position, horizontal, negative, 4., 22., 12., 12.)
+    }
+
+    #[test]
+    fn outside_labels_follow_the_signed_tip() {
+        use Position::Above;
+        assert_eq!(
+            place(Above, true, false, 80.),
+            (184., 216., Horizontal::Left, Vertical::Center, Above)
+        );
+        assert_eq!(
+            place(Above, true, true, 80.),
+            (96., 216., Horizontal::Right, Vertical::Center, Above)
+        );
+        assert_eq!(
+            place(Above, false, false, 80.),
+            (116., 196., Horizontal::Center, Vertical::Bottom, Above)
+        );
+        assert_eq!(
+            place(Above, false, true, 80.),
+            (116., 284., Horizontal::Center, Vertical::Top, Above)
+        );
+    }
+
+    #[test]
+    fn inside_ends_and_bases_reflect_but_keep_their_placement() {
+        use Position::{Base, Center, End};
+        for (negative, end, base) in [(false, 76., 4.), (true, 4., 76.)] {
+            for (slot, offset) in [(End, end), (Base, base), (Center, 40.)] {
+                let bar = place(slot, true, negative, 80.);
+                let column = place(slot, false, negative, 80.);
+                assert_eq!((bar.0, bar.4), (100. + offset, slot));
+                assert_eq!((column.1, column.4), (280. - offset, slot));
+            }
+        }
+    }
+
+    #[test]
+    fn short_marks_move_labels_outside_the_same_end() {
+        for horizontal in [false, true] {
+            for negative in [false, true] {
+                assert_eq!(
+                    place(Position::End, horizontal, negative, 6.),
+                    place(Position::Above, horizontal, negative, 6.)
+                );
+            }
         }
     }
 }
