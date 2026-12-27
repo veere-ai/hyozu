@@ -378,6 +378,54 @@ impl Legend {
         });
     }
 
+    /// Occupied overlay bounds, with the same small-plot cutoff used by paint.
+    pub(super) fn overlay(&self, plot: Size) -> Option<Rectangle> {
+        let panel = self.panel(Rectangle::with_size(plot), None)?;
+        Some(Rectangle::new(panel.origin, panel.size))
+    }
+
+    fn panel(&self, plot_bounds: Rectangle, strip_rect: Option<Rectangle>) -> Option<PanelLayout> {
+        let legend = &self.config;
+        let title = self.title.as_deref();
+        let orientation = legend.orientation_value();
+        let layout = match &self.plan {
+            Plan::Gradient { .. } | Plan::Steps { .. } => {
+                match strip_rect {
+                    // The scene already gave an inset legend its strip, so
+                    // it draws whenever a readable bar fits there.
+                    Some(strip) => {
+                        let layout = panel_for_strip(legend, title, strip);
+                        if bar_length(&layout, orientation) < MIN_BAR_LENGTH {
+                            return None;
+                        }
+                        layout
+                    }
+                    // An overlay floats over the marks, so it stays out of
+                    // a cramped plot area.
+                    None => {
+                        let extent = match orientation {
+                            Orientation::Horizontal => plot_bounds.width,
+                            Orientation::Vertical => plot_bounds.height,
+                        };
+                        if extent < MIN_CHART_EXTENT {
+                            return None;
+                        }
+                        panel_for_overlay(legend, title, plot_bounds)
+                    }
+                }
+            }
+            Plan::Sizes { circles, .. } => {
+                let layout = panel_for_sizes(legend, title, circles, plot_bounds, strip_rect);
+                let room = strip_rect.unwrap_or(plot_bounds);
+                if circles.is_empty() || layout.size.width > room.width || layout.size.height > room.height {
+                    return None;
+                }
+                layout
+            }
+        };
+        Some(layout)
+    }
+
     fn paint<Theme, Renderer>(
         &self,
         frame: &mut Frame<Renderer>,
@@ -393,40 +441,8 @@ impl Legend {
         let title = self.title.as_deref();
         let orientation = legend.orientation_value();
 
-        let layout = match &self.plan {
-            Plan::Gradient { .. } | Plan::Steps { .. } => {
-                match strip_rect {
-                    // The scene already gave an inset legend its strip, so
-                    // it draws whenever a readable bar fits there.
-                    Some(strip) => {
-                        let layout = panel_for_strip(legend, title, strip);
-                        if bar_length(&layout, orientation) < MIN_BAR_LENGTH {
-                            return;
-                        }
-                        layout
-                    }
-                    // An overlay floats over the marks, so it stays out of
-                    // a cramped plot area.
-                    None => {
-                        let extent = match orientation {
-                            Orientation::Horizontal => plot_bounds.width,
-                            Orientation::Vertical => plot_bounds.height,
-                        };
-                        if extent < MIN_CHART_EXTENT {
-                            return;
-                        }
-                        panel_for_overlay(legend, title, plot_bounds)
-                    }
-                }
-            }
-            Plan::Sizes { circles, .. } => {
-                let layout = panel_for_sizes(legend, title, circles, plot_bounds, strip_rect);
-                let room = strip_rect.unwrap_or(plot_bounds);
-                if circles.is_empty() || layout.size.width > room.width || layout.size.height > room.height {
-                    return;
-                }
-                layout
-            }
+        let Some(layout) = self.panel(plot_bounds, strip_rect) else {
+            return;
         };
 
         let background = theme.background_color();

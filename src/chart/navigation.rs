@@ -8,7 +8,11 @@ use crate::data::Datum;
 use crate::mark::xy::CoordKind;
 use crate::widget::renderer::geometry;
 
-pub(super) fn targets<Message, Renderer>(plot: &plot_area::PlotArea<'_, Message, Renderer>, tree: &Tree) -> Vec<Point>
+pub(super) fn targets<Message, Renderer>(
+    plot: &plot_area::PlotArea<'_, Message, Renderer>,
+    tree: &Tree,
+    hidden: &std::collections::HashSet<String>,
+) -> Vec<Point>
 where
     Renderer: text::Renderer + geometry::Renderer,
 {
@@ -22,7 +26,7 @@ where
     };
     for (series, child) in plot.series.iter().zip(&tree.children) {
         match series {
-            plot_area::Series::Line(mark) => {
+            plot_area::Series::Line(mark) if !mark.data.name().is_some_and(|name| hidden.contains(name)) => {
                 let state = child.state.downcast_ref::<line::State<Renderer::Paragraph>>();
                 append(&mark.data.points, &state.pixel_points);
             }

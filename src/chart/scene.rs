@@ -591,6 +591,7 @@ where
         renderer: &Renderer,
         limits: &crate::core::layout::Limits,
         design: Option<&dyn crate::design::Design>,
+        hidden: &std::collections::HashSet<String>,
     ) {
         use crate::core::{Point, Size, Vector};
         use crate::data::legend::Edge;
@@ -764,9 +765,9 @@ where
         );
         let plot_tree = &mut tree.children[6];
         self.plot_area.shape_labels(plot_tree, renderer, design);
-        let series_insets = self
-            .plot_area
-            .mapped_insets(plot_tree, Size::new(plot_width, plot_height), domains);
+        let series_insets =
+            self.plot_area
+                .mapped_insets(plot_tree, Size::new(plot_width, plot_height), domains, hidden);
 
         // --- Phase 7: Final layout pass ---
         let (first_children, second_children) = tree.children.split_at_mut(5);
@@ -1040,6 +1041,15 @@ where
             })
             .collect();
 
+        for legend in &self.scale_legends {
+            if !self.scale_legend_strips.contains_key(&legend.series())
+                && let Some(panel) = legend.overlay(self.plot_area_size)
+            {
+                axis_obstacles.push(panel);
+            }
+        }
+        self.plot_area
+            .place_labels(&mut tree.children[6], &axis_obstacles, hidden, self.zoomed);
         tree.size = available;
     }
 
@@ -1061,6 +1071,32 @@ where
         };
         for (mark, (series, child)) in self.plot_area.series.iter().zip(&plot_tree.children).enumerate().rev() {
             match series {
+                crate::chart::plot_area::Series::Line(line)
+                    if !line.data.name().is_some_and(|name| hidden.contains(name)) =>
+                {
+                    let state = child
+                        .state
+                        .downcast_ref::<crate::chart::plot_area::line::State<Renderer::Paragraph>>();
+                    if line.animate && state.tick.progress() < 1. - f32::EPSILON {
+                        continue;
+                    }
+                    if let Some((_, &index)) = state
+                        .label_rects
+                        .iter()
+                        .zip(&state.label_indices)
+                        .find(|(rect, _)| (**rect + shift).contains(position))
+                    {
+                        return Some(crate::Target::EntryLabel { mark, series: 0, index });
+                    }
+                }
+                crate::chart::plot_area::Series::Rule(_) => {
+                    let state = child
+                        .state
+                        .downcast_ref::<crate::chart::plot_area::rule::State<Renderer::Paragraph>>();
+                    if state.label_rect.is_some_and(|rect| (rect + shift).contains(position)) {
+                        return Some(crate::Target::Mark(mark));
+                    }
+                }
                 crate::chart::plot_area::Series::Bars(bars) => {
                     let state = child
                         .state
@@ -1406,6 +1442,7 @@ mod tests {
             &(),
             &crate::core::layout::Limits::new(crate::core::Size::ZERO, size),
             None,
+            &Default::default(),
         );
         let plot = crate::core::Rectangle::new(scene.plot_area_offset, scene.plot_area_size);
         let mut strips: Vec<_> = scene.scale_legend_strips.values().copied().collect();

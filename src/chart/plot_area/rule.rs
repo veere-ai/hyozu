@@ -1,7 +1,8 @@
+use super::obstacles::Field;
 use super::{Domain, to_pixel};
-use crate::core::Size;
 use crate::core::layout::Limits;
 use crate::core::widget::{Tree, tree};
+use crate::core::{Point, Rectangle, Size};
 use crate::data::Datum;
 use crate::mark::rule::RuleOrientation;
 use crate::widget::canvas::{Frame, Path, Stroke};
@@ -16,6 +17,10 @@ where
 {
     /// Pixel position of the rule line
     pub position: f32,
+    /// Endpoints on the data rectangle. Empty outside the visible domain.
+    pub segment: Option<(Point, Point)>,
+    /// Final caption rectangle in the same coordinates as the stroke.
+    pub label_rect: Option<Rectangle>,
     /// The reference-line label, shaped once in `layout` and rendered in
     /// `draw` via [`crate::core::text::Renderer::fill_paragraph`]. Empty
     /// (default) when the rule has no label configured.
@@ -51,6 +56,8 @@ where
             tag: tree::Tag::of::<State<Renderer::Paragraph>>(),
             state: tree::State::new(State::<Renderer::Paragraph> {
                 position: 0.0,
+                segment: None,
+                label_rect: None,
                 label: paragraph::Plain::default(),
             }),
             children: Vec::new(),
@@ -68,9 +75,25 @@ where
         &self,
         tree: &mut Tree,
         renderer: &Renderer,
-        _limits: &Limits,
+        limits: &Limits,
         domain: &Domain,
         rect: crate::core::Rectangle,
+        design: Option<&dyn crate::design::Design>,
+    ) {
+        self.project(tree, renderer, domain, rect, design);
+        let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
+        let bounds = Rectangle::with_size(limits.bounds());
+        let mut field = Field::new(rect, bounds, vec![bounds], &[]);
+        self.reserve(state, &mut field);
+        self.place(state, &mut field);
+    }
+
+    pub(super) fn project(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        domain: &Domain,
+        rect: Rectangle,
         design: Option<&dyn crate::design::Design>,
     ) {
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
@@ -85,6 +108,9 @@ where
                 state.position = pixel.x;
             }
         }
+
+        state.label_rect = None;
+        state.segment = segment(self.data.orientation, state.position, rect);
 
         // Shape the rule's label. The 11 px size is intrinsic to the mark;
         // the design supplies the font base (default font when the chart has
@@ -111,6 +137,26 @@ where
                 letter_spacing: Default::default(),
                 weight: None,
             });
+        }
+    }
+
+    pub(super) fn reserve(&self, state: &State<Renderer::Paragraph>, field: &mut Field) {
+        if let Some((from, to)) = state.segment {
+            field.stroke(from, to, self.data.width);
+        }
+    }
+
+    pub(super) fn place(&self, state: &mut State<Renderer::Paragraph>, field: &mut Field) {
+        if state.segment.is_none() || self.data.label.is_none() {
+            return;
+        }
+        let size = state.label.min_bounds();
+        if size.width <= 0. || size.height <= 0. {
+            return;
+        }
+        state.label_rect = caption(field, self.data.orientation, state.position, self.data.width, size);
+        if let Some(rect) = state.label_rect {
+            field.reserve(rect);
         }
     }
 
@@ -149,12 +195,9 @@ where
     {
         let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
 
-        // Non-finite `data.value` propagates through `to_pixel` to a
-        // NaN position; the line path and label both crash the tessellator.
-        // Treat as a gap.
-        if !state.position.is_finite() {
+        let Some((from, to)) = state.segment else {
             return;
-        }
+        };
 
         let background = theme.background_color();
         let text_pair = theme.text_pair();
@@ -169,58 +212,12 @@ where
             text_pair.on_light
         };
 
-        let path = Path::new(|builder| match self.data.orientation {
-            RuleOrientation::Horizontal => {
-                builder.move_to(crate::core::Point::new(0.0, state.position));
-                builder.line_to(crate::core::Point::new(layout_bounds.width, state.position));
-            }
-            RuleOrientation::Vertical => {
-                builder.move_to(crate::core::Point::new(state.position, 0.0));
-                builder.line_to(crate::core::Point::new(state.position, layout_bounds.height));
-            }
-        });
+        let path = Path::line(from, to);
 
         frame.stroke(
             &path,
             Stroke::default().with_width(self.data.width).with_color(line_color),
         );
-
-        // Anchor for the cached label paragraph, computed only when a label
-        // is configured. `fill_text` shifted the glyph box from `position` by
-        // `min_bounds` per alignment (Right: −width, Bottom: −height); we apply
-        // the identical shift here so `fill_paragraph` (top-left origin) lands
-        // pixel-identically.
-        let label_anchor = self.data.label.as_ref().map(|_| {
-            let (position, align_x, align_y): (
-                crate::core::Point,
-                crate::core::alignment::Horizontal,
-                crate::core::alignment::Vertical,
-            ) = match self.data.orientation {
-                RuleOrientation::Horizontal => (
-                    crate::core::Point::new(layout_bounds.width - 4.0, state.position - 4.0),
-                    crate::core::alignment::Horizontal::Right,
-                    crate::core::alignment::Vertical::Bottom,
-                ),
-                RuleOrientation::Vertical => (
-                    crate::core::Point::new(state.position + 4.0, 4.0),
-                    crate::core::alignment::Horizontal::Left,
-                    crate::core::alignment::Vertical::Top,
-                ),
-            };
-
-            let bounds = state.label.min_bounds();
-            let anchor_x = match align_x {
-                crate::core::alignment::Horizontal::Left => position.x,
-                crate::core::alignment::Horizontal::Center => position.x - bounds.width / 2.0,
-                crate::core::alignment::Horizontal::Right => position.x - bounds.width,
-            };
-            let anchor_y = match align_y {
-                crate::core::alignment::Vertical::Top => position.y,
-                crate::core::alignment::Vertical::Center => position.y - bounds.height / 2.0,
-                crate::core::alignment::Vertical::Bottom => position.y - bounds.height,
-            };
-            crate::core::Point::new(anchor_x, anchor_y)
-        });
 
         let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
         let geometry = frame.into_geometry();
@@ -229,8 +226,112 @@ where
         });
 
         // Draw the label text on top of the line via the cached paragraph.
-        if let Some(anchor) = label_anchor {
-            labels.push(state.label.raw(), anchor + translation, line_color);
+        if let Some(rect) = state.label_rect {
+            labels.placed(state.label.raw(), rect + translation, line_color, None);
         }
+    }
+}
+
+fn segment(orientation: RuleOrientation, position: f32, rect: Rectangle) -> Option<(Point, Point)> {
+    let right = rect.x + rect.width;
+    let bottom = rect.y + rect.height;
+    match orientation {
+        RuleOrientation::Horizontal if (rect.y..=bottom).contains(&position) => {
+            Some((Point::new(rect.x, position), Point::new(right, position)))
+        }
+        RuleOrientation::Vertical if (rect.x..=right).contains(&position) => {
+            Some((Point::new(position, rect.y), Point::new(position, bottom)))
+        }
+        _ => None,
+    }
+}
+
+/// Slide the caption along the stroke before trying its opposite side.
+/// Only use intact pieces of a broken axis, in order from the default end.
+fn caption(field: &Field, orientation: RuleOrientation, position: f32, width: f32, size: Size) -> Option<Rectangle> {
+    let gap = 4_f32.max(width / 2. + 1.);
+    let horizontal = orientation == RuleOrientation::Horizontal;
+    let mut fallback = None;
+    for opposite in [false, true] {
+        for i in 0..field.clips.len() {
+            let clip = field.clips[if horizontal { field.clips.len() - 1 - i } else { i }];
+            let Some(data) = field.data.intersection(&clip) else {
+                continue;
+            };
+            if segment(orientation, position, data).is_none() {
+                continue;
+            }
+            let room = if horizontal {
+                data.width - size.width
+            } else {
+                data.height - size.height
+            };
+            if !room.is_finite() || room < 0. {
+                continue;
+            }
+            let inset = 4_f32.min(room);
+            let span = room - inset;
+            let steps = (span / 2.).ceil() as usize;
+            for step in 0..=steps {
+                let offset = inset + (step as f32 * 2.).min(span);
+                let origin = if horizontal {
+                    let y = if opposite {
+                        position + gap
+                    } else {
+                        position - gap - size.height
+                    };
+                    Point::new(data.x + data.width - offset - size.width, y)
+                } else {
+                    let x = if opposite {
+                        position - gap - size.width
+                    } else {
+                        position + gap
+                    };
+                    Point::new(x, data.y + offset)
+                };
+                let rect = Rectangle::new(origin, size);
+                if field.available(rect, clip) {
+                    return Some(rect);
+                }
+                if rect.x >= clip.x
+                    && rect.y >= clip.y
+                    && rect.x + rect.width <= clip.x + clip.width
+                    && rect.y + rect.height <= clip.y + clip.height
+                {
+                    fallback.get_or_insert(rect);
+                }
+            }
+        }
+    }
+    fallback
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crossing_rules_and_competing_captions_share_the_clear_side() {
+        let data = Rectangle::new(Point::new(12., 4.), Size::new(140., 104.));
+        let mut field = Field::new(data, data, vec![data], &[]);
+        let horizontal = RuleOrientation::Horizontal;
+        let vertical = RuleOrientation::Vertical;
+        let size = Size::new(32., 12.);
+        for (direction, at) in [(horizontal, 32.), (vertical, 124.)] {
+            let (start, end) = segment(direction, at, data).expect("visible rule");
+            field.stroke(start, end, 2.);
+        }
+        let first = caption(&field, horizontal, 32., 2., size).expect("above left of crossing");
+        assert!(first.x + first.width < 123.);
+        assert!(first.y + first.height < 32.);
+        field.reserve(first);
+        let second = caption(&field, horizontal, 32., 2., size).expect("another position");
+        assert!(field.available(second, data));
+        field.reserve(second);
+        let third = caption(&field, vertical, 124., 2., size).expect("left of vertical");
+        assert!(third.x + third.width < 124.);
+        assert!(field.available(third, data));
+        assert_eq!(segment(horizontal, 0., data), None);
+        assert_eq!(segment(vertical, f32::NAN, data), None);
     }
 }

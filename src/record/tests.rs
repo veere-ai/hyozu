@@ -5,6 +5,8 @@ use crate::core::{Color, Layout, Length, Point, Rectangle, Size, Theme, Widget, 
 use crate::widget::renderer::geometry::{Renderer as _, Style};
 use crate::widget::{Widget as _, canvas};
 
+mod endpoints;
+
 const MARKS: [Color; 4] = [
     Color::from_rgb(1.0, 0.0, 0.0),
     Color::from_rgb(0.0, 1.0, 0.0),
@@ -24,11 +26,15 @@ fn bars(values: [f64; 4]) -> crate::Data {
 }
 
 fn record(data: &crate::Data) -> Recording {
+    record_at(data, Size::new(480.0, 320.0))
+}
+
+fn record_at(data: &crate::Data, size: Size) -> Recording {
     let chart = crate::chart::<(), Theme, Recorder>(data)
         .width(Length::Fill)
         .height(Length::Fill)
         .boxed();
-    Recording::new(chart, &Theme::Light, Size::new(480.0, 320.0))
+    Recording::new(chart, &Theme::Light, size)
 }
 
 /// The filled paths painted in one of the bar colors, in paint order.
@@ -117,11 +123,12 @@ fn a_recorded_chart_keeps_its_axis_labels_as_text() {
     );
 }
 
+/// Prefer the full series path over the swatch in its legend.
 fn stroke_bounds(recording: &Recording, color: Color) -> Rectangle {
     recording
         .primitives()
         .iter()
-        .find_map(|primitive| {
+        .filter_map(|primitive| {
             if let Primitive::Path(path) = primitive
                 && let Paint::Stroke(stroke) = path.paint()
                 && stroke.style() == &Style::Solid(color)
@@ -131,6 +138,7 @@ fn stroke_bounds(recording: &Recording, color: Color) -> Rectangle {
                 None
             }
         })
+        .max_by(|a, b| a.width.total_cmp(&b.width))
         .expect("a line painted in the requested color")
 }
 

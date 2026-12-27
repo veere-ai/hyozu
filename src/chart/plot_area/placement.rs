@@ -1,0 +1,151 @@
+//! Resolve measured labels once every competing mark has projected its ink.
+
+use super::obstacles::Field;
+use super::{PlotArea, Series, State, annotation, area, bars, line, waterfall};
+use crate::core::widget::Tree;
+use crate::core::{Point, Rectangle, text};
+use crate::line::label::Position;
+use crate::widget::renderer::geometry;
+use std::collections::HashSet;
+
+enum Pass {
+    Fixed,
+    Captions,
+    Automatic,
+}
+
+impl<'a, Message, Renderer> PlotArea<'a, Message, Renderer>
+where
+    Message: 'a,
+    Renderer: text::Renderer + geometry::Renderer,
+{
+    pub(crate) fn place_labels(
+        &self,
+        tree: &mut Tree,
+        obstacles: &[Rectangle],
+        hidden: &HashSet<String>,
+        zoomed: bool,
+    ) {
+        let needs_labels = self.series.iter().any(|series| match series {
+            Series::Line(line) => {
+                line.data.label.is_some() && !line.data.name().is_some_and(|name| hidden.contains(name))
+            }
+            Series::Rule(rule) => rule.data.label.is_some(),
+            _ => false,
+        });
+        if !needs_labels {
+            return;
+        }
+
+        let data = tree.state.downcast_ref::<State>().content_rect;
+        let bounds = Rectangle::with_size(tree.size);
+        let gaps = self.gaps(tree);
+        let clips = super::unbroken(if zoomed { data } else { bounds }, gaps.x, gaps.y);
+        let mut field = Field::new(data, bounds, clips, obstacles);
+        for (series, child) in self.series.iter().zip(&tree.children) {
+            match series {
+                Series::Line(line) if !line.data.name().is_some_and(|name| hidden.contains(name)) => {
+                    line.reserve(child.state.downcast_ref(), &mut field);
+                }
+                Series::Rule(rule) => {
+                    rule.reserve(child.state.downcast_ref(), &mut field);
+                }
+                Series::Annotation(_) => {
+                    let state = child.state.downcast_ref::<annotation::State<Renderer::Paragraph>>();
+                    if let Some(placement) = state.placement {
+                        reserve_annotation(&mut field, placement);
+                    }
+                }
+                Series::Area(area) => {
+                    let state = child.state.downcast_ref::<area::State<Renderer::Paragraph>>();
+                    for (series, paths) in area.data.series.iter().zip(&state.series_strokes) {
+                        if let Some(width) = series.stroke {
+                            field.path(paths, width);
+                        }
+                    }
+                    for (series, pixels) in area.data.series.iter().zip(&state.series_points) {
+                        if let Some(marker) = &series.marker {
+                            line::reserve_markers(&mut field, pixels, &series.points, marker);
+                        }
+                    }
+                    for &rect in state.series_label_rects.iter().flatten() {
+                        field.reserve(rect);
+                    }
+                }
+                Series::Bars(bars) => {
+                    let state = child.state.downcast_ref::<bars::State<Renderer::Paragraph>>();
+                    for (i, labels) in state.label_rects.iter().enumerate() {
+                        if bars
+                            .data
+                            .series(i)
+                            .and_then(|s| s.name())
+                            .is_some_and(|name| hidden.contains(name))
+                        {
+                            continue;
+                        }
+                        for &rect in labels.iter().flatten() {
+                            field.reserve(rect);
+                        }
+                    }
+                }
+                Series::Waterfall(_) => {
+                    let state = child.state.downcast_ref::<waterfall::State<Renderer::Paragraph>>();
+                    for &rect in state.label_rects.iter().flatten() {
+                        field.reserve(rect);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Stable source order within a priority. Even a later series' path
+        // already participates when the first label chooses its position.
+        for pass in [Pass::Fixed, Pass::Captions, Pass::Automatic] {
+            for (series, child) in self.series.iter().zip(&mut tree.children) {
+                match (series, &pass) {
+                    (Series::Rule(rule), Pass::Captions) => {
+                        rule.place(child.state.downcast_mut(), &mut field);
+                    }
+                    (Series::Line(line), Pass::Fixed | Pass::Automatic) => {
+                        let Some(label) = &line.data.label else {
+                            continue;
+                        };
+                        if (label.position == Position::Auto) == matches!(pass, Pass::Automatic)
+                            && !line.data.name().is_some_and(|name| hidden.contains(name))
+                        {
+                            line.place(child.state.downcast_mut(), &mut field);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn reserve_annotation(field: &mut Field, placement: annotation::Placement) {
+    use annotation::Route;
+    field.reserve(placement.note);
+    match placement.route {
+        Some(Route::Line { from, to }) => field.stroke(from, to, 1.),
+        Some(Route::Elbow { from, corner, to }) => {
+            field.stroke(from, corner, 1.);
+            field.stroke(corner, to, 1.);
+        }
+        Some(Route::Curve { from, control, to }) => {
+            // Subdivide the projected Bézier until the chord error is
+            // under half a pixel. Include that error in the protected ink.
+            let curvature = (from.x - 2. * control.x + to.x).hypot(from.y - 2. * control.y + to.y);
+            let steps = (curvature / 2.).sqrt().ceil().clamp(1., 256.) as usize;
+            let mut previous = from;
+            for step in 1..=steps {
+                let t = step as f32 / steps as f32;
+                let axis = |a, b, c| (1. - t) * (1. - t) * a + 2. * (1. - t) * t * b + t * t * c;
+                let point = Point::new(axis(from.x, control.x, to.x), axis(from.y, control.y, to.y));
+                field.stroke(previous, point, 2.);
+                previous = point;
+            }
+        }
+        None => {}
+    }
+}

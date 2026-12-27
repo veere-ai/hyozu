@@ -2057,6 +2057,7 @@ where
             renderer,
             &layout::Limits::new(Size::ZERO, inner_size),
             design,
+            &tree.state.downcast_ref::<State>().hidden_series,
         );
         scene_tree.translation = Vector::new(scene_origin.x, scene_origin.y);
 
@@ -2080,7 +2081,7 @@ where
 
         let state = tree.state.downcast_mut::<State>();
         state.navigation = if self.scene.has_tooltip() {
-            navigation::targets(self.scene.plot_area(), &scene_tree.children[6])
+            navigation::targets(self.scene.plot_area(), &scene_tree.children[6], &state.hidden_series)
         } else {
             Vec::new()
         };
@@ -2184,6 +2185,8 @@ where
             } else {
                 state.hidden_series.insert(entry.name.clone());
             }
+            // Both the required insets and competing label positions may change.
+            shell.invalidate_layout();
             shell.capture_event();
             shell.request_redraw();
             return;
@@ -4805,6 +4808,106 @@ mod tests {
     }
 
     #[test]
+    fn displaced_endpoint_keeps_its_source_and_returns_after_a_legend_toggle() {
+        use crate::core::renderer::{Headless, Settings};
+        use crate::core::{Theme, shell, text};
+        use crate::line::label::{Position, Show};
+        use iced::futures::executor;
+        type Paragraph = <Renderer as text::Renderer>::Paragraph;
+
+        let renderer =
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
+        let label = Position::Right + Show::LastOnly;
+        let data = crate::Data::from(vec![
+            crate::line([2., 4., 6., 7.])
+                .with_name("Actual")
+                .data_labels(label.clone())
+                .into(),
+            crate::line([4., f64::NAN, 8., 7.])
+                .with_name("Plan")
+                .data_labels(label)
+                .into(),
+            crate::rule(5.).label("Target").into(),
+        ])
+        .y_axis_bounds(0., 10.)
+        .animate(false)
+        .legend(crate::legend::Config::below().interactive(true));
+        let mut chart = chart::<Action, Theme, Renderer>(&data)
+            .width(460)
+            .height(220)
+            .on_action(|a| a);
+        let mut tree = Tree::new(&chart);
+        chart.diff(&mut tree);
+        let limits = layout::Limits::new(Size::ZERO, Size::new(460., 220.));
+        let viewport = Rectangle::with_size(Size::new(700., 400.));
+        let position = |tree: &Tree, mark: usize| {
+            let state = tree.children[0].children[6].children[mark]
+                .state
+                .downcast_ref::<plot_area::line::State<Paragraph>>();
+            assert_eq!(state.label_indices, [3]);
+            state.label_rects[0]
+        };
+        chart.layout(&mut tree, &renderer, &limits);
+        let layout = Layout::new(tree.size).move_to((53., 37.));
+        let (scene, scene_tree) = layout.iter(&tree.children).next().expect("scene");
+        let (plot, plot_tree) = scene.iter(&scene_tree.children).nth(6).expect("plot");
+        let shift = plot.bounds().position() - Point::ORIGIN;
+        let actual = position(&tree, 0);
+        let plan = position(&tree, 1);
+        assert!(!actual.intersects(&plan));
+        let caption = plot_tree.children[2]
+            .state
+            .downcast_ref::<plot_area::rule::State<Paragraph>>()
+            .label_rect
+            .expect("caption");
+        let (legend, legend_tree) = scene.iter(&scene_tree.children).nth(1).expect("legend");
+        let entry = legend_tree.state.downcast_ref::<legend::State<Paragraph>>().entry_rects[0].expect("Actual");
+        let toggle = entry.center() + (legend.bounds().position() - Point::ORIGIN);
+        for (point, target) in [
+            (plan.center() + shift, crate::Target::EntryLabel {
+                mark: 1,
+                series: 0,
+                index: 3,
+            }),
+            (caption.center() + shift, crate::Target::Mark(2)),
+        ] {
+            let mut bus = shell::Bus::new();
+            for event in [
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
+                chart.update(
+                    &mut tree,
+                    &Event::Mouse(event),
+                    layout,
+                    mouse::Cursor::Available(point),
+                    &renderer,
+                    &mut shell,
+                    &viewport,
+                );
+            }
+            let expected = Action::Clicked(target);
+            assert!(bus.drain().any(|(action, _)| action == expected));
+        }
+
+        let mut bus = shell::Bus::new();
+        let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
+        chart.update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            layout,
+            mouse::Cursor::Available(toggle),
+            &renderer,
+            &mut shell,
+            &viewport,
+        );
+        assert!(tree.state.downcast_ref::<State>().hidden_series.contains("Actual"));
+        chart.layout(&mut tree, &renderer, &limits);
+        assert_eq!(position(&tree, 1), actual);
+    }
+
+    #[test]
     fn clicks_reach_the_overhanging_part_of_a_stacked_bar_label() {
         use crate::core::renderer::{Headless, Settings};
         use crate::core::{Theme, shell, text};
@@ -4893,7 +4996,7 @@ mod tests {
         ];
         let domain = Domain::linear(Range { min: 0.0, max: 1.0 }, Range { min: 0.0, max: 40.0 });
         let rect = Rectangle::with_size(Size::new(200.0, 100.0));
-        let targets = navigation::targets(&plot, &tree);
+        let targets = navigation::targets(&plot, &tree, &Default::default());
         assert_eq!(targets.len(), 2, "one keyboard stop per category, not per series");
         for (index, target) in targets.into_iter().enumerate() {
             let Some(hover::Geometry::Cartesian { data_x, entries }) =

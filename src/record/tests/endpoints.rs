@@ -1,0 +1,135 @@
+use super::*;
+use crate::core::font;
+use crate::line::label::{Position, Show};
+
+const AIR: [i32; 13] = [
+    6790, 4580, 4870, 2660, 15760, 13550, 11340, 9130, 6920, 4710, 2500, 4790, 2580,
+];
+const COMBINED: [i32; 13] = [
+    6790, 4580, 4870, 2660, 450, -1760, -3970, -6180, -8390, -10600, -12810, -10520, -12730,
+];
+const NO_BACKLOG: [i32; 13] = [6790, 4580, 4870, 2660, 450, 11050, 8840, 6630, 4420, 2210, 0, 2290, 80];
+const LATE: [i32; 13] = [
+    7300, 5600, 6400, 4700, 3000, 1300, -400, -2100, 700, -1000, -2700, 2000, 300,
+];
+const BASELINE: [i32; 13] = [
+    7300, 5600, 6400, 4700, 3000, 5800, 4100, 2400, 7100, 5400, 3700, 2000, 300,
+];
+const SIZES: [Size; 2] = [Size::new(480., 250.), Size::new(940., 320.)];
+
+fn labelled(values: [i32; 13], color: Color) -> crate::Line {
+    let label = (Position::Right + Show::LastOnly)
+        .format(|value| {
+            let count = value as i32;
+            if count.abs() < 1000 {
+                count.to_string()
+            } else {
+                format!("{},{:03}", count / 1000, count.abs() % 1000)
+            }
+        })
+        .size(12.)
+        .weight(font::Weight::Semibold)
+        .fill(color.scale_alpha(0.1));
+    crate::line(values).color(color).width(3.).data_labels(label)
+}
+
+/// Inspect the text in its actual renderer clip, including the source
+/// cluster of every glyph. Equal readings must remain distinguishable.
+fn label<'a>(recording: &'a Recording, color: Color, expected: &str) -> (&'a Run, Rectangle) {
+    let mut clip = None;
+    let mut found = None;
+    for primitive in recording.primitives() {
+        match primitive {
+            Primitive::Clip(Clip::Push(bounds)) => clip = Some(*bounds),
+            Primitive::Clip(Clip::Pop) => clip = None,
+            Primitive::Text(run) if run.color() == color && run.text() == expected => {
+                let text: String = run.glyphs().iter().map(|glyph| run.cluster(glyph)).collect();
+                assert_eq!(text, expected);
+                let bounds = clip.expect("each text run has a clip");
+                assert!(run.glyphs().iter().all(|glyph| bounds.contains(glyph.origin())));
+                assert!(found.replace((run, bounds)).is_none(), "duplicate label {expected}");
+            }
+            _ => {}
+        }
+    }
+    found.unwrap_or_else(|| panic!("expected {expected} in its series color {color:?}"))
+}
+
+fn endpoint(recording: &Recording, color: Color, value: &str) -> Rectangle {
+    let (run, clip) = label(recording, color, value);
+    let bounds = plate(recording, color.scale_alpha(0.1));
+    let line = stroke_bounds(recording, color);
+    assert!(bounds.x > line.x + line.width, "{value} must stay right of {line:?}");
+    assert!(bounds.is_within(&clip.expand(0.01)), "{value} clipped at {clip:?}");
+    assert!(
+        run.glyphs()
+            .iter()
+            .all(|glyph| bounds.expand(0.5).contains(glyph.origin()))
+    );
+    bounds
+}
+
+#[test]
+fn the_reference_stays_out_of_the_last_value_at_the_inventory_floor() {
+    let data = crate::Data::from(vec![
+        labelled(AIR, MARKS[0]).with_name("Air offer").into(),
+        labelled(COMBINED, MARKS[2]).with_name("Combined (no air)").into(),
+        crate::line(NO_BACKLOG).width(1.5).with_name("No backlog").into(),
+        crate::line(LATE)
+            .width(1.5)
+            .style(crate::LineStyle::Dashed)
+            .with_name("Late only")
+            .into(),
+        crate::line(BASELINE)
+            .width(1.5)
+            .style(crate::LineStyle::Dashed)
+            .with_name("Baseline")
+            .into(),
+        crate::rule(2500.).color(MARKS[3]).label("Floor 2,500").into(),
+    ])
+    .animate(false)
+    .legend(crate::legend::Config::below());
+    for size in SIZES {
+        let recording = record_at(&data, size);
+        let air = endpoint(&recording, MARKS[0], "2,580");
+        let combined = endpoint(&recording, MARKS[2], "-12,730");
+        let floor = stroke_bounds(&recording, MARKS[3]);
+        let line = stroke_bounds(&recording, MARKS[0]);
+        let (caption, _) = label(&recording, MARKS[3], "Floor 2,500");
+        assert!(air.y + air.height <= combined.y);
+        assert!(
+            air.y < floor.y && floor.y < air.y + air.height,
+            "the endpoint is near the floor"
+        );
+        assert!(
+            (floor.x - line.x).abs() < 0.01 && (floor.width - line.width).abs() < 0.01,
+            "the rule spans the data, clear of the endpoint inset at {size:?}: {floor:?} vs {line:?}"
+        );
+        assert!(
+            caption.glyphs().iter().all(|glyph| glyph.origin().x < air.x),
+            "the caption stays on the data side of the inset"
+        );
+    }
+}
+
+#[test]
+fn close_and_equal_last_values_keep_separate_labels_on_the_requested_side() {
+    for (other, text) in [(NO_BACKLOG, "80"), (LATE, "300")] {
+        for size in SIZES {
+            for ceiling in [12000., 20000.] {
+                let data = crate::Data::from(vec![
+                    labelled(BASELINE, MARKS[0]).into(),
+                    labelled(other, MARKS[2]).into(),
+                ])
+                .y_axis_bounds(-15000., ceiling);
+                let recording = record_at(&data, size);
+                let first = endpoint(&recording, MARKS[0], "300");
+                let second = endpoint(&recording, MARKS[2], text);
+                assert!(
+                    !first.intersects(&second),
+                    "colliding readings at {size:?}: {first:?} and {second:?}"
+                );
+            }
+        }
+    }
+}

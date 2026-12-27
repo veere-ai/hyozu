@@ -16,7 +16,9 @@ pub mod gauge;
 pub mod geo;
 pub mod heatmap;
 pub mod line;
+mod obstacles;
 pub mod pie;
+mod placement;
 pub mod rule;
 pub mod sector;
 pub mod text;
@@ -936,10 +938,16 @@ where
     ) -> Insets {
         let bounds = (x_bounds.0, x_bounds.1, y_bounds.0, y_bounds.1);
         let domains = self.domains(Some(bounds), None, Mappings::default(), Mappings::default());
-        self.mapped_insets(tree, plot_size, domains)
+        self.mapped_insets(tree, plot_size, domains, &Default::default())
     }
 
-    pub(super) fn mapped_insets(&self, tree: &Tree, plot_size: crate::core::Size, domains: Domains) -> Insets {
+    pub(super) fn mapped_insets(
+        &self,
+        tree: &Tree,
+        plot_size: crate::core::Size,
+        domains: Domains,
+        hidden: &std::collections::HashSet<String>,
+    ) -> Insets {
         let mut insets = Insets::default();
         let mut lines = Insets::default();
         for (i, series) in self.series.iter().enumerate() {
@@ -949,7 +957,7 @@ where
                     let Domain { x, y, .. } = domains.primary;
                     insets.include(bars.min_insets(state.downcast_ref(), plot_size, (x.min, x.max), (y.min, y.max)));
                 }
-                Series::Line(line) => {
+                Series::Line(line) if !line.data.name().is_some_and(|name| hidden.contains(name)) => {
                     let domain = domains.for_side(self.axis_side[i]);
                     lines.include(line.min_insets(state.downcast_ref(), plot_size, domain));
                 }
@@ -1001,6 +1009,7 @@ where
             geo_config,
             design,
         );
+        self.place_labels(tree, axis_obstacles, &Default::default(), false);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1072,7 +1081,7 @@ where
                     );
                 }
                 Series::Line(line) => {
-                    line.layout_measured(series_tree.state.downcast_mut(), use_domain, plot_rect, axis_obstacles);
+                    line.project(series_tree.state.downcast_mut(), use_domain, plot_rect);
                 }
                 Series::Bars(bars) => {
                     bars.layout(series_tree, renderer, limits, use_domain, plot_rect, design);
@@ -1096,7 +1105,7 @@ where
                     xy.layout(series_tree, renderer, limits, use_domain, plot_rect, geo_plane_ref);
                 }
                 Series::Rule(rule) => {
-                    rule.layout(series_tree, renderer, limits, use_domain, plot_rect, design);
+                    rule.project(series_tree, renderer, use_domain, plot_rect, design);
                 }
                 Series::Band(band) => {
                     band.layout(series_tree, renderer, limits, use_domain, plot_rect, design);

@@ -1,3 +1,4 @@
+use super::obstacles::Field;
 use super::{Domain, to_pixel};
 use crate::animation;
 use crate::core::Size;
@@ -37,6 +38,10 @@ where
     pub bar_width: f32,
     /// Label texts for points that have labels
     pub label_texts: Vec<String>,
+    /// Original datum for each measured label, including noncontiguous selections.
+    pub label_indices: Vec<usize>,
+    /// Connectors for labels displaced from their natural anchor.
+    pub leaders: Vec<(Point, Point)>,
     /// Data-label paragraphs, shaped once in `layout` and rendered in `draw`
     /// via [`crate::core::text::Renderer::fill_paragraph`]. Keyed the same as
     /// `label_texts`/`label_rects` (one entry per drawn label, in placement
@@ -117,6 +122,8 @@ where
                 columns: Vec::new(),
                 bar_width: 0.0,
                 label_texts: Vec::new(),
+                label_indices: Vec::new(),
+                leaders: Vec::new(),
                 labels: Vec::new(),
                 label_positions: Vec::new(),
                 label_rects: Vec::new(),
@@ -142,6 +149,8 @@ where
         design: Option<&dyn crate::design::Design>,
     ) {
         state.label_texts.clear();
+        state.label_indices.clear();
+        state.leaders.clear();
         state.label_positions.clear();
         state.label_rects.clear();
         let Some(label_config) = &self.data.label else {
@@ -159,7 +168,8 @@ where
         let label_font = label_config.text.resolved_font(default_font);
         let hint_factor = renderer.hint_factor();
 
-        for (_, point) in selected(&self.data.points, label_config.show) {
+        for (datum, point) in selected(&self.data.points, label_config.show) {
+            state.label_indices.push(datum);
             let label_text = (label_config.format)(point.y);
             let index = state.label_texts.len();
             if index == state.labels.len() {
@@ -199,14 +209,13 @@ where
             return insets;
         }
         let unit = Rectangle::with_size(Size::new(1., 1.));
-        let labels = selected(&self.data.points, config.show).zip(&state.labels);
-        for ((_, datum), paragraph) in labels {
-            let point = to_pixel(domain, unit, *datum);
+        for (&datum, paragraph) in state.label_indices.iter().zip(&state.labels) {
+            let point = to_pixel(domain, unit, self.data.points[datum]);
             let bounds = paragraph.min_bounds();
             if !(0.0..=1.0).contains(&point.x) || !(0.0..=1.0).contains(&point.y) || bounds.width == 0.0 {
                 continue;
             }
-            let rect = compute_label_rect(Point::ORIGIN, bounds.width, bounds.height, config.position);
+            let rect = anchored(Point::ORIGIN, bounds, config.position, self.clearance());
             insets.left = insets.left.max(required(size.width, 1. - point.x, -rect.x));
             insets.right = insets.right.max(required(size.width, point.x, rect.x + rect.width));
             insets.top = insets.top.max(required(size.height, 1. - point.y, -rect.y));
@@ -222,7 +231,7 @@ where
         &self,
         tree: &mut Tree,
         renderer: &Renderer,
-        _limits: &Limits,
+        limits: &Limits,
         domain: &Domain,
         rect: Rectangle,
         obstacles: &[Rectangle],
@@ -230,16 +239,14 @@ where
     ) {
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
         self.shape_labels(state, renderer, design);
-        self.layout_measured(state, domain, rect, obstacles);
+        self.project(state, domain, rect);
+        let bounds = Rectangle::with_size(limits.bounds());
+        let mut field = Field::new(rect, bounds, vec![bounds], obstacles);
+        self.reserve(state, &mut field);
+        self.place(state, &mut field);
     }
 
-    pub(super) fn layout_measured(
-        &self,
-        state: &mut State<Renderer::Paragraph>,
-        domain: &Domain,
-        rect: Rectangle,
-        obstacles: &[Rectangle],
-    ) {
+    pub(super) fn project(&self, state: &mut State<Renderer::Paragraph>, domain: &Domain, rect: Rectangle) {
         state.pixel_points = self.data.points.iter().map(|p| to_pixel(domain, rect, *p)).collect();
         state.floor_y = floor_y(domain, rect);
         let zero = to_pixel(domain, rect, Datum::ORIGIN).y;
@@ -254,57 +261,76 @@ where
             Some(group) => place_columns(group, domain, rect),
             None => (Vec::new(), 0.0),
         };
+    }
 
+    pub(super) fn reserve(&self, state: &State<Renderer::Paragraph>, field: &mut Field) {
+        field.path(&state.path, self.data.width);
+        if let Some(marker) = &self.data.marker {
+            reserve_markers(field, &state.pixel_points, &self.data.points, marker);
+        }
+        if let Some(connector) = &self.data.drop_lines {
+            for &point in &state.pixel_points {
+                field.stroke(point, Point::new(point.x, state.floor_y), connector.width_value());
+            }
+        }
+    }
+
+    fn clearance(&self) -> f32 {
+        let radius = self.data.marker.as_ref().map_or(0., marker_radius);
+        (radius.max(self.data.width / 2.) + 1.).max(PADDING)
+    }
+
+    pub(super) fn place(&self, state: &mut State<Renderer::Paragraph>, field: &mut Field) {
         let Some(config) = &self.data.label else {
             return;
         };
-        let segments: Vec<_> = state
-            .path
-            .iter()
-            .flat_map(|run| run.windows(2).map(|w| (w[0], w[1])))
-            .collect();
-
-        state.label_positions.clear();
-        state.label_rects.clear();
-        let points = selected(&self.data.points, config.show).enumerate();
-        for (index, (datum, _)) in points {
+        for index in 0..state.label_indices.len() {
+            let datum = state.label_indices[index];
             let point = state.pixel_points[datum];
-            if !point.x.is_finite() || !point.y.is_finite() {
+            let Some(clip) = field.clip(point) else {
                 continue;
-            }
+            };
             let bounds = state.labels[index].min_bounds();
-            if bounds.width <= 0.0 {
+            if bounds.width <= 0. || bounds.height <= 0. {
                 continue;
             }
+            let clearance = self.clearance();
             let (position, label) = match config.position {
-                Position::Auto => place_label(
-                    point,
-                    bounds.width,
-                    bounds.height,
-                    &segments,
-                    &state.label_rects,
-                    obstacles,
-                    Some(rect),
-                ),
+                Position::Auto => {
+                    let Some(data) = clip.intersection(&field.data) else {
+                        continue;
+                    };
+                    automatic(point, bounds, clearance, |rect| field.available(rect, data), Some(data))
+                }
                 position => {
-                    let start = compute_label_rect(point, bounds.width, bounds.height, position);
-                    let slot = search_from_position(start, &segments, &state.label_rects, obstacles, None, 10)
-                        .map(|(slot, _)| slot)
-                        .unwrap_or(start);
-                    (position, slot)
+                    let start = anchored(point, bounds, position, clearance);
+                    (position, fixed(field, clip, start, position))
                 }
             };
+
+            let natural = anchored(point, bounds, position, clearance);
+            if natural != label {
+                let edge = Point::new(
+                    point.x.clamp(label.x, label.x + label.width),
+                    point.y.clamp(label.y, label.y + label.height),
+                );
+                field.stroke(point, edge, 1.);
+                state.leaders.push((point, edge));
+            }
+            field.reserve(label);
 
             // A gap in projected coordinates must not shift later paragraphs
             // onto the wrong points.
             let slot = state.label_rects.len();
             state.labels.swap(index, slot);
             state.label_texts.swap(index, slot);
+            state.label_indices.swap(index, slot);
             state.label_positions.push(position);
             state.label_rects.push(label);
         }
         state.labels.truncate(state.label_rects.len());
         state.label_texts.truncate(state.label_rects.len());
+        state.label_indices.truncate(state.label_rects.len());
     }
 
     /// Draws the line using pre-calculated pixel coordinates
@@ -357,7 +383,7 @@ where
     {
         let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
 
-        if state.pixel_points.len() < 2 {
+        if state.pixel_points.is_empty() {
             return;
         }
 
@@ -389,7 +415,7 @@ where
         let animating = progress < 1.0 - f32::EPSILON;
         let animated_pixel_points = animate_pixel_points(&state.pixel_points, &state.previous_pixel_points, progress);
 
-        if animated_pixel_points.len() < 2 {
+        if animated_pixel_points.is_empty() {
             return;
         }
 
@@ -457,6 +483,14 @@ where
         }
 
         stroke_runs(&mut frame, runs, stroke);
+        if !animating {
+            for &(point, edge) in &state.leaders {
+                frame.stroke(
+                    &Path::line(point, edge),
+                    Stroke::default().with_color(color).with_width(1.),
+                );
+            }
+        }
 
         // Draw the geometry at the layout position
         let geometry = frame.into_geometry();
@@ -501,12 +535,7 @@ where
                 .map(|spec| spec.resolve(background, text_pair, &seed, None));
             let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
             for (rect, paragraph) in state.label_rects.iter().zip(&state.labels) {
-                labels.push_backed(
-                    paragraph.raw(),
-                    rect.position() + translation,
-                    label_color,
-                    label_fill_color.map(|fill| (fill, 0.0)),
-                );
+                labels.placed(paragraph.raw(), *rect + translation, label_color, label_fill_color);
             }
         }
     }
@@ -726,6 +755,39 @@ impl Paint {
     }
 }
 
+fn marker_radius(marker: &marker::Marker) -> f32 {
+    let stroke = if marker.stroke.is_some() {
+        marker.stroke_width
+    } else if marker.shape == marker::Shape::X {
+        marker.stroke_width.max(2.)
+    } else {
+        0.
+    };
+    (marker.size + stroke) / 2.
+}
+
+fn markers<'a>(pixels: &'a [Point], raw: &'a [Datum], config: &marker::Marker) -> impl Iterator<Item = Point> + 'a {
+    let show = match config.show {
+        marker::Show::Any => Show::Any,
+        marker::Show::FirstOnly => Show::FirstOnly,
+        marker::Show::LastOnly => Show::LastOnly,
+        marker::Show::FirstAndLast => Show::FirstAndLast,
+        marker::Show::MinMaxFirst => Show::MinMaxFirst,
+        marker::Show::MinMaxAll => Show::MinMaxAll,
+        marker::Show::MinMaxLast => Show::MinMaxLast,
+    };
+    selected(raw, show)
+        .filter_map(|(i, _)| pixels.get(i).copied())
+        .filter(|p| p.x.is_finite() && p.y.is_finite())
+}
+
+pub(super) fn reserve_markers(field: &mut Field, pixels: &[Point], raw: &[Datum], config: &marker::Marker) {
+    let radius = marker_radius(config);
+    for point in markers(pixels, raw, config) {
+        field.reserve(Rectangle::new(point, Size::ZERO).expand(radius));
+    }
+}
+
 /// Draws the markers for a polyline series into `frame`.
 ///
 /// Used by both line and area renderers so marker semantics (Show filter,
@@ -743,66 +805,15 @@ pub(super) fn draw_markers<R>(
 ) where
     R: geometry::Renderer,
 {
-    use marker::{Shape, Show};
+    use marker::Shape;
 
     let marker_color = config
         .color
         .map(|spec| spec.resolve(background, text_pair, seed, None))
         .unwrap_or(base_color);
 
-    let n = pixel_points.len();
-    if n == 0 {
-        return;
-    }
-
-    let minmax_indices: Vec<usize> = match config.show {
-        Show::MinMaxFirst | Show::MinMaxAll | Show::MinMaxLast => {
-            let (min_val, max_val) = raw_points
-                .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
-                    (lo.min(p.y), hi.max(p.y))
-                });
-            match config.show {
-                Show::MinMaxFirst => {
-                    let lo = raw_points.iter().position(|p| p.y == min_val);
-                    let hi = raw_points.iter().position(|p| p.y == max_val);
-                    [lo, hi].into_iter().flatten().collect()
-                }
-                Show::MinMaxLast => {
-                    let lo = raw_points.iter().rposition(|p| p.y == min_val);
-                    let hi = raw_points.iter().rposition(|p| p.y == max_val);
-                    [lo, hi].into_iter().flatten().collect()
-                }
-                Show::MinMaxAll => raw_points
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| p.y == min_val || p.y == max_val)
-                    .map(|(i, _)| i)
-                    .collect(),
-                _ => vec![],
-            }
-        }
-        _ => vec![],
-    };
-
-    for (idx, point) in pixel_points.iter().enumerate() {
-        // Non-finite pixel = gap; skip the marker rather than feeding NaN
-        // coordinates into the shape path.
-        if !point.x.is_finite() || !point.y.is_finite() {
-            continue;
-        }
-        let visible = match config.show {
-            Show::Any => true,
-            Show::FirstOnly => idx == 0,
-            Show::LastOnly => idx == n - 1,
-            Show::FirstAndLast => idx == 0 || idx == n - 1,
-            Show::MinMaxFirst | Show::MinMaxAll | Show::MinMaxLast => minmax_indices.contains(&idx),
-        };
-        if !visible {
-            continue;
-        }
-
-        let path = build_marker_path(config.shape, *point, config.size);
+    for point in markers(pixel_points, raw_points, config) {
+        let path = build_marker_path(config.shape, point, config.size);
 
         if config.shape != Shape::X {
             frame.fill(&path, marker_color);
@@ -930,9 +941,16 @@ fn required(extent: f32, unit: f32, reach: f32) -> f32 {
     (extent - (extent - reach) / unit).max(0.0)
 }
 
+const PADDING: f32 = 6.;
+
 /// Compute label rectangle for a given position (pixel coordinates)
 pub(super) fn compute_label_rect(point: Point, label_width: f32, label_height: f32, position: Position) -> Rectangle {
-    let padding = 6.0;
+    anchored(point, Size::new(label_width, label_height), position, PADDING)
+}
+
+fn anchored(point: Point, size: Size, position: Position, padding: f32) -> Rectangle {
+    let label_width = size.width;
+    let label_height = size.height;
 
     match position {
         Position::Auto | Position::Above => Rectangle::new(
@@ -1019,14 +1037,33 @@ fn is_valid_placement(
     !hits_label
 }
 
+/// Slide along the authored side first. An outward offset is allowed
+/// when the adjacent stroke or a larger neighboring marker blocks it.
+fn fixed(field: &Field, clip: Rectangle, start: Rectangle, position: Position) -> Rectangle {
+    let vertical = matches!(position, Position::Left | Position::Right);
+    let on_side = |rect: Rectangle| match position {
+        Position::Left => rect.x <= start.x,
+        Position::Right => rect.x >= start.x,
+        Position::Above => rect.y <= start.y,
+        Position::Below => rect.y >= start.y,
+        Position::Auto => false,
+    };
+    let tangential = |rect: Rectangle| if vertical { rect.x == start.x } else { rect.y == start.y };
+    let valid = |rect| on_side(rect) && field.available(rect, clip);
+    let steps = ((if vertical { clip.height } else { clip.width }) / 4.)
+        .ceil()
+        .clamp(1., 256.) as i32;
+    search_from_position(start, |rect| tangential(rect) && valid(rect), steps)
+        .or_else(|| search_from_position(start, valid, 10))
+        .map(|(rect, _)| rect)
+        .unwrap_or_else(|| clamp_to_bounds(start, clip))
+}
+
 /// Search outward from a starting rect to find a valid placement
 /// Returns the valid rect and distance traveled, or None if no valid position found
 fn search_from_position(
     start_rect: Rectangle,
-    line_segments: &[(Point, Point)],
-    existing_labels: &[Rectangle],
-    obstacles: &[Rectangle],
-    plot_bounds: Option<Rectangle>,
+    valid: impl Fn(Rectangle) -> bool,
     max_steps: i32,
 ) -> Option<(Rectangle, f32)> {
     let step_size = 4.0;
@@ -1044,7 +1081,7 @@ fn search_from_position(
     ];
 
     // Check starting position first
-    if is_valid_placement(start_rect, line_segments, existing_labels, obstacles, plot_bounds) {
+    if valid(start_rect) {
         return Some((start_rect, 0.0));
     }
 
@@ -1058,7 +1095,7 @@ fn search_from_position(
                 crate::core::Size::new(start_rect.width, start_rect.height),
             );
 
-            if is_valid_placement(rect, line_segments, existing_labels, obstacles, plot_bounds) {
+            if valid(rect) {
                 let actual_distance = (dx * offset).abs() + (dy * offset).abs();
                 return Some((rect, actual_distance));
             }
@@ -1099,6 +1136,22 @@ pub(super) fn place_label(
     obstacles: &[Rectangle],
     plot_bounds: Option<Rectangle>,
 ) -> (Position, Rectangle) {
+    automatic(
+        point,
+        Size::new(label_width, label_height),
+        PADDING,
+        |rect| is_valid_placement(rect, line_segments, existing_labels, obstacles, plot_bounds),
+        plot_bounds,
+    )
+}
+
+fn automatic(
+    point: Point,
+    size: Size,
+    clearance: f32,
+    valid: impl Fn(Rectangle) -> bool,
+    plot_bounds: Option<Rectangle>,
+) -> (Position, Rectangle) {
     // Start from each ideal position and search outward
     let candidates = [Position::Above, Position::Below, Position::Right, Position::Left];
 
@@ -1106,16 +1159,9 @@ pub(super) fn place_label(
     let mut best_result: Option<(Position, Rectangle, f32)> = None;
 
     for candidate in candidates {
-        let start_rect = compute_label_rect(point, label_width, label_height, candidate);
+        let start_rect = anchored(point, size, candidate, clearance);
 
-        if let Some((found_rect, distance)) = search_from_position(
-            start_rect,
-            line_segments,
-            existing_labels,
-            obstacles,
-            plot_bounds,
-            max_search_steps,
-        ) {
+        if let Some((found_rect, distance)) = search_from_position(start_rect, &valid, max_search_steps) {
             // Prefer results with smaller distance traveled
             let dominated = best_result
                 .as_ref()
@@ -1138,7 +1184,7 @@ pub(super) fn place_label(
     // step budget — we'd rather accept a small overlap with a line than
     // render "190" as "19".
     let (pos, rect) = best_result.map(|(pos, rect, _)| (pos, rect)).unwrap_or_else(|| {
-        let rect = compute_label_rect(point, label_width, label_height, Position::Above);
+        let rect = anchored(point, size, Position::Above, clearance);
         (Position::Above, rect)
     });
 
@@ -1208,6 +1254,24 @@ fn animate_pixel_points(cur: &[Point], prev: &[Point], progress: f32) -> Vec<Poi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_label_uses_the_next_clear_side_across_series() {
+        let bounds = Rectangle::with_size(Size::new(180., 120.));
+        let mut field = Field::new(bounds, bounds, vec![bounds], &[]);
+        let point = Point::new(90., 60.);
+        let size = Size::new(36., 12.);
+        let choose = |field: &Field| automatic(point, size, PADDING, |r| field.available(r, bounds), Some(bounds));
+        let above = choose(&field);
+        assert_eq!(above.0, Position::Above);
+        field.path(&[vec![Point::new(0., 42.), Point::new(180., 42.)]], 3.);
+        let below = choose(&field);
+        assert_eq!(below.0, Position::Below);
+        field.reserve(below.1);
+        let right = choose(&field);
+        assert_eq!(right.0, Position::Right);
+        assert!(field.available(right.1, bounds));
+    }
 
     #[test]
     fn label_selection_preserves_source_indices_through_gaps_and_ties() {

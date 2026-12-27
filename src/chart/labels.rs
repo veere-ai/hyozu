@@ -95,6 +95,14 @@ impl<'p, P: text::Paragraph> Layer<'p, P> {
     pub(crate) fn push(&mut self, paragraph: &'p P, anchor: Point, color: Color) {
         self.push_backed(paragraph, anchor, color, None);
     }
+    /// A plot-local pass already checked this rectangle against neighboring
+    /// marks and chrome. Drawing and hit testing must use that exact result.
+    pub(crate) fn placed(&mut self, paragraph: &'p P, rect: Rectangle, color: Color, fill: Option<Color>) {
+        if let Some(fill) = fill {
+            self.plates.push((rect, fill));
+        }
+        self.labels.push((paragraph, rect.position(), color));
+    }
     pub(crate) fn push_backed(
         &mut self,
         paragraph: &'p P,
