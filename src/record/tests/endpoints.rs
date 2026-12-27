@@ -35,14 +35,14 @@ fn labelled(values: [i32; 13], color: Color) -> crate::Line {
 
 /// Inspect the text in its actual renderer clip, including the source
 /// cluster of every glyph. Equal readings must remain distinguishable.
-fn label<'a>(recording: &'a Recording, color: Color, expected: &str) -> (&'a Run, Rectangle) {
+fn label<'a>(recording: &'a Recording, expected: &str, matches: impl Fn(&Run) -> bool) -> (&'a Run, Rectangle) {
     let mut clip = None;
     let mut found = None;
     for primitive in recording.primitives() {
         match primitive {
             Primitive::Clip(Clip::Push(bounds)) => clip = Some(*bounds),
             Primitive::Clip(Clip::Pop) => clip = None,
-            Primitive::Text(run) if run.color() == color && run.text() == expected => {
+            Primitive::Text(run) if run.text() == expected && matches(run) => {
                 let text: String = run.glyphs().iter().map(|glyph| run.cluster(glyph)).collect();
                 assert_eq!(text, expected);
                 let bounds = clip.expect("each text run has a clip");
@@ -52,12 +52,28 @@ fn label<'a>(recording: &'a Recording, color: Color, expected: &str) -> (&'a Run
             _ => {}
         }
     }
-    found.unwrap_or_else(|| panic!("expected {expected} in its series color {color:?}"))
+    found.unwrap_or_else(|| panic!("missing label {expected}"))
 }
 
 fn endpoint(recording: &Recording, color: Color, value: &str) -> Rectangle {
-    let (run, clip) = label(recording, color, value);
-    let bounds = plate(recording, color.scale_alpha(0.1));
+    use crate::Design;
+
+    let fill = color.scale_alpha(0.1);
+    let bounds = plate(recording, fill);
+    let (run, clip) = label(recording, value, |run| {
+        run.glyphs()
+            .iter()
+            .any(|glyph| bounds.expand(0.5).contains(glyph.origin()))
+    });
+    let surface = Theme::Light.background_color().mix(color, fill.a);
+    let ink = surface.mix(run.color(), run.color().a);
+    assert!(
+        ink.relative_contrast(surface) >= 4.5,
+        "{value} must be readable on its plate"
+    );
+    if color.relative_contrast(surface) >= 4.5 {
+        assert_eq!(run.color(), color, "readable series ink stays unchanged");
+    }
     let line = stroke_bounds(recording, color);
     assert!(bounds.x > line.x + line.width, "{value} must stay right of {line:?}");
     assert!(bounds.is_within(&clip.expand(0.01)), "{value} clipped at {clip:?}");
@@ -95,7 +111,7 @@ fn the_reference_stays_out_of_the_last_value_at_the_inventory_floor() {
         let combined = endpoint(&recording, MARKS[2], "-12,730");
         let floor = stroke_bounds(&recording, MARKS[3]);
         let line = stroke_bounds(&recording, MARKS[0]);
-        let (caption, _) = label(&recording, MARKS[3], "Floor 2,500");
+        let (caption, _) = label(&recording, "Floor 2,500", |run| run.color() == MARKS[3]);
         assert!(air.y + air.height <= combined.y);
         assert!(
             air.y < floor.y && floor.y < air.y + air.height,

@@ -127,3 +127,26 @@ A geographic feature keeps its properties and identity through projection, drawi
 ### Followups
 
 None.
+
+## D5 — Keep automatic point labels readable on light and dark surfaces
+
+**Date** 2026-12-27 · **Context** Workplan Oracle B 0.90, B 0.87, B 0.88 · **Status** decided
+
+### Issue
+
+In an unmodified revenue dashboard the Budget line was pale enough that its inherited 19.3 label nearly disappeared.
+
+### Options
+
+| | A — Resolve with the text pair | **B — Adjust only weak ink** | C — Theme text |
+|---|---|---|---|
+| Legibility | Existing competition threshold | **Target 4.5∶1 for implicit small labels** | Theme dependent |
+| Identity | Can lose readable hues | **Keep passing colors and mix minimally** | All implicit labels share ink |
+
+### Decision
+
+Use B for line and area point labels. The three reviewers agreed that legibility and series identity both matter. Composite any label fill over the chart background. Account for alpha when checking inherited ink. Mix toward contrasting text only as far as needed. Preserve explicit label colors and line strokes. Use the same ink in native and recorded output.
+
+### Why
+
+The current text pair can discard a readable series color. Label ink is independent of line weight and paint. The chart background is an estimate where a series passes behind an unfilled label.

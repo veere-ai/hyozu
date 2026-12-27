@@ -523,16 +523,15 @@ where
         if let Some(label_config) = &self.data.label
             && !animating
         {
-            // Resolve label color (defaults to line color)
-            let label_color = if let Some(label_color_spec) = label_config.color {
-                label_color_spec.resolve(background, text_pair, &seed, None)
-            } else {
-                color
-            };
-
             let label_fill_color = label_config
                 .fill
                 .map(|spec| spec.resolve(background, text_pair, &seed, None));
+            let label_color = if let Some(label_color_spec) = label_config.color {
+                label_color_spec.resolve(background, text_pair, &seed, None)
+            } else {
+                crate::chart::labels::point_ink(color, background, label_fill_color, text_pair)
+            };
+
             let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
             for (rect, paragraph) in state.label_rects.iter().zip(&state.labels) {
                 labels.placed(paragraph.raw(), *rect + translation, label_color, label_fill_color);

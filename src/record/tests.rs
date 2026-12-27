@@ -161,6 +161,7 @@ fn measured_endpoint_stays_on_its_authored_side_after_chart_clipping() {
     for (order, position) in [(Order::Forward, Position::Right), (Order::Reverse, Position::Left)] {
         let label = (position + Show::LastOnly)
             .format(|_| "−€123,456".into())
+            .color(MARKS[3])
             .fill(MARKS[1]);
         let data = crate::data(crate::line([3., 1., 4.]).color(MARKS[0]).data_labels(label))
             .x_axis(|axis| axis.with_order(order).none())
@@ -179,10 +180,13 @@ fn measured_endpoint_stays_on_its_authored_side_after_chart_clipping() {
         assert!(bounds.x >= 0. && bounds.x + bounds.width <= recording.size().width + 0.01);
         let glyphs: Vec<_> = runs(&recording)
             .into_iter()
-            .filter(|run| run.color() == MARKS[0])
+            .filter(|run| run.color() == MARKS[3])
             .flat_map(Run::glyphs)
             .collect();
-        assert!(!glyphs.is_empty(), "the endpoint must still be drawn");
+        assert!(
+            !glyphs.is_empty(),
+            "the endpoint keeps its explicit ink even at low contrast"
+        );
         assert!(glyphs.iter().all(|glyph| bounds.expand(0.5).contains(glyph.origin())));
     }
 }

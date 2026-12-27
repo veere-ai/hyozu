@@ -642,15 +642,14 @@ where
                         .resolve(background, text_pair, &seed, None)
                 };
 
-                let label_color = if let Some(label_color_spec) = label_config.color {
-                    label_color_spec.resolve(background, text_pair, &seed, None)
-                } else {
-                    base_color
-                };
-
                 let label_fill_color = label_config
                     .fill
                     .map(|spec| spec.resolve(background, text_pair, &seed, None));
+                let label_color = if let Some(label_color_spec) = label_config.color {
+                    label_color_spec.resolve(background, text_pair, &seed, None)
+                } else {
+                    crate::chart::labels::point_ink(base_color, background, label_fill_color, text_pair)
+                };
 
                 let paragraphs = &state.series_labels[series_idx];
                 let positions = &state.series_label_positions[series_idx];

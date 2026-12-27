@@ -2,6 +2,47 @@
 //! canvas frames, while glyphs can use the breathing room around the plot.
 use crate::core::{Color, Point, Rectangle, Vector, text};
 
+/// Keep readable series ink intact. For weak ink, solve the contrast ratio
+/// for the nearest passing luminance in the direction of the theme text.
+pub fn point_ink(series: Color, background: Color, fill: Option<Color>, text: crate::color::Pair) -> Color {
+    const CONTRAST: f32 = 4.5;
+
+    let surface = fill.map_or(background, |fill| over(fill, background));
+    let ink = over(series, surface);
+    let start = ink.relative_luminance();
+    let surface_level = surface.relative_luminance() + 0.05;
+    let dark = surface_level / CONTRAST - 0.05;
+    let light = surface_level * CONTRAST - 0.05;
+    let readable = |level: f32| level <= dark || level >= light;
+    if readable(start) {
+        return series;
+    }
+
+    let target = [text.on_light, text.on_dark]
+        .into_iter()
+        .map(|color| over(color, surface))
+        .find(|color| readable(color.relative_luminance()))
+        .unwrap_or(if dark >= 0.0 { Color::BLACK } else { Color::WHITE });
+    let end = target.relative_luminance();
+    // iced mixes in linear light, so luminance follows the same fraction.
+    // Allow for rounding when converting the mixed color back to sRGB.
+    let limit = if end < start { dark - 1e-6 } else { light + 1e-6 };
+    let fraction = (limit - start) / (end - start);
+    if fraction >= 1.0 {
+        target
+    } else {
+        ink.mix(target, fraction)
+    }
+}
+
+fn over(color: Color, surface: Color) -> Color {
+    if color.a == 1.0 {
+        color
+    } else {
+        Color { a: 1.0, ..surface }.mix(Color { a: 1.0, ..color }, color.a)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Space {
     outer: Rectangle,
