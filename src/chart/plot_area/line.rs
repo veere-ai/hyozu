@@ -133,8 +133,90 @@ where
         // No children to diff
     }
 
-    /// Layout the line - transforms data coordinates to pixel coordinates
-    /// and creates child nodes for labels
+    /// Shape the chosen labels ahead of the axis inset pass. The same paragraphs
+    /// supply the collision boxes and the glyphs in the chart layer.
+    pub(super) fn shape_labels(
+        &self,
+        state: &mut State<Renderer::Paragraph>,
+        renderer: &Renderer,
+        design: Option<&dyn crate::design::Design>,
+    ) {
+        state.label_texts.clear();
+        state.label_positions.clear();
+        state.label_rects.clear();
+        let Some(label_config) = &self.data.label else {
+            state.labels.clear();
+            return;
+        };
+        let default_font = design
+            .map(|d| d.data_label_text().resolved_font(renderer.font()))
+            .unwrap_or_else(|| renderer.font());
+        let default_size = design
+            .and_then(|d| d.data_label_text().size)
+            .map(|p| p.0)
+            .unwrap_or(12.0);
+        let label_size = label_config.text.resolved_size(default_size);
+        let label_font = label_config.text.resolved_font(default_font);
+        let hint_factor = renderer.hint_factor();
+
+        for (_, point) in selected(&self.data.points, label_config.show) {
+            let label_text = (label_config.format)(point.y);
+            let index = state.label_texts.len();
+            if index == state.labels.len() {
+                state.labels.push(paragraph::Plain::default());
+            }
+            let paragraph = &mut state.labels[index];
+            let _ = paragraph.update(text::Text {
+                content: &label_text,
+                bounds: Size::INFINITE,
+                size: label_size.into(),
+                line_height: text::LineHeight::default(),
+                font: label_font,
+                align_x: text::Alignment::Left,
+                align_y: crate::core::alignment::Vertical::Top,
+                shaping: text::Shaping::Basic,
+                wrapping: text::Wrapping::None,
+                ellipsis: text::Ellipsis::default(),
+                hint_factor,
+                font_features: Vec::new(),
+                font_variations: Vec::new(),
+                letter_spacing: Default::default(),
+                weight: None,
+            });
+            state.label_texts.push(label_text);
+        }
+        state.labels.truncate(state.label_texts.len());
+    }
+
+    /// Reserve only the part of a fixed label that needs space beyond the data
+    /// region. Automatic labels already search inside that region.
+    pub(super) fn min_insets(&self, state: &State<Renderer::Paragraph>, size: Size, domain: &Domain) -> super::Insets {
+        let mut insets = super::Insets::default();
+        let Some(config) = &self.data.label else {
+            return insets;
+        };
+        if config.position == Position::Auto {
+            return insets;
+        }
+        let unit = Rectangle::with_size(Size::new(1., 1.));
+        let labels = selected(&self.data.points, config.show).zip(&state.labels);
+        for ((_, datum), paragraph) in labels {
+            let point = to_pixel(domain, unit, *datum);
+            let bounds = paragraph.min_bounds();
+            if !(0.0..=1.0).contains(&point.x) || !(0.0..=1.0).contains(&point.y) || bounds.width == 0.0 {
+                continue;
+            }
+            let rect = compute_label_rect(Point::ORIGIN, bounds.width, bounds.height, config.position);
+            insets.left = insets.left.max(required(size.width, 1. - point.x, -rect.x));
+            insets.right = insets.right.max(required(size.width, point.x, rect.x + rect.width));
+            insets.top = insets.top.max(required(size.height, 1. - point.y, -rect.y));
+            insets.bottom = insets.bottom.max(required(size.height, point.y, rect.y + rect.height));
+        }
+        insets
+    }
+
+    /// Standalone marks shape their own labels. A chart shapes them before
+    /// measuring the plot margins.
     #[allow(clippy::too_many_arguments)]
     pub fn layout(
         &self,
@@ -147,8 +229,17 @@ where
         design: Option<&dyn crate::design::Design>,
     ) {
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
+        self.shape_labels(state, renderer, design);
+        self.layout_measured(state, domain, rect, obstacles);
+    }
 
-        // Transform all data points to pixel coordinates
+    pub(super) fn layout_measured(
+        &self,
+        state: &mut State<Renderer::Paragraph>,
+        domain: &Domain,
+        rect: Rectangle,
+        obstacles: &[Rectangle],
+    ) {
         state.pixel_points = self.data.points.iter().map(|p| to_pixel(domain, rect, *p)).collect();
         state.floor_y = floor_y(domain, rect);
         let zero = to_pixel(domain, rect, Datum::ORIGIN).y;
@@ -164,147 +255,56 @@ where
             None => (Vec::new(), 0.0),
         };
 
-        // Build label info if configured
-        state.label_texts.clear();
-        state.labels.clear();
+        let Some(config) = &self.data.label else {
+            return;
+        };
+        let segments: Vec<_> = state
+            .path
+            .iter()
+            .flat_map(|run| run.windows(2).map(|w| (w[0], w[1])))
+            .collect();
+
         state.label_positions.clear();
         state.label_rects.clear();
-
-        if let Some(label_config) = &self.data.label {
-            let default_font = design
-                .map(|d| d.data_label_text().resolved_font(renderer.font()))
-                .unwrap_or_else(|| renderer.font());
-            let default_size = design
-                .and_then(|d| d.data_label_text().size)
-                .map(|p| p.0)
-                .unwrap_or(12.0);
-            let label_size = label_config.text.resolved_size(default_size);
-            let label_font = label_config.text.resolved_font(default_font);
-            let hint_factor = renderer.hint_factor();
-            let num_points = state.pixel_points.len();
-
-            // Find min/max Y indices for MinMax modes
-            let minmax_indices: Vec<usize> = match label_config.show {
-                Show::MinMaxFirst | Show::MinMaxAll | Show::MinMaxLast => {
-                    let (min_val, max_val) = self
-                        .data
-                        .points
-                        .iter()
-                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), p| {
-                            (min.min(p.y), max.max(p.y))
-                        });
-
-                    match label_config.show {
-                        Show::MinMaxFirst => {
-                            let min_idx = self.data.points.iter().position(|p| p.y == min_val);
-                            let max_idx = self.data.points.iter().position(|p| p.y == max_val);
-                            [min_idx, max_idx].into_iter().flatten().collect()
-                        }
-                        Show::MinMaxLast => {
-                            let min_idx = self.data.points.iter().rposition(|p| p.y == min_val);
-                            let max_idx = self.data.points.iter().rposition(|p| p.y == max_val);
-                            [min_idx, max_idx].into_iter().flatten().collect()
-                        }
-                        Show::MinMaxAll => self
-                            .data
-                            .points
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, p)| p.y == min_val || p.y == max_val)
-                            .map(|(i, _)| i)
-                            .collect(),
-                        _ => vec![],
-                    }
+        let points = selected(&self.data.points, config.show).enumerate();
+        for (index, (datum, _)) in points {
+            let point = state.pixel_points[datum];
+            if !point.x.is_finite() || !point.y.is_finite() {
+                continue;
+            }
+            let bounds = state.labels[index].min_bounds();
+            if bounds.width <= 0.0 {
+                continue;
+            }
+            let (position, label) = match config.position {
+                Position::Auto => place_label(
+                    point,
+                    bounds.width,
+                    bounds.height,
+                    &segments,
+                    &state.label_rects,
+                    obstacles,
+                    Some(rect),
+                ),
+                position => {
+                    let start = compute_label_rect(point, bounds.width, bounds.height, position);
+                    let slot = search_from_position(start, &segments, &state.label_rects, obstacles, None, 10)
+                        .map(|(slot, _)| slot)
+                        .unwrap_or(start);
+                    (position, slot)
                 }
-                _ => vec![],
             };
 
-            // Collect the drawn segments for hit-testing
-            let segments: Vec<(Point, Point)> = state
-                .path
-                .iter()
-                .flat_map(|run| run.windows(2).map(|w| (w[0], w[1])))
-                .collect();
-
-            for (idx, (pixel_point, data_point)) in state.pixel_points.iter().zip(self.data.points.iter()).enumerate() {
-                // Non-finite coordinates are gaps — no label, no placement
-                // search (which would otherwise let a NaN rect bypass the
-                // bounds check and crash text tessellation).
-                if !pixel_point.x.is_finite() || !pixel_point.y.is_finite() {
-                    continue;
-                }
-                // Check if this point should show a label
-                let should_show = match label_config.show {
-                    Show::Any => true,
-                    Show::FirstOnly => idx == 0,
-                    Show::LastOnly => idx == num_points - 1,
-                    Show::FirstAndLast => idx == 0 || idx == num_points - 1,
-                    Show::MinMaxFirst | Show::MinMaxAll | Show::MinMaxLast => minmax_indices.contains(&idx),
-                };
-
-                if !should_show {
-                    continue;
-                }
-
-                let label_text = (label_config.format)(data_point.y);
-
-                // Estimate label bounds (approximate: ~0.6 * size per char)
-                let char_width = label_size * 0.6;
-                let label_width = label_text.len() as f32 * char_width;
-                let label_height = label_size * 1.2;
-
-                // Resolve position and rect - either auto with hit-testing or fixed
-                let (resolved_position, label_rect) = match label_config.position {
-                    Position::Auto => place_label(
-                        *pixel_point,
-                        label_width,
-                        label_height,
-                        &segments,
-                        &state.label_rects,
-                        obstacles,
-                        Some(rect),
-                    ),
-                    other => {
-                        // For fixed positions, use pathfinding too to avoid obstacles
-                        let start_rect = compute_label_rect(*pixel_point, label_width, label_height, other);
-                        let slot_rect =
-                            search_from_position(start_rect, &segments, &state.label_rects, obstacles, None, 10)
-                                .map(|(slot, _)| slot)
-                                .unwrap_or(start_rect);
-                        // The chart-level label pass places overhanging labels inside the card.
-                        (other, slot_rect)
-                    }
-                };
-
-                // Shape the label paragraph theme-free, keyed in lockstep with
-                // `label_texts`. Rendered in `draw` via `fill_paragraph`.
-                let mut paragraph = paragraph::Plain::default();
-                let _ = paragraph.update(text::Text {
-                    content: &label_text,
-                    bounds: Size::INFINITE,
-                    size: label_size.into(),
-                    line_height: text::LineHeight::default(),
-                    font: label_font,
-                    align_x: text::Alignment::Left,
-                    align_y: crate::core::alignment::Vertical::Top,
-                    shaping: text::Shaping::Basic,
-                    wrapping: text::Wrapping::None,
-                    ellipsis: text::Ellipsis::default(),
-                    hint_factor,
-                    font_features: Vec::new(),
-                    font_variations: Vec::new(),
-                    letter_spacing: Default::default(),
-                    weight: None,
-                });
-
-                state.label_texts.push(label_text);
-                state.labels.push(paragraph);
-                state.label_positions.push(resolved_position);
-                state.label_rects.push(label_rect);
-            }
+            // A gap in projected coordinates must not shift later paragraphs
+            // onto the wrong points.
+            let slot = state.label_rects.len();
+            state.labels.swap(index, slot);
+            state.label_texts.swap(index, slot);
+            state.label_positions.push(position);
+            state.label_rects.push(label);
         }
-
-        // Line takes no space - it's rendered within the plane
+        state.labels.truncate(state.label_rects.len());
+        state.label_texts.truncate(state.label_rects.len());
     }
 
     /// Draws the line using pre-calculated pixel coordinates
@@ -499,62 +499,14 @@ where
             let label_fill_color = label_config
                 .fill
                 .map(|spec| spec.resolve(background, text_pair, &seed, None));
-            let mut text_anchors: Vec<(usize, Point)> = Vec::new();
-
-            for (idx, ((label_rect, paragraph), resolved_pos)) in state
-                .label_rects
-                .iter()
-                .zip(state.labels.iter())
-                .zip(state.label_positions.iter())
-                .enumerate()
-            {
-                // Background fill, if configured. The placement search already
-                // produced a tight rect for the text, so we just use it.
-                if let Some(fill_color) = label_fill_color {
-                    labels.background(
-                        *label_rect + crate::core::Vector::new(layout_bounds.x, layout_bounds.y),
-                        fill_color,
-                    );
-                }
-
-                let (align_x, align_y) = alignment_for_position(*resolved_pos);
-
-                let (anchor_x, anchor_y) = match resolved_pos {
-                    Position::Auto | Position::Above => {
-                        (label_rect.x + label_rect.width / 2.0, label_rect.y + label_rect.height)
-                    }
-                    Position::Below => (label_rect.x + label_rect.width / 2.0, label_rect.y),
-                    Position::Left => (label_rect.x + label_rect.width, label_rect.y + label_rect.height / 2.0),
-                    Position::Right => (label_rect.x, label_rect.y + label_rect.height / 2.0),
-                };
-
-                // `fill_text` shifted the glyph box from the anchor by the
-                // paragraph's `min_bounds` per alignment (Center: −½,
-                // Right/Bottom: −1); apply the identical shift against the
-                // cached paragraph so `fill_paragraph` (top-left origin) lands
-                // pixel-identically.
-                let bounds = paragraph.min_bounds();
-                let px = match align_x {
-                    crate::core::alignment::Horizontal::Left => anchor_x,
-                    crate::core::alignment::Horizontal::Center => anchor_x - bounds.width / 2.0,
-                    crate::core::alignment::Horizontal::Right => anchor_x - bounds.width,
-                };
-                let py = match align_y {
-                    crate::core::alignment::Vertical::Top => anchor_y,
-                    crate::core::alignment::Vertical::Center => anchor_y - bounds.height / 2.0,
-                    crate::core::alignment::Vertical::Bottom => anchor_y - bounds.height,
-                };
-                text_anchors.push((idx, Point::new(px, py)));
-            }
-
             let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
-
-            // Draw the label text on top of any background fills via the
-            // cached paragraphs.
-            for (idx, anchor) in text_anchors {
-                if let Some(paragraph) = state.labels.get(idx) {
-                    labels.push(paragraph.raw(), anchor + translation, label_color);
-                }
+            for (rect, paragraph) in state.label_rects.iter().zip(&state.labels) {
+                labels.push_backed(
+                    paragraph.raw(),
+                    rect.position() + translation,
+                    label_color,
+                    label_fill_color.map(|fill| (fill, 0.0)),
+                );
             }
         }
     }
@@ -934,6 +886,50 @@ fn build_marker_path(shape: marker::Shape, point: Point, size: f32) -> Path {
     })
 }
 
+/// Select once by source order, independently of where a reversed axis or
+/// interpolation puts the points. A missing endpoint stays missing.
+fn selected(points: &[Datum], show: Show) -> impl Iterator<Item = (usize, &Datum)> {
+    let mut low = None;
+    let mut high = None;
+    if matches!(show, Show::MinMaxFirst | Show::MinMaxLast | Show::MinMaxAll) {
+        let last = show == Show::MinMaxLast;
+        for (index, point) in points.iter().enumerate() {
+            if !point.x.is_finite() || !point.y.is_finite() {
+                continue;
+            }
+            if low.is_none_or(|i: usize| point.y < points[i].y || (last && point.y == points[i].y)) {
+                low = Some(index);
+            }
+            if high.is_none_or(|i: usize| point.y > points[i].y || (last && point.y == points[i].y)) {
+                high = Some(index);
+            }
+        }
+    }
+    points.iter().enumerate().filter(move |&(index, point)| {
+        point.x.is_finite()
+            && point.y.is_finite()
+            && match show {
+                Show::Any => true,
+                Show::FirstOnly => index == 0,
+                Show::LastOnly => index + 1 == points.len(),
+                Show::FirstAndLast => index == 0 || index + 1 == points.len(),
+                Show::MinMaxFirst | Show::MinMaxLast => low == Some(index) || high == Some(index),
+                Show::MinMaxAll => {
+                    low.is_some_and(|i| points[i].y == point.y) || high.is_some_and(|i| points[i].y == point.y)
+                }
+            }
+    })
+}
+
+/// A point at fraction `unit` from the opposite end moves by `unit * inset`.
+/// Preserve the plot when the whole label cannot fit on the requested side.
+fn required(extent: f32, unit: f32, reach: f32) -> f32 {
+    if unit <= 0.0 || reach >= extent {
+        return 0.0;
+    }
+    (extent - (extent - reach) / unit).max(0.0)
+}
+
 /// Compute label rectangle for a given position (pixel coordinates)
 pub(super) fn compute_label_rect(point: Point, label_width: f32, label_height: f32, position: Position) -> Rectangle {
     let padding = 6.0;
@@ -1212,6 +1208,27 @@ fn animate_pixel_points(cur: &[Point], prev: &[Point], progress: f32) -> Vec<Poi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn label_selection_preserves_source_indices_through_gaps_and_ties() {
+        let points = [4., f64::NAN, 2., 4., 2., f64::NAN].map(Datum::y);
+        let indices = |show| -> Vec<_> { selected(&points, show).map(|(index, _)| index).collect() };
+        assert_eq!(indices(Show::Any), [0, 2, 3, 4]);
+        assert_eq!(indices(Show::FirstOnly), [0]);
+        assert!(indices(Show::LastOnly).is_empty());
+        assert_eq!(indices(Show::FirstAndLast), [0]);
+        assert_eq!(indices(Show::MinMaxFirst), [0, 2]);
+        assert_eq!(indices(Show::MinMaxLast), [3, 4]);
+        assert_eq!(indices(Show::MinMaxAll), [0, 2, 3, 4]);
+    }
+
+    #[test]
+    fn interior_points_spend_only_the_inset_they_need() {
+        assert_eq!(required(200., 1., 40.), 40.);
+        assert_eq!(required(200., 0.5, 40.), 0.);
+        assert_eq!(required(200., 0.8, 80.), 50.);
+        assert_eq!(required(20., 1., 40.), 0., "the plot must not collapse");
+    }
 
     #[test]
     fn default_up_bars_stay_hollow_on_any_surface() {

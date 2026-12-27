@@ -117,6 +117,68 @@ fn a_recorded_chart_keeps_its_axis_labels_as_text() {
     );
 }
 
+fn stroke_bounds(recording: &Recording, color: Color) -> Rectangle {
+    recording
+        .primitives()
+        .iter()
+        .find_map(|primitive| {
+            if let Primitive::Path(path) = primitive
+                && let Paint::Stroke(stroke) = path.paint()
+                && stroke.style() == &Style::Solid(color)
+            {
+                Some(path.bounds())
+            } else {
+                None
+            }
+        })
+        .expect("a line painted in the requested color")
+}
+
+fn plate(recording: &Recording, color: Color) -> Rectangle {
+    recording
+        .primitives()
+        .iter()
+        .find_map(|primitive| match primitive {
+            Primitive::Quad(quad) if quad.background() == &crate::core::Background::Color(color) => Some(quad.bounds()),
+            _ => None,
+        })
+        .expect("a label painted with the requested fill")
+}
+
+#[test]
+fn measured_endpoint_stays_on_its_authored_side_after_chart_clipping() {
+    use crate::axis::Order;
+    use crate::line::label::{Position, Show};
+
+    for (order, position) in [(Order::Forward, Position::Right), (Order::Reverse, Position::Left)] {
+        let label = (position + Show::LastOnly)
+            .format(|_| "−€123,456".into())
+            .fill(MARKS[1]);
+        let data = crate::data(crate::line([3., 1., 4.]).color(MARKS[0]).data_labels(label))
+            .x_axis(|axis| axis.with_order(order).none())
+            .y_axis_bounds(0., 6.);
+        let recording = record(&data);
+        let line = stroke_bounds(&recording, MARKS[0]);
+        let bounds = plate(&recording, MARKS[1]);
+        let gap = match order {
+            Order::Forward => bounds.x - (line.x + line.width),
+            Order::Reverse => line.x - (bounds.x + bounds.width),
+        };
+        assert!(
+            (gap - 6.).abs() < 0.01,
+            "the endpoint keeps its gap: {line:?}, {bounds:?}"
+        );
+        assert!(bounds.x >= 0. && bounds.x + bounds.width <= recording.size().width + 0.01);
+        let glyphs: Vec<_> = runs(&recording)
+            .into_iter()
+            .filter(|run| run.color() == MARKS[0])
+            .flat_map(Run::glyphs)
+            .collect();
+        assert!(!glyphs.is_empty(), "the endpoint must still be drawn");
+        assert!(glyphs.iter().all(|glyph| bounds.expand(0.5).contains(glyph.origin())));
+    }
+}
+
 #[test]
 fn a_changed_data_point_moves_its_recorded_mark() {
     let before = marks(&record(&bars([3., 5., 2., 4.])));

@@ -87,6 +87,22 @@ impl Domain {
     }
 }
 
+/// The guide domains used for both measuring labels and placing the marks.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Domains {
+    primary: Domain,
+    secondary: Option<Domain>,
+}
+
+impl Domains {
+    fn for_side(&self, side: AxisSide) -> &Domain {
+        match side {
+            AxisSide::Primary => &self.primary,
+            AxisSide::Secondary => self.secondary.as_ref().unwrap_or(&self.primary),
+        }
+    }
+}
+
 /// The x and y [`crate::scale::Mapping`]s of one axis pair.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Mappings {
@@ -199,6 +215,15 @@ pub struct Insets {
     pub right: f32,
     pub top: f32,
     pub bottom: f32,
+}
+
+impl Insets {
+    fn include(&mut self, other: Self) {
+        self.left = self.left.max(other.left);
+        self.right = self.right.max(other.right);
+        self.top = self.top.max(other.top);
+        self.bottom = self.bottom.max(other.bottom);
+    }
 }
 
 /// Chart-level geographic configuration, sourced from
@@ -865,28 +890,43 @@ where
         (x_min, x_max, y_min, y_max)
     }
 
-    /// Shapes every label-bearing series' text into its tree state ahead of
-    /// the inset measure. Shaping depends only on content + font + size — not
-    /// on the data rect — so it runs in the measurement pass; [`min_insets`]
-    /// then reads the kept paragraphs' `min_bounds()`, and the final
-    /// [`PlotArea::layout`] reuses the same shaped paragraphs (no reshape).
+    /// Shape the paragraphs used to measure the series-driven guide insets.
     pub fn shape_labels(&self, tree: &mut Tree, renderer: &Renderer, design: Option<&dyn crate::design::Design>) {
-        for (i, series) in self.series.iter().enumerate() {
-            if let Series::Bars(bars) = series {
-                let series_tree = &mut tree.children[i];
-                let state = series_tree.state.downcast_mut::<bars::State<Renderer::Paragraph>>();
-                bars.shape_labels(state, renderer, design);
+        for (series, child) in self.series.iter().zip(&mut tree.children) {
+            match series {
+                Series::Bars(bars) => bars.shape_labels(child.state.downcast_mut(), renderer, design),
+                Series::Line(line) => line.shape_labels(child.state.downcast_mut(), renderer, design),
+                _ => {}
             }
         }
     }
 
-    /// Returns the minimum pixel inset required at each edge of the data-mapping
-    /// region for this plot area's series (e.g. data labels that extend past
-    /// the end of a bar), folded across series. Used by the scene as a
-    /// `min_inset` floor for axis guides so ticks, bars, and labels all align.
-    ///
-    /// Reads each bar label's already-shaped paragraph (see [`shape_labels`]),
-    /// so callers must shape before measuring.
+    pub(super) fn domains(
+        &self,
+        axis_bounds: Option<(f64, f64, f64, f64)>,
+        secondary_bounds: Option<(f64, f64, f64, f64)>,
+        mappings: Mappings,
+        secondary_mappings: Mappings,
+    ) -> Domains {
+        let bounds = axis_bounds.unwrap_or_else(|| self.compute_data_bounds());
+        let domain = |(x_min, x_max, y_min, y_max), mappings: Mappings| {
+            Domain::new(
+                log_safe_range(x_min, x_max, mappings.x),
+                log_safe_range(y_min, y_max, mappings.y),
+                mappings,
+            )
+        };
+        Domains {
+            primary: domain(bounds, mappings),
+            secondary: self
+                .axis_side
+                .contains(&AxisSide::Secondary)
+                .then(|| domain(secondary_bounds.unwrap_or(bounds), secondary_mappings)),
+        }
+    }
+
+    /// Insets needed by the shaped labels on linear, forward axes.
+    /// Call [`Self::shape_labels`] before measuring.
     pub fn min_insets(
         &self,
         tree: &Tree,
@@ -894,20 +934,39 @@ where
         x_bounds: (f64, f64),
         y_bounds: (f64, f64),
     ) -> Insets {
+        let bounds = (x_bounds.0, x_bounds.1, y_bounds.0, y_bounds.1);
+        let domains = self.domains(Some(bounds), None, Mappings::default(), Mappings::default());
+        self.mapped_insets(tree, plot_size, domains)
+    }
+
+    pub(super) fn mapped_insets(&self, tree: &Tree, plot_size: crate::core::Size, domains: Domains) -> Insets {
         let mut insets = Insets::default();
+        let mut lines = Insets::default();
         for (i, series) in self.series.iter().enumerate() {
-            let Series::Bars(bars) = series else {
-                continue;
-            };
-            let state = tree.children[i]
-                .state
-                .downcast_ref::<bars::State<Renderer::Paragraph>>();
-            let series_insets = bars.min_insets(state, plot_size, x_bounds, y_bounds);
-            insets.left = insets.left.max(series_insets.left);
-            insets.right = insets.right.max(series_insets.right);
-            insets.top = insets.top.max(series_insets.top);
-            insets.bottom = insets.bottom.max(series_insets.bottom);
+            let state = &tree.children[i].state;
+            match series {
+                Series::Bars(bars) => {
+                    let Domain { x, y, .. } = domains.primary;
+                    insets.include(bars.min_insets(state.downcast_ref(), plot_size, (x.min, x.max), (y.min, y.max)));
+                }
+                Series::Line(line) => {
+                    let domain = domains.for_side(self.axis_side[i]);
+                    lines.include(line.min_insets(state.downcast_ref(), plot_size, domain));
+                }
+                _ => {}
+            }
         }
+        // If competing edges cannot fit, retain the plot and let the placement
+        // search work inside the available width or height.
+        if lines.left.max(insets.left) + lines.right.max(insets.right) >= plot_size.width {
+            lines.left = 0.;
+            lines.right = 0.;
+        }
+        if lines.top.max(insets.top) + lines.bottom.max(insets.bottom) >= plot_size.height {
+            lines.top = 0.;
+            lines.bottom = 0.;
+        }
+        insets.include(lines);
         insets
     }
 
@@ -930,35 +989,39 @@ where
         geo_config: &GeoConfig,
         design: Option<&dyn crate::design::Design>,
     ) {
+        self.shape_labels(tree, renderer, design);
+        let domains = self.domains(axis_bounds, secondary_axis_bounds, mappings, secondary_mappings);
+        self.layout_measured(
+            tree,
+            renderer,
+            limits,
+            domains,
+            insets,
+            axis_obstacles,
+            geo_config,
+            design,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn layout_measured(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &Limits,
+        domains: Domains,
+        insets: Insets,
+        axis_obstacles: &[Rectangle],
+        geo_config: &GeoConfig,
+        design: Option<&dyn crate::design::Design>,
+    ) {
         let state = tree.state.downcast_mut::<State>();
         let size = limits.bounds();
-
-        // Use axis bounds if provided, otherwise compute from data
-        let (x_min, x_max, y_min, y_max) = axis_bounds.unwrap_or_else(|| self.compute_data_bounds());
-
         let plot_rect = content_rect(size, insets);
-
-        let domain = Domain::new(
-            log_safe_range(x_min, x_max, mappings.x),
-            log_safe_range(y_min, y_max, mappings.y),
-            mappings,
-        );
-
-        // Build a secondary domain when the scene provides secondary axis
-        // bounds. If not provided but secondary marks exist, fall back to
-        // primary bounds so marks still render. Both domains map into the
-        // shared `plot_rect`.
-        let has_secondary_marks = self.axis_side.contains(&AxisSide::Secondary);
-        let secondary_domain = if has_secondary_marks {
-            let (sx_min, sx_max, sy_min, sy_max) = secondary_axis_bounds.unwrap_or((x_min, x_max, y_min, y_max));
-            Some(Domain::new(
-                log_safe_range(sx_min, sx_max, secondary_mappings.x),
-                log_safe_range(sy_min, sy_max, secondary_mappings.y),
-                secondary_mappings,
-            ))
-        } else {
-            None
-        };
+        let Domains {
+            primary: domain,
+            secondary: secondary_domain,
+        } = domains;
 
         // Build (or reuse) the chart-level geo projection cache when a
         // geo-aware mark is in the series list. The plane's bounds are
@@ -995,10 +1058,7 @@ where
         let geo_plane_ref: Option<&geo::Plane> = state.geo_plane.as_ref();
         for (i, series) in self.series.iter().enumerate() {
             let series_tree = &mut tree.children[i];
-            let use_domain: &Domain = match self.axis_side[i] {
-                AxisSide::Primary => &domain,
-                AxisSide::Secondary => secondary_domain.as_ref().unwrap_or(&domain),
-            };
+            let use_domain = domains.for_side(self.axis_side[i]);
             match series {
                 Series::Area(a) => {
                     a.layout(
@@ -1012,15 +1072,7 @@ where
                     );
                 }
                 Series::Line(line) => {
-                    line.layout(
-                        series_tree,
-                        renderer,
-                        limits,
-                        use_domain,
-                        plot_rect,
-                        axis_obstacles,
-                        design,
-                    );
+                    line.layout_measured(series_tree.state.downcast_mut(), use_domain, plot_rect, axis_obstacles);
                 }
                 Series::Bars(bars) => {
                     bars.layout(series_tree, renderer, limits, use_domain, plot_rect, design);

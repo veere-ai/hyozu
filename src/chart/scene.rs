@@ -743,34 +743,30 @@ where
         let vertical_space = remaining_height - bottom_height - below_legend_h - scale_bottom;
         let plot_height = vertical_space;
 
-        // --- Phase 6.5: Series-driven inset floor ---
-        // Ask the plot area how much inset its series need past the data
-        // mapping region (e.g., for data labels that extend past bar ends).
-        // Labels are shaped here, in the measurement pass, so the inset
-        // measure reads real paragraph metrics and the final `plot_area.layout`
-        // reuses the same shaped paragraphs. This inset becomes a floor for the
-        // axis insets so ticks & bars stay aligned.
-        let series_insets = {
-            use crate::chart::guide;
-            let x_bounds = self.bottom_axis.as_ref().map(|_| {
-                let st = tree.children[4]
-                    .state
-                    .downcast_ref::<guide::State<Renderer::Paragraph>>();
-                (st.bounds.min(), st.bounds.max())
-            });
-            let y_bounds = self.left_axis.as_ref().map(|_| {
-                let st = tree.children[5]
-                    .state
-                    .downcast_ref::<guide::State<Renderer::Paragraph>>();
-                (st.bounds.min(), st.bounds.max())
-            });
-            let xb = x_bounds.unwrap_or((0.0, 1.0));
-            let yb = y_bounds.unwrap_or((0.0, 1.0));
-            let plot_tree = &mut tree.children[6];
-            self.plot_area.shape_labels(plot_tree, renderer, design);
-            self.plot_area
-                .min_insets(plot_tree, crate::core::Size::new(plot_width, plot_height), xb, yb)
+        // Guide windows and mappings already determine the normalized point
+        // positions. Use the same domains for the inset measure and final layout.
+        let axis = |index: usize| {
+            let state = tree.children[index]
+                .state
+                .downcast_ref::<guide::State<Renderer::Paragraph>>();
+            (state.bounds.min(), state.bounds.max())
         };
+        let x = self.bottom_axis.as_ref().map(|_| axis(4));
+        let y = self.left_axis.as_ref().map(|_| axis(5));
+        let secondary_x = self.top_axis.as_ref().map(|_| axis(2)).or(x);
+        let secondary_y = self.right_axis.as_ref().map(|_| axis(3));
+        let bounds = |((left, right), (bottom, top))| (left, right, bottom, top);
+        let domains = self.plot_area.domains(
+            x.zip(y).map(bounds),
+            secondary_x.zip(secondary_y).map(bounds),
+            self.mappings,
+            self.secondary_mappings,
+        );
+        let plot_tree = &mut tree.children[6];
+        self.plot_area.shape_labels(plot_tree, renderer, design);
+        let series_insets = self
+            .plot_area
+            .mapped_insets(plot_tree, Size::new(plot_width, plot_height), domains);
 
         // --- Phase 7: Final layout pass ---
         let (first_children, second_children) = tree.children.split_at_mut(5);
@@ -831,66 +827,24 @@ where
             );
         }
 
-        // Axis bounds for plot area coordinate sync
-        let (axis_bounds, secondary_bounds, plot_insets) = {
-            use crate::chart::guide;
-            use crate::chart::plot_area::Insets;
-
-            let (x_bounds, h_insets) = if self.bottom_axis.is_some() {
-                let st = first_children[4]
-                    .state
-                    .downcast_ref::<guide::State<Renderer::Paragraph>>();
-                (Some(st.bounds), st.label_insets)
-            } else {
-                (None, (0.0, 0.0))
-            };
-            let (y_bounds, v_insets) = if self.left_axis.is_some() {
-                let st = second_children[0]
-                    .state
-                    .downcast_ref::<guide::State<Renderer::Paragraph>>();
-                (Some(st.bounds), st.label_insets)
-            } else {
-                (None, (0.0, 0.0))
-            };
-            let bounds = match (x_bounds, y_bounds) {
-                (Some(x), Some(y)) => Some((x.min(), x.max(), y.min(), y.max())),
-                _ => None,
-            };
-
-            // Secondary axes: share primary X when top_axis is absent.
-            let sec_x = if self.top_axis.is_some() {
-                let st = first_children[2]
-                    .state
-                    .downcast_ref::<guide::State<Renderer::Paragraph>>();
-                Some(st.bounds)
-            } else {
-                x_bounds
-            };
-            let sec_y = if self.right_axis.is_some() {
-                let st = first_children[3]
-                    .state
-                    .downcast_ref::<guide::State<Renderer::Paragraph>>();
-                Some(st.bounds)
-            } else {
-                None
-            };
-            let secondary_bounds = match (sec_x, sec_y) {
-                (Some(x), Some(y)) => Some((x.min(), x.max(), y.min(), y.max())),
-                _ => None,
-            };
-
-            // The data-rect inset is the axis guides' final `label_insets`,
-            // which already fold the series `min_inset` floor in via the
-            // guide's own max — so ticks and the content rect consume one
-            // shared per-edge value. Horizontal edges come from the bottom
-            // axis, vertical from the left.
-            let insets = Insets {
-                left: h_insets.0,
-                right: h_insets.1,
-                top: v_insets.0,
-                bottom: v_insets.1,
-            };
-            (bounds, secondary_bounds, insets)
+        // The final guide insets include both tick overhang and data labels.
+        let h_insets = self.bottom_axis.as_ref().map_or(bottom_min_inset, |_| {
+            first_children[4]
+                .state
+                .downcast_ref::<guide::State<Renderer::Paragraph>>()
+                .label_insets
+        });
+        let v_insets = self.left_axis.as_ref().map_or(left_min_inset, |_| {
+            second_children[0]
+                .state
+                .downcast_ref::<guide::State<Renderer::Paragraph>>()
+                .label_insets
+        });
+        let plot_insets = crate::chart::plot_area::Insets {
+            left: h_insets.0,
+            right: h_insets.1,
+            top: v_insets.0,
+            bottom: v_insets.1,
         };
 
         // Label-avoidance obstacle bands: the sibling axis gutters expressed
@@ -932,16 +886,13 @@ where
             });
         }
 
-        self.plot_area.layout(
+        self.plot_area.layout_measured(
             &mut second_children[1],
             renderer,
             &lim(plot_width, plot_height),
-            axis_bounds,
-            secondary_bounds,
+            domains,
             plot_insets,
             &axis_obstacles,
-            self.mappings,
-            self.secondary_mappings,
             &self.geo_config,
             design,
         );
