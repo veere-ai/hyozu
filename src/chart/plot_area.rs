@@ -698,6 +698,9 @@ where
                     for (i, entry) in wf.data.entries.iter().enumerate() {
                         x_min = x_min.min(i as f64);
                         x_max = x_max.max(i as f64);
+                        if !entry.value.is_finite() {
+                            continue;
+                        }
                         match entry.kind {
                             crate::mark::waterfall::EntryKind::Total => {
                                 running = entry.value;

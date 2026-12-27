@@ -4743,6 +4743,11 @@ mod tests {
             entry(12., EntryKind::Total),
         ]))
         .animate(false);
+        let range = data.primary_bounds();
+        assert_eq!(
+            (range.x_min, range.x_max, range.y_min, range.y_max),
+            (0., 4., 7.5, 17.5)
+        );
         let mut chart = chart::<Action, Theme, Renderer>(&data)
             .width(460)
             .height(240)
@@ -4764,8 +4769,13 @@ mod tests {
             .clone();
         let offset = plot.bounds().position() - Point::ORIGIN;
         let viewport = Rectangle::with_size(Size::new(700., 400.));
+        // The zoomed value scale clips the totals at the bottom of the plot.
+        let visible = plot.bounds();
         for index in [0, 2, 3, 4] {
-            let position = rects[index].center() + offset;
+            let position = (rects[index] + offset)
+                .intersection(&visible)
+                .expect("visible waterfall step")
+                .center();
             let mut bus = shell::Bus::new();
             for event in [
                 mouse::Event::ButtonPressed(mouse::Button::Left),

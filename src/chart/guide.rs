@@ -1097,6 +1097,9 @@ where
                         let mut envelope_max: f64 = f64::NEG_INFINITY;
 
                         for entry in &wf.entries {
+                            if !entry.value.is_finite() {
+                                continue;
+                            }
                             match entry.kind {
                                 crate::mark::waterfall::EntryKind::Total => {
                                     running = entry.value;
