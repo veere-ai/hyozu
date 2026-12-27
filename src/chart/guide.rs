@@ -798,6 +798,14 @@ where
         let is_categorical = self.axis.is_categorical();
 
         let (axis_min, axis_max) = (bounds.min(), bounds.max());
+        let target = target_tick_count(axis_length, self.axis.kind(), self.axis.orientation());
+        let alignment = self.axis.ticks.alignment;
+        // A break spreads the kept values over the whole axis. Ask for
+        // ticks as if it were longer, including when retrying a coarser step.
+        let adjusted = |count: usize| {
+            let kept = 1.0 - self.mapping.gap_share(axis_min, axis_max);
+            (count as f64 / kept).round() as usize
+        };
 
         let (data_positions, nice_step) = if is_categorical {
             // Categorical: collect unique X positions from data
@@ -869,12 +877,7 @@ where
         } else {
             // Continuous: generate nice ticks WITHIN the bounds
             // Use time-aligned ticks for time-based axes
-            let alignment = self.axis.ticks.alignment;
-            // A break closes part of the domain up, so the kept values
-            // spread over the whole axis: ask for ticks as if it were longer.
-            let kept = 1.0 - self.mapping.gap_share(axis_min, axis_max);
-            let target = (target_tick_count(axis_length, self.axis.kind(), self.axis.orientation()) as f64 / kept)
-                .round() as usize;
+            let target = adjusted(target);
             if self.axis.kind() == Kind::Time {
                 (
                     {
@@ -907,8 +910,6 @@ where
 
         // For time axes, get the interval for smart formatting
         let time_interval = if self.axis.kind() == Kind::Time {
-            let alignment = self.axis.ticks.alignment;
-            let target = target_tick_count(axis_length, self.axis.kind(), self.axis.orientation());
             let (_, interval) = nice_time_ticks(axis_min, axis_max, target, alignment);
             Some(interval)
         } else {
@@ -953,7 +954,7 @@ where
 
         // Determine tick and label positions based on placement
         let placement = self.axis.labels.placement.unwrap_or(label::Placement::OnTicks);
-        let (label_info, tick_positions) = match placement {
+        let (mut label_info, mut tick_positions) = match placement {
             label::Placement::OnTicks => {
                 // Labels and ticks at same positions
                 let labels: Vec<(f64, String)> =
@@ -991,9 +992,37 @@ where
             }
         };
 
+        // A formatter can round neighboring ticks to the same label. Retry
+        // the whole grid so each label stays on its actual value.
+        let repeats = |labels: &[(f64, String)]| {
+            labels
+                .windows(2)
+                .any(|pair| !pair[0].1.is_empty() && pair[0].1 == pair[1].1)
+        };
+        if matches!(self.axis.kind(), Kind::Scalar | Kind::ScalarAnchored)
+            && nice_step.is_some()
+            && self.axis.labels.format.is_some()
+            && self.axis.labels.values.is_none()
+            && matches!(self.axis.ticks.frequency, Frequency::EveryItem)
+            && repeats(&label_info)
+        {
+            for count in (2..target).rev() {
+                let (ticks, _) = nice_ticks(axis_min, axis_max, adjusted(count), alignment);
+                let ticks = self.outside_gap(ticks, axis_min, axis_max, axis_length);
+                if ticks.len() < 2 || ticks == tick_positions {
+                    continue;
+                }
+                let labels: Vec<_> = ticks.iter().map(|&pos| (pos, format_label(pos))).collect();
+                if !repeats(&labels) {
+                    label_info = labels;
+                    tick_positions = ticks;
+                    break;
+                }
+            }
+        }
+
         // The perpendicular axis's line runs through the origin label, and
         // its own origin label sits beside it; the caller may drop ours.
-        let mut label_info = label_info;
         if let Some(origin) = self.origin.filter(|_| !self.axis.shows_origin_label()) {
             let tolerance = (axis_max - axis_min).abs() * 1e-9;
             label_info.retain(|(position, _)| (position - origin).abs() > tolerance);
@@ -2347,6 +2376,16 @@ mod tests {
         assert_eq!(whole_positions(ticks), vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
         let (ticks, _) = nice_ticks(-0.4, 3.0, 20, Alignment::Auto);
         assert_eq!(whole_positions(ticks), vec![0.0, 1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn whole_millions_keep_labels_and_grid_on_the_same_step() {
+        let axis = Axis::new(Orientation::Left).labels(|value: f64| format!("{:.0}", value / 1_000_000.0));
+        let guide = Guide::<(), ()>::new(&axis, &[]);
+        let (labels, ticks) = guide.ticks_and_labels(Bounds::exact(14_000_000.0, 20_000_000.0), Some(432.0));
+        let expected: Vec<_> = (14..=20).map(|n| (f64::from(n) * 1_000_000.0, n.to_string())).collect();
+        assert_eq!(labels, expected);
+        assert_eq!(ticks, expected.iter().map(|&(pos, _)| pos).collect::<Vec<_>>());
     }
 
     #[test]
