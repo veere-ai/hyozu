@@ -122,6 +122,15 @@ impl Kind {
                     max: nice_max,
                 }
             }
+            // For losses, zero is the top of the bars. Mirror the positive
+            // domain so the step is computed from a positive span.
+            Kind::ScalarAnchored if data_max <= 0.0 && data_min < 0.0 => {
+                let magnitude = self.bounds(-data_max, -data_min);
+                Bounds {
+                    min: -magnitude.max,
+                    max: 0.0,
+                }
+            }
             Kind::ScalarAnchored => {
                 let range = data_max - data_min;
                 if range <= 0.0 {

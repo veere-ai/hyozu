@@ -617,11 +617,8 @@ where
     /// their own tick logic); the direction comes from [`Axis::order`].
     /// Tick and label positions map through it, matching the plot area.
     mapping: crate::scale::Mapping,
-    /// Whether numeric-axis bounds should round outward to nice numbers
-    /// when no explicit bounds are set on the axis. `true` matches
-    /// historical behavior (`Kind::Scalar.bounds()`); `false` keeps the
-    /// raw data range so the user's reading lines up byte-for-byte with
-    /// the numbers they passed in.
+    /// Round each automatic bound outward to a nice number. A specified
+    /// endpoint still contributes to the span used to choose the step.
     nice: bool,
     /// Visible window over the full domain while the chart is zoomed.
     /// Categorical axes ignore it.
@@ -723,14 +720,22 @@ where
         match (self.axis.lower_bound, self.axis.upper_bound) {
             (Some(lower), Some(upper)) => Bounds::exact(lower, upper),
             (lower, upper) => {
-                // Apply partial overrides if any, then let Kind compute proper bounds
                 let min = lower.unwrap_or(data_min);
                 let max = upper.unwrap_or(data_max);
-                if self.nice {
-                    self.axis.kind().bounds(min, max)
-                } else {
-                    Bounds::exact(min, max)
+                if !self.nice {
+                    return Bounds::exact(min, max);
                 }
+
+                let kind = match (self.axis.kind(), upper) {
+                    // A negative ceiling excludes the zero anchor. A flat
+                    // zero with a fixed ceiling can only expand downward.
+                    (Kind::ScalarAnchored, Some(ceiling)) if ceiling < 0.0 || ceiling == 0.0 && min == 0.0 => {
+                        Kind::Scalar
+                    }
+                    (kind, _) => kind,
+                };
+                let auto = kind.bounds(min, max);
+                Bounds::exact(lower.unwrap_or(auto.min()), upper.unwrap_or(auto.max()))
             }
         }
     }
@@ -760,8 +765,23 @@ where
                 other => Err(other),
             })
             .unwrap_or_else(|_| log::Domain::unit_decade());
-        let domain = if self.nice && !explicit { domain.nice() } else { domain };
-        Bounds::exact(domain.lo(), domain.hi())
+        if !self.nice || explicit {
+            return Bounds::exact(domain.lo(), domain.hi());
+        }
+        let auto = domain.nice();
+        match (self.axis.lower_bound, self.axis.upper_bound) {
+            (Some(_), _) => Bounds::exact(domain.lo(), auto.hi()),
+            (_, Some(_)) => {
+                // A single power of ten needs its extra decade below the ceiling.
+                let floor = if auto.lo() == domain.hi() {
+                    domain.hi() / 10.0
+                } else {
+                    auto.lo()
+                };
+                Bounds::exact(floor, domain.hi())
+            }
+            _ => Bounds::exact(auto.lo(), auto.hi()),
+        }
     }
 
     /// Derive tick positions, label positions, and label text from data
@@ -2420,6 +2440,94 @@ mod tests {
 
     fn scatter(points: &[(f64, f64)]) -> Vec<crate::Mark> {
         vec![crate::Mark::from(crate::xy(points.to_vec()))]
+    }
+
+    #[test]
+    fn a_fixed_floor_survives_step_padding_and_outward_tick_rounding() {
+        use crate::waterfall;
+        use crate::waterfall::EntryKind;
+
+        let bridge = crate::waterfall([
+            waterfall::entry(195.5, EntryKind::Total),
+            waterfall::entry(1.0, EntryKind::Increase),
+            waterfall::entry(0.4, EntryKind::Increase),
+            waterfall::entry(-3.0, EntryKind::Decrease),
+            waterfall::entry(-2.5, EntryKind::Decrease),
+            waterfall::entry(191.4, EntryKind::Total),
+        ]);
+        let marks = [crate::Mark::from(bridge)];
+        let axis = crate::Waterfall::y_axis().with_bounds(185.0, None);
+        let guide = TestGuide::new(&axis, &marks);
+        let bounds = guide.compute_axis_bounds();
+        assert_eq!(bounds.as_tuple(), (185.0, 205.0));
+
+        for length in [160.0, 320.0] {
+            let (labels, ticks) = guide.ticks_and_labels(bounds, Some(length));
+            assert!(!ticks.is_empty());
+            assert!(ticks.iter().all(|tick| (185.0..=205.0).contains(tick)));
+            assert!(labels.iter().all(|(at, _)| ticks.contains(at)));
+        }
+    }
+
+    #[test]
+    fn each_value_axis_rounds_only_its_free_end() {
+        let data = crate::Data::from(crate::line([14.8, 15.1, 19.3]))
+            .y_axis_bounds(14.0, None)
+            .secondary([crate::Mark::from(crate::line([-8.1, -5.3, -2.7]))])
+            .right_axis(|axis| axis.with_bounds(None, -2.5));
+        let left = TestGuide::new(data.y_axis_ref().unwrap(), data.primary().marks());
+        let right = TestGuide::new(data.secondary.y_axis.as_ref().unwrap(), data.secondary.marks());
+        assert_eq!(left.compute_axis_bounds().as_tuple(), (14.0, 20.0));
+        assert_eq!(right.compute_axis_bounds().as_tuple(), (-9.0, -2.5));
+        assert_eq!(left.with_nice(false).compute_axis_bounds().as_tuple(), (14.0, 19.3));
+        assert_eq!(right.with_nice(false).compute_axis_bounds().as_tuple(), (-8.1, -2.5));
+    }
+
+    #[test]
+    fn an_anchored_axis_keeps_a_pinned_endpoint_even_at_a_flat_zero() {
+        let axis = Axis::new(Orientation::Left).with_kind(Kind::ScalarAnchored);
+        let marks = scatter(&[(0.0, 0.0), (1.0, 0.0)]);
+        for (lower, upper, expected) in [
+            (Some(0.0), None, (0.0, 1.0)),
+            (None, Some(0.0), (-1.0, 0.0)),
+            (Some(-2.5), Some(2.5), (-2.5, 2.5)),
+        ] {
+            let pinned = axis.clone().with_bounds(lower, upper);
+            assert_eq!(
+                TestGuide::new(&pinned, &marks).compute_axis_bounds().as_tuple(),
+                expected
+            );
+        }
+        let marks = scatter(&[(0.0, -8.1), (1.0, -2.7)]);
+        let floor = axis.clone().with_bounds(-10.0, None);
+        assert_eq!(
+            TestGuide::new(&floor, &marks).compute_axis_bounds().as_tuple(),
+            (-10.0, 0.0)
+        );
+        let auto = TestGuide::new(&axis, &marks).compute_axis_bounds();
+        assert!(auto.min() <= -8.1);
+        assert_eq!(auto.max(), 0.0);
+        let ceiling = axis.with_bounds(None, -2.5);
+        assert_eq!(
+            TestGuide::new(&ceiling, &marks).compute_axis_bounds().as_tuple(),
+            (-9.0, -2.5)
+        );
+    }
+
+    #[test]
+    fn a_log_axis_rounds_only_the_automatic_end_to_a_decade() {
+        let marks = scatter(&[(3.0, 1.0), (450.0, 2.0)]);
+        let bounds = |axis: &Axis, marks: &[crate::Mark]| {
+            TestGuide::new(axis, marks)
+                .with_transform(crate::Transform::Log)
+                .compute_axis_bounds()
+                .as_tuple()
+        };
+        let axis = Axis::new(Orientation::Bottom);
+        assert_eq!(bounds(&axis.clone().with_bounds(2.0, None), &marks), (2.0, 1000.0));
+        assert_eq!(bounds(&axis.clone().with_bounds(None, 500.0), &marks), (1.0, 500.0));
+        let flat = scatter(&[(100.0, 1.0), (100.0, 2.0)]);
+        assert_eq!(bounds(&axis.with_bounds(None, 100.0), &flat), (10.0, 100.0));
     }
 
     #[test]
