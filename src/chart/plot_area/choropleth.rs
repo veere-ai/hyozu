@@ -417,7 +417,8 @@ where
             b: background.b * 0.92 + 0.08 * 0.74,
             a: 1.0,
         };
-        let land_fill = self.data.land_color.unwrap_or(default_land_fill);
+        let resolve = |ink: crate::Color| ink.resolve(background, text_pair, &seed, None);
+        let land_fill = self.data.land_color.map(resolve).unwrap_or(default_land_fill);
         // "In scope, clickable, but no value to encode" tint — same neutral
         // hue family as `land_fill`, nudged one OKLch lightness pass toward
         // the foreground so the eye reads it as a distinct interactive
@@ -427,6 +428,7 @@ where
         let available_fill = self
             .data
             .available_color
+            .map(resolve)
             .unwrap_or_else(|| crate::palette::shift_lightness(land_fill, background, 2));
         // "In-scope feature with no entry" — distinct slot from
         // `land_fill` (which paints purely out-of-scope decoration).
@@ -573,6 +575,20 @@ mod tests {
 
     fn id(s: &str) -> Id {
         Id::new(s.to_owned())
+    }
+
+    #[test]
+    fn basemap_inks_stay_deferred_until_draw() {
+        let pair = crate::Color::themed(color!(0xe4e8ee), color!(0x303642));
+        let map = crate::mark::choropleth::choropleth([choropleth_entry_available("TX")])
+            .land_ink(pair)
+            .available_ink(pair);
+        assert_eq!(map.land_color, Some(pair));
+        assert_eq!(map.available_color, Some(pair));
+
+        let map = map.land_color(Color::WHITE).available_color(Color::BLACK);
+        assert_eq!(map.land_color, Some(crate::Color::WHITE));
+        assert_eq!(map.available_color, Some(crate::Color::BLACK));
     }
 
     #[test]

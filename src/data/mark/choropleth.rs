@@ -102,11 +102,11 @@ pub struct Choropleth {
     /// Optional override for decorative land features with no entry in
     /// the data. When `None`, the renderer derives a muted neutral from
     /// the chart background.
-    pub(crate) land_color: Option<crate::core::Color>,
+    pub(crate) land_color: Option<crate::Color>,
     /// Optional override for entries that are in scope but carry no
     /// value. When `None`, the renderer derives a slightly stronger
     /// neutral from `land_color`.
-    pub(crate) available_color: Option<crate::core::Color>,
+    pub(crate) available_color: Option<crate::Color>,
     /// Optional override for the fill color used on in-scope features
     /// whose entry is absent from the data. When `None`, the renderer
     /// falls back to the theme's [`Design::missing_fill`](crate::Design::missing_fill).
@@ -408,14 +408,24 @@ impl Choropleth {
 
     /// Sets the fill color used for decorative land features that do
     /// not have a choropleth entry.
-    pub fn land_color(mut self, color: impl Into<crate::core::Color>) -> Self {
+    pub fn land_color(self, color: impl Into<crate::core::Color>) -> Self {
+        self.land_ink(crate::Color::Fixed(color.into()))
+    }
+
+    /// Like [`Self::land_color`], resolving themed or semantic ink at draw time.
+    pub fn land_ink(mut self, color: impl Into<crate::Color>) -> Self {
         self.land_color = Some(color.into());
         self
     }
 
     /// Sets the fill color used for features that have an explicit
     /// available/no-value entry.
-    pub fn available_color(mut self, color: impl Into<crate::core::Color>) -> Self {
+    pub fn available_color(self, color: impl Into<crate::core::Color>) -> Self {
+        self.available_ink(crate::Color::Fixed(color.into()))
+    }
+
+    /// Like [`Self::available_color`], resolving themed or semantic ink at draw time.
+    pub fn available_ink(mut self, color: impl Into<crate::Color>) -> Self {
         self.available_color = Some(color.into());
         self
     }
