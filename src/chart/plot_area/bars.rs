@@ -121,6 +121,8 @@ where
     pub labels: Vec<Vec<paragraph::Plain<P>>>,
     /// Pixel rectangles for each label, outer vec is series, inner vec is bars
     pub label_rects: Vec<Vec<Option<Rectangle>>>,
+    /// A fixed value above a passing stroke needs its own surface under the glyphs.
+    pub(super) crossed: std::collections::HashSet<(usize, usize)>,
     /// Theme-independent fill encoding plans, one per series. `None` for
     /// series with no `color_by` encoding. Computed in `layout` so the
     /// encoding's expensive walk (extractor calls, distinct-key indexing)
@@ -185,6 +187,7 @@ where
                 series_rects: Vec::new(),
                 labels: Vec::new(),
                 label_rects: Vec::new(),
+                crossed: Default::default(),
                 series_fill_plans: Vec::new(),
                 previous_series_rects: Vec::new(),
                 tick: animation::Tick::new(),
@@ -340,6 +343,7 @@ where
         state.plot_bounds = rect;
 
         // Compute label rects for hit-testing
+        state.crossed.clear();
         state.label_rects = self.compute_label_rects(state, design);
 
         // The data-label paragraphs are shaped once in the measurement pass
@@ -1187,10 +1191,11 @@ where
                         _ => Some((series_idx, all_bar_colors[series_idx][bar_idx])),
                     };
                     let surface = bar.map_or(background, |(_, color)| color);
-                    // Clear hatch strokes only under the text. Keep explicit
-                    // label fills and move the backing with the shaped label.
+                    // Clear crossing strokes only beneath the shaped label.
+                    // Keep explicit fills and the authored anchor.
                     let fill = effective_fill
                         .map(|color| color.resolve(background, text_pair, &seed, None))
+                        .or_else(|| state.crossed.contains(&(series_idx, bar_idx)).then_some(surface))
                         .or_else(|| {
                             bar.filter(|(i, _)| self.data.series[*i].pattern.is_some())
                                 .map(|(_, color)| color)

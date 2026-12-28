@@ -31,6 +31,11 @@ where
             if xy.data.data_label().is_some() && !xy.data.name().is_some_and(|name| hidden.contains(name)))
         });
         let rules = self.series.iter().any(|series| matches!(series, Series::Rule(_)));
+        let curves = self.series.iter().any(|series| match series {
+            Series::Line(line) => !line.data.name().is_some_and(|name| hidden.contains(name)),
+            Series::Area(area) => area.data.series.iter().any(|line| line.stroke.is_some()),
+            _ => false,
+        });
         let captions = rules
             && self
                 .series
@@ -42,7 +47,7 @@ where
                 Series::Line(line) => {
                     line.data.label.is_some() && !line.data.name().is_some_and(|name| hidden.contains(name))
                 }
-                Series::Bars(bars) if rules => bars.data.series.iter().any(|series| series.label.is_some()),
+                Series::Bars(bars) if rules || curves => bars.data.series.iter().any(|series| series.label.is_some()),
                 Series::Area(area) if rules => area.data.series.iter().any(|series| series.label.is_some()),
                 Series::Waterfall(waterfall) if rules => {
                     waterfall.data.label.is_some() || waterfall.data.entries.iter().any(|entry| entry.text.is_some())
@@ -135,6 +140,16 @@ where
         for pass in [Pass::Fixed, Pass::Captions, Pass::Automatic] {
             for (series, child) in self.series.iter().zip(&mut tree.children) {
                 match (series, &pass) {
+                    (Series::Bars(_), Pass::Fixed) if curves => {
+                        let state = child.state.downcast_mut::<bars::State<Renderer::Paragraph>>();
+                        for (i, labels) in state.label_rects.iter().enumerate() {
+                            for (j, label) in labels.iter().enumerate() {
+                                if label.is_some_and(|rect| field.over_stroke(rect)) {
+                                    state.crossed.insert((i, j));
+                                }
+                            }
+                        }
+                    }
                     (Series::Rule(rule), Pass::Captions) => {
                         rule.place(child.state.downcast_mut(), &mut field);
                     }

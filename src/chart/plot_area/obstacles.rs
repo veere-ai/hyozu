@@ -86,6 +86,14 @@ impl Field {
             .any(|obstacle| matches!(obstacle, Obstacle::Bar(body) if intersect::rects(rect, *body)))
     }
 
+    pub fn over_stroke(&self, rect: Rectangle) -> bool {
+        let range = self.band(rect.x)..=self.band(rect.x + rect.width);
+        self.bands[range]
+            .iter()
+            .flatten()
+            .any(|obstacle| matches!(obstacle, Obstacle::Stroke { .. }) && obstacle.intersects(rect))
+    }
+
     pub fn stroke(&mut self, from: Point, to: Point, width: f32) {
         if width <= 0. || ![from.x, from.y, to.x, to.y, width].into_iter().all(f32::is_finite) {
             return;

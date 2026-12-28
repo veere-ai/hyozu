@@ -204,6 +204,41 @@ fn reference(recording: &Recording, color: Color) -> (&Path, &Stroke) {
 }
 
 #[test]
+fn a_crossing_line_clears_the_measured_bar_value_without_moving_it() {
+    use crate::core::font::Weight;
+
+    let selected = (0..=40)
+        .map(|i| if i == 20 { 35_000. } else { f64::NAN })
+        .collect::<Vec<_>>();
+    let label = crate::bar::Label::new()
+        .with_size(13.)
+        .with_weight(Weight::Semibold)
+        .with_format(|_| "$35,000".into());
+    let bars = crate::bars([crate::bar(selected).with_labels(label)]);
+    let trend = |ceiling: f64| {
+        let values: Vec<_> = (0..=40).map(|i| (20_000. + i as f64 * 1000.).min(ceiling)).collect();
+        crate::line(values)
+    };
+    let draw = |ceiling| {
+        let marks = vec![
+            bars.clone().into(),
+            trend(ceiling).width(1.5).style(crate::LineStyle::Dashed).into(),
+            trend(35_000.).width(3.).into(),
+        ];
+        record(&crate::data(marks).y_axis_bounds(0., 70_000.))
+    };
+    let crossing = draw(60_000.);
+    let clear = draw(35_000.);
+    let &[value] = crossing.data_label_bounds() else {
+        panic!("one bar value")
+    };
+    assert_eq!(clear.data_label_bounds(), &[value]);
+    assert!(value.y + value.height < crossing.plot_hits()[0].bounds().y);
+    assert!(!backed(&clear, value));
+    assert!(backed(&crossing, value));
+}
+
+#[test]
 fn rules_clear_bar_values_and_use_the_space_between_bars_on_both_axes() {
     use crate::geometry::intersect;
 
