@@ -134,6 +134,53 @@ fn waterfall_width_sets_the_step_edges_and_connector_span() {
 }
 
 #[test]
+fn horizontal_waterfall_keeps_signed_steps_labels_and_connectors_in_both_orders() {
+    use crate::waterfall::EntryKind::*;
+    use crate::waterfall::{self};
+
+    let bridge = waterfall::waterfall([
+        waterfall::entry(-4.1, Decrease).color(MARKS[0]).text("-4.1"),
+        waterfall::entry(3.2, Increase).color(MARKS[1]).text("+3.2"),
+        waterfall::entry(1.5, Increase).color(MARKS[2]).text("+1.5"),
+        waterfall::entry(0.6, Total).color(MARKS[3]).text("+0.6"),
+    ])
+    .with_size(0.55)
+    .horizontal();
+    for reverse in [false, true] {
+        let data = crate::data(bridge.clone())
+            .animate(false)
+            .y_axis_labels(["Revenue", "Cost of sales", "Operating costs", "Total"])
+            .y_axis(|axis| if reverse { axis.reverse() } else { axis });
+        let recording = record_at(&data, Size::new(410., 224.));
+        let steps = marks(&recording);
+        let [(_, first), (_, next), (_, last), (_, total)] = steps.as_slice() else {
+            panic!("four steps")
+        };
+        assert_eq!(first.y < next.y, reverse);
+        assert!((first.height - 0.55 * (first.center_y() - next.center_y()).abs()).abs() < 0.01);
+        assert!((first.x - next.x).abs() < 0.01);
+        assert!((first.x + first.width - total.x).abs() < 0.01);
+        assert!((last.x + last.width - total.x - total.width).abs() < 0.01);
+        let labels = recording.data_label_bounds();
+        assert_eq!(labels.len(), 4);
+        assert!(labels[0].x + labels[0].width < first.x);
+        for (label, (_, step)) in labels.iter().zip(&steps).skip(1) {
+            assert!(label.x > step.x + step.width);
+        }
+        for pair in steps.windows(2) {
+            let (from, to) = (pair[0].1, pair[1].1);
+            let end = if from == *first { from.x } else { from.x + from.width };
+            let (upper, lower) = if reverse { (from, to) } else { (to, from) };
+            assert!(recording.primitives().iter().any(|primitive| {
+                let Primitive::Path(path) = primitive else {return false};
+                matches!(path.segments(),[Segment::Move(a),Segment::Line(b)]
+                    if a.x==b.x && (a.x-end).abs()<0.01 && (a.y-upper.y-upper.height).abs()<0.01 && (b.y-lower.y).abs()<0.01)
+            }));
+        }
+    }
+}
+
+#[test]
 fn compact_waterfall_labels_clear_the_high_and_low_bars() {
     use crate::waterfall::{self, EntryKind};
 

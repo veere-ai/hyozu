@@ -1314,9 +1314,6 @@ fn label_position(
     crate::core::alignment::Vertical,
     Position,
 ) {
-    use crate::core::alignment::{Horizontal, Vertical};
-
-    const OUTSIDE: f32 = 4.0;
     const CROSS_SLACK: f32 = 1.0;
 
     let bar_cross = if is_horizontal { rect.height } else { rect.width };
@@ -1332,6 +1329,26 @@ fn label_position(
         other if fits_inside => other,
         _ => Position::Above,
     };
+
+    anchor(rect, effective, is_horizontal, negative, effective_r)
+}
+
+/// Place an already resolved bar or waterfall label on its physical edge.
+pub(super) fn anchor(
+    rect: &Rectangle,
+    effective: Position,
+    is_horizontal: bool,
+    negative: bool,
+    effective_r: f32,
+) -> (
+    f32,
+    f32,
+    crate::core::alignment::Horizontal,
+    crate::core::alignment::Vertical,
+    Position,
+) {
+    use crate::core::alignment::{Horizontal, Vertical};
+    const OUTSIDE: f32 = 4.0;
 
     // End and Base follow the value's direction. Reflect only their
     // geometry so the requested placement and contrast stay intact.
@@ -1437,7 +1454,7 @@ fn label_position(
 ///
 /// At `progress == 1.0` the result equals `cur` exactly in every
 /// branch, so disabling animation reproduces today's geometry.
-fn animate_rect(
+pub(super) fn animate_rect(
     cur: Rectangle,
     prev: Option<Rectangle>,
     progress: f32,

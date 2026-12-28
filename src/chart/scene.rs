@@ -183,18 +183,23 @@ where
 {
     /// Format the category independently of the axis label's visual truncation.
     pub(super) fn category_label(&self, x: f64) -> String {
+        self.category_name(x)
+            .unwrap_or_else(|| crate::scale::default_f64_format(x))
+    }
+
+    pub(super) fn category_name(&self, x: f64) -> Option<String> {
         let horizontal = self.plot_area.horizontal_values();
         let guide = if horizontal { &self.left_axis } else { &self.bottom_axis };
         if let Some(guide) = guide {
             let labels = &guide.axis().labels;
             if let Some(label) = labels.values.as_ref().and_then(|values| values.get(x.round() as usize)) {
-                return label.clone();
+                return Some(label.clone());
             }
             if let Some(format) = &labels.format {
-                return format(x);
+                return Some(format(x));
             }
         }
-        crate::scale::default_f64_format(x)
+        None
     }
 
     /// Returns tree state for Scene's 7 children (like Content::state)

@@ -160,7 +160,10 @@ fn axes_for_mark(mark: &Mark) -> (Option<Axis>, Option<Axis>) {
         Mark::Diagram(d) if d.cartesian => (Some(Xy::x_axis()), Some(Xy::y_axis())),
         Mark::Diagram(_) => (None, None),
         Mark::Treemap(_) => (Treemap::x_axis(), Treemap::y_axis()),
-        Mark::Waterfall(_) => (Some(Waterfall::x_axis()), Some(Waterfall::y_axis())),
+        Mark::Waterfall(wf) => {
+            let (x, y) = wf.axes();
+            (Some(x), Some(y))
+        }
         Mark::Xy(xy) => {
             let (x, y) = xy.axes();
             (Some(x), Some(y))

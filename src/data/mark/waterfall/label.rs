@@ -15,10 +15,9 @@ pub use crate::core::font::Weight::{Black, Bold, Light, Medium, Semibold, Thin};
 /// Position of data labels on waterfall bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
-    /// Outside the bar — above the top for positive bars/totals,
-    /// below the bottom for negative bars.
+    /// Outside the step, past its cumulative endpoint.
     Above,
-    /// At the bar tip (top for positive, bottom for negative) — inside the bar.
+    /// Just inside the cumulative endpoint.
     End,
     /// At the center of the bar.
     Center,

@@ -551,6 +551,7 @@ where
     let xy_tag = tree::Tag::of::<plot_area::xy::State>();
     let bars_tag = tree::Tag::of::<plot_area::bars::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
 
+    let waterfall_tag = tree::Tag::of::<plot_area::waterfall::State<Renderer::Paragraph>>();
     let horizontal = plot_area.horizontal_values();
     let primary = |point: Point| if horizontal { point.y } else { point.x };
     let cursor_primary = primary(local);
@@ -642,6 +643,29 @@ where
                     best_dist = d;
                     best_primary = primary(*pt);
                     best_category = category;
+                }
+            }
+        } else if child.tag == waterfall_tag {
+            let state = child
+                .state
+                .downcast_ref::<plot_area::waterfall::State<Renderer::Paragraph>>();
+            // A missing step leaves its own band empty.
+            let extent = if horizontal {
+                content_rect.height
+            } else {
+                content_rect.width
+            };
+            let half_band = extent / state.rects.len().max(1) as f32 / 2.;
+            for (index, rect) in state.rects.iter().enumerate() {
+                if !rect_finite(rect) {
+                    continue;
+                }
+                let primary = bar_primary(rect);
+                let distance = (primary - cursor_primary).abs();
+                if distance <= half_band && distance < best_dist {
+                    best_dist = distance;
+                    best_primary = primary;
+                    best_category = Some(index as f64);
                 }
             }
         } else if child.tag == bars_tag {
@@ -736,6 +760,19 @@ where
                     entries.push((mark_idx, 0, pt_idx));
                     break;
                 }
+            }
+        } else if child.tag == waterfall_tag {
+            let state = child
+                .state
+                .downcast_ref::<plot_area::waterfall::State<Renderer::Paragraph>>();
+            if let Some(index) = state.rects.iter().enumerate().position(|(index, rect)| {
+                rect_finite(rect)
+                    && best_category.map_or_else(
+                        || (bar_primary(rect) - best_primary).abs() <= tolerance,
+                        |category| category == index as f64,
+                    )
+            }) {
+                entries.push((mark_idx, 0, index));
             }
         } else if child.tag == bars_tag {
             let s = child
@@ -967,6 +1004,17 @@ where
                         x: pt.x,
                         y: pt.y,
                         series_name: xy.data.name.as_deref(),
+                    })
+                }
+                plot_area::Series::Waterfall(wf) => {
+                    let entry = wf.data.entries.get(point_idx)?;
+                    Some(hover::Entry::Cartesian {
+                        mark_idx,
+                        series_idx,
+                        point_idx,
+                        x: point_idx as f64,
+                        y: entry.value(),
+                        series_name: None,
                     })
                 }
                 plot_area::Series::Bars(bars) => {
@@ -3214,6 +3262,19 @@ where
                         .map(|(i, _)| entry(mark, 0, i)),
                 );
             }
+            plot_area::Series::Waterfall(_) => {
+                let state = tree
+                    .state
+                    .downcast_ref::<plot_area::waterfall::State<Renderer::Paragraph>>();
+                targets.extend(
+                    state
+                        .rects
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, step)| step.width.is_finite() && step.height.is_finite() && rect.intersects(step))
+                        .map(|(i, _)| entry(mark, 0, i)),
+                );
+            }
             plot_area::Series::Bars(_) => {
                 let state = tree.state.downcast_ref::<plot_area::bars::State<Renderer::Paragraph>>();
                 for (s, rects) in state.series_rects.iter().enumerate() {
@@ -3501,25 +3562,38 @@ where
     let plot_state = plot_tree.state.downcast_ref::<plot_area::State>();
     let domain = plot_state.domain.as_ref()?;
     for &(mark, series, index) in entries {
-        let Some(plot_area::Series::Bars(bars)) = scene.plot_area().series.get(mark) else {
-            continue;
+        let (horizontal, category, count) = match scene.plot_area().series.get(mark) {
+            Some(plot_area::Series::Waterfall(wf)) => {
+                if !wf.data.entries.get(index)?.value().is_finite() {
+                    continue;
+                }
+                (wf.data.is_horizontal(), index as f64, wf.data.entries.len())
+            }
+            Some(plot_area::Series::Bars(bars)) => {
+                let Some(series) = bars.data.series.get(series) else {
+                    continue;
+                };
+                if series.name().is_some_and(|name| hidden_series.contains(name)) {
+                    continue;
+                }
+                let Some(point) = series.points.get(index) else {
+                    continue;
+                };
+                if !point.x.is_finite() || !point.y.is_finite() {
+                    continue;
+                }
+                let count = bars.data.series.iter().map(|series| series.points.len()).max()?;
+                (
+                    bars.data.direction == crate::mark::bar::Direction::Horizontal,
+                    point.x,
+                    count,
+                )
+            }
+            _ => continue,
         };
-        let Some(series) = bars.data.series.get(series) else {
-            continue;
-        };
-        if series.name().is_some_and(|name| hidden_series.contains(name)) {
-            continue;
-        }
-        let Some(point) = series.points.get(index) else {
-            continue;
-        };
-        let count = bars.data.series.iter().map(|series| series.points.len()).max()?;
-        if count == 0 || !point.x.is_finite() || !point.y.is_finite() {
-            continue;
-        }
         let rect = plot_state.content_rect;
-        let band = if bars.data.direction == crate::mark::bar::Direction::Horizontal {
-            let center = plot_area::to_pixel(domain, rect, crate::data::Datum::new(0.0, point.x));
+        let band = if horizontal {
+            let center = plot_area::to_pixel(domain, rect, crate::data::Datum::new(0.0, category));
             let height = rect.height / count as f32;
             Rectangle {
                 y: center.y - height / 2.0,
@@ -3527,7 +3601,7 @@ where
                 ..rect
             }
         } else {
-            let center = plot_area::to_pixel(domain, rect, crate::data::Datum::x(point.x));
+            let center = plot_area::to_pixel(domain, rect, crate::data::Datum::x(category));
             let width = rect.width / count as f32;
             Rectangle {
                 x: center.x - width / 2.0,
@@ -3664,6 +3738,33 @@ where
             } else {
                 continue;
             }
+        } else if let plot_area::Series::Waterfall(wf) = series {
+            let state = child
+                .state
+                .downcast_ref::<plot_area::waterfall::State<Renderer::Paragraph>>();
+            let Some(entry) = wf.data.entries.get(pt_idx) else {
+                continue;
+            };
+            let Some(rect) = state.rects.get(pt_idx) else { continue };
+            let Some(&end) = state.tops.get(pt_idx).filter(|v| v.is_finite()) else {
+                continue;
+            };
+            let anchor = if wf.data.is_horizontal() {
+                Point::new(end, rect.center_y())
+            } else {
+                Point::new(rect.center_x(), end)
+            };
+            let category = scene
+                .category_name(pt_idx as f64)
+                .filter(|name| !name.is_empty())
+                .or_else(|| entry.text_value().map(str::to_owned));
+            (
+                crate::Datum::new(pt_idx as f64, entry.value()),
+                category,
+                Some(entry.fill()),
+                hover::Highlight::None,
+                anchor,
+            )
         } else if child.tag == bars_tag {
             if let plot_area::Series::Bars(bars) = series {
                 let Some(bar_series) = bars.data.series.get(series_idx) else {
@@ -4787,24 +4888,39 @@ mod tests {
 
     #[test]
     fn clicks_on_waterfall_rectangles_preserve_source_slots() {
+        check_waterfall(false);
+        check_waterfall(true);
+    }
+
+    fn check_waterfall(horizontal: bool) {
         use crate::core::renderer::{Headless, Settings};
         use crate::core::{Theme, shell, text};
         use crate::mark::waterfall::{EntryKind, entry};
         use iced::futures::executor;
         type Paragraph = <Renderer as text::Renderer>::Paragraph;
         let renderer = executor::block_on(Renderer::new(Settings::default(), None)).expect("headless renderer");
-        let data = crate::data(crate::waterfall([
+        let steps = crate::waterfall([
             entry(10., EntryKind::Total),
             entry(f64::NAN, EntryKind::Increase),
             entry(5., EntryKind::Increase),
             entry(-3., EntryKind::Decrease),
             entry(12., EntryKind::Total),
-        ]))
+        ]);
+        let names = ["Opening", "Missing", "New", "Losses", "Closing"];
+        let data = if horizontal {
+            crate::data(steps.horizontal()).y_axis_labels(names)
+        } else {
+            crate::data(steps).x_axis_labels(names)
+        }
         .animate(false);
         let range = data.primary_bounds();
         assert_eq!(
             (range.x_min, range.x_max, range.y_min, range.y_max),
-            (0., 4., 7.5, 17.5)
+            if horizontal {
+                (7.5, 17.5, 0., 4.)
+            } else {
+                (0., 4., 7.5, 17.5)
+            }
         );
         let mut chart = chart::<Action, Theme, Renderer>(&data)
             .width(460)
@@ -4827,8 +4943,38 @@ mod tests {
             .clone();
         let offset = plot.bounds().position() - Point::ORIGIN;
         let viewport = Rectangle::with_size(Size::new(700., 400.));
-        // The zoomed value scale clips the totals at the bottom of the plot.
+        // The zoomed value scale clips the totals at the plot edge.
         let visible = plot.bounds();
+        let hidden = HashSet::new();
+        let targets = navigation::targets(chart.scene.plot_area(), plot_tree, &hidden);
+        assert_eq!(targets.len(), 4);
+        let state = plot_tree.state.downcast_ref::<plot_area::State>();
+        let domain = state.domain.as_ref().unwrap();
+        let missing = Point::new(
+            rects[0].center_x().midpoint(rects[2].center_x()),
+            rects[0].center_y().midpoint(rects[2].center_y()),
+        );
+        assert!(find_nearest_hover(missing, plot_tree, chart.scene.plot_area(), domain, &hidden, false).is_none());
+        for (point, (index, value)) in targets.into_iter().zip([(0, 10.), (2, 5.), (3, -3.), (4, 12.)]) {
+            let Some(hover::Geometry::Cartesian { data_x, entries }) =
+                find_nearest_hover(point, plot_tree, chart.scene.plot_area(), domain, &hidden, false)
+            else {
+                panic!("visible waterfall step");
+            };
+            assert_eq!(data_x, index as f64);
+            assert_eq!(entries, [(0, 0, index)]);
+            let rows = cartesian_rows(
+                &Theme::Light,
+                &chart.scene,
+                scene_tree,
+                domain,
+                state.content_rect,
+                &entries,
+                &hidden,
+            );
+            assert_eq!(rows[0].tooltip.series_name.as_deref(), Some(names[index]));
+            assert_eq!(rows[0].tooltip.y, value);
+        }
         for index in [0, 2, 3, 4] {
             let position = (rects[index] + offset)
                 .intersection(&visible)

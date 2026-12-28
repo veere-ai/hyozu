@@ -197,39 +197,18 @@ impl Area {
                     }
                 }
                 Mark::Waterfall(wf) => {
-                    let mut running: f64 = 0.0;
-                    let mut envelope_min: f64 = f64::INFINITY;
-                    let mut envelope_max: f64 = f64::NEG_INFINITY;
-
-                    for (i, entry) in wf.entries.iter().enumerate() {
-                        x_min = x_min.min(i as f64);
-                        x_max = x_max.max(i as f64);
-                        if !entry.value.is_finite() {
-                            continue;
-                        }
-                        match entry.kind {
-                            crate::mark::waterfall::EntryKind::Total => {
-                                running = entry.value;
-                            }
-                            _ => {
-                                running += entry.value;
-                            }
-                        }
-                        envelope_min = envelope_min.min(running);
-                        envelope_max = envelope_max.max(running);
-                    }
-
-                    let envelope_range = envelope_max - envelope_min;
-                    let full_range = envelope_max.max(0.0) - envelope_min.min(0.0);
-
-                    if full_range > 0.0 && envelope_range / full_range < 0.4 {
-                        let padding = envelope_range * 0.5;
-                        y_min = y_min.min(envelope_min - padding);
-                        y_max = y_max.max(envelope_max + padding);
+                    let (c_min, c_max, v_min, v_max) = if wf.is_horizontal() {
+                        (&mut y_min, &mut y_max, &mut x_min, &mut x_max)
                     } else {
-                        y_min = y_min.min(envelope_min).min(0.0);
-                        y_max = y_max.max(envelope_max);
+                        (&mut x_min, &mut x_max, &mut y_min, &mut y_max)
+                    };
+                    if !wf.entries.is_empty() {
+                        *c_min = c_min.min(0.);
+                        *c_max = c_max.max((wf.entries.len() - 1) as f64);
                     }
+                    let (low, high, zoomed) = wf.envelope();
+                    *v_min = v_min.min(if zoomed { low } else { low.min(0.) });
+                    *v_max = v_max.max(high);
                 }
                 Mark::Xy(xy) => {
                     for point in xy.extent() {

@@ -358,6 +358,7 @@ where
             matches!(side, AxisSide::Primary)
                 && match series {
                     Series::Bars(bars) => bars.data.direction == crate::mark::bar::Direction::Horizontal,
+                    Series::Waterfall(wf) => wf.data.is_horizontal(),
                     Series::Xy(xy) => xy.data.is_horizontal_strip(),
                     _ => false,
                 }
@@ -692,23 +693,18 @@ where
                     }
                 }
                 Series::Waterfall(wf) => {
-                    let mut running: f64 = 0.0;
-                    for (i, entry) in wf.data.entries.iter().enumerate() {
-                        x_min = x_min.min(i as f64);
-                        x_max = x_max.max(i as f64);
-                        if !entry.value.is_finite() {
-                            continue;
+                    let (c_min, c_max, v_min, v_max) = if wf.data.is_horizontal() {
+                        (&mut y_min, &mut y_max, &mut x_min, &mut x_max)
+                    } else {
+                        (&mut x_min, &mut x_max, &mut y_min, &mut y_max)
+                    };
+                    for (i, step) in wf.data.steps().enumerate() {
+                        *c_min = c_min.min(i as f64);
+                        *c_max = c_max.max(i as f64);
+                        if let Some((_, end)) = step {
+                            *v_min = v_min.min(end).min(0.);
+                            *v_max = v_max.max(end);
                         }
-                        match entry.kind {
-                            crate::mark::waterfall::EntryKind::Total => {
-                                running = entry.value;
-                            }
-                            _ => {
-                                running += entry.value;
-                            }
-                        }
-                        y_min = y_min.min(running).min(0.0);
-                        y_max = y_max.max(running);
                     }
                 }
                 Series::Xy(xy) => {
@@ -848,7 +844,7 @@ where
                     x_min = x_min.min(0.0);
                     break;
                 }
-                Series::Area(_) | Series::Bars(_) | Series::Waterfall(_) => {
+                Series::Area(_) | Series::Bars(_) => {
                     y_min = y_min.min(0.0);
                     break;
                 }
@@ -1080,7 +1076,7 @@ where
                     gauge.layout(series_tree, renderer, limits, use_domain, plot_rect, design);
                 }
                 Series::Waterfall(wf) => {
-                    wf.project(series_tree.state.downcast_mut(), use_domain, plot_rect, design);
+                    wf.project(series_tree.state.downcast_mut(), use_domain, plot_rect);
                 }
                 Series::Xy(xy) => {
                     let state = series_tree.state.downcast_mut();

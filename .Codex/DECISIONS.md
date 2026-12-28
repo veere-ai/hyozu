@@ -782,3 +782,34 @@ Named colors can follow screen and print designs without changing literal colors
 ### Followups
 
 None.
+
+## D26 — Project waterfall steps as columns or rows
+
+**Date** 2026-12-28 · **Context** D16, D24 and horizontal bars · **Status** decided
+
+### Issue
+
+Long step names compete for space below a narrow waterfall. Turning it must preserve the order of contributions and totals.
+
+### Investigation
+
+At `e9f89f5`, `src/data/mark/waterfall.rs` specifies bottom categories and left values. The plot projects the running total onto y. The click handler already retains source indices across missing steps.
+
+### Options
+
+| | A — Reverse input steps | **B — Project the same steps on either axis** |
+|---|---|---|
+| Running totals | Changes the calculation | **Same signed changes and resets** |
+| Reading order | Affects source indices | **Use the category axis order of horizontal bars** |
+
+### Decision
+
+**Use B.** Keep vertical waterfalls as the default. Use `horizontal()` for rows and reverse the y axis to start at the top. Resolve labels and connectors from the projected endpoints. Keep the source slot and signed amount or absolute total for interaction.
+
+### Why
+
+One running total calculation supports either layout, including when the axis zooms into a small change.
+
+### Followups
+
+None.

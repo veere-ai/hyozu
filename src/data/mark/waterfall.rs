@@ -38,6 +38,14 @@ pub fn entry(value: impl Into<f64>, kind: EntryKind) -> Entry {
 }
 
 impl Entry {
+    pub(crate) fn fill(&self) -> Color {
+        self.color.unwrap_or(match self.kind {
+            EntryKind::Increase => Color::Success,
+            EntryKind::Decrease => Color::Danger,
+            EntryKind::Total => Color::Primary,
+        })
+    }
+
     /// Sets a static text override for this entry's label.
     pub fn text(mut self, text: impl Into<String>) -> Self {
         self.text = Some(text.into());
@@ -73,6 +81,7 @@ impl Entry {
 #[derive(Debug, Clone)]
 pub struct Waterfall {
     pub(crate) entries: Vec<Entry>,
+    direction: bar::Direction,
     size: bar::Size,
     /// Whether to draw connector lines between bars
     pub(crate) connector: bool,
@@ -115,6 +124,7 @@ impl IntoWaterfall for Vec<Entry> {
     fn into_waterfall(self) -> Waterfall {
         Waterfall {
             entries: self,
+            direction: bar::Direction::Vertical,
             size: bar::Size::default(),
             connector: true,
             label: None,
@@ -123,6 +133,60 @@ impl IntoWaterfall for Vec<Entry> {
 }
 
 impl Waterfall {
+    /// Lay out the original steps as rows, with the same order as horizontal bars.
+    /// Reverse the y axis to put the first step at the top.
+    pub fn horizontal(mut self) -> Self {
+        self.direction = bar::Direction::Horizontal;
+        self
+    }
+
+    /// Whether the category axis runs down the side of the chart.
+    pub fn is_horizontal(&self) -> bool {
+        self.direction == bar::Direction::Horizontal
+    }
+
+    pub(crate) fn axes(&self) -> (Axis, Axis) {
+        if self.is_horizontal() {
+            (
+                Self::y_axis().with_orientation(Orientation::Bottom),
+                Self::x_axis().with_orientation(Orientation::Left),
+            )
+        } else {
+            (Self::x_axis(), Self::y_axis())
+        }
+    }
+
+    /// Preserve every source slot. A gap leaves the running total intact.
+    pub(crate) fn steps(&self) -> impl Iterator<Item = Option<(f64, f64)>> {
+        let mut running = 0.;
+        self.entries.iter().map(move |entry| {
+            if !entry.value.is_finite() {
+                return None;
+            }
+            let start = if entry.kind == EntryKind::Total { 0. } else { running };
+            running = start + entry.value;
+            Some((start, running))
+        })
+    }
+
+    /// Zoom into small changes around a large total. Both the data bounds
+    /// and the guide decide from the same cumulative endpoints.
+    pub(crate) fn envelope(&self) -> (f64, f64, bool) {
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        for (_, end) in self.steps().flatten() {
+            low = low.min(end);
+            high = high.max(end);
+        }
+        let range = high - low;
+        let full = high.max(0.) - low.min(0.);
+        if full > 0. && range / full < 0.4 {
+            (low - range * 0.5, high + range * 0.5, true)
+        } else {
+            (low, high, false)
+        }
+    }
+
     /// Sets the fraction of each category band occupied by its step.
     /// Defaults to 0.75 and clamps to 0.1 through 1.0, as for bars.
     pub fn with_size(mut self, size: impl Into<bar::Size>) -> Self {

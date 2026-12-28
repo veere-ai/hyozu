@@ -47,6 +47,18 @@ where
                     append(&mark.data.points, &state.pixel_points);
                 }
             }
+            plot_area::Series::Waterfall(_) => {
+                let state = child
+                    .state
+                    .downcast_ref::<plot_area::waterfall::State<Renderer::Paragraph>>();
+                let visible = tree.state.downcast_ref::<plot_area::State>().content_rect;
+                discrete.extend(state.rects.iter().filter_map(|rect| {
+                    if !rect.width.is_finite() || !rect.height.is_finite() {
+                        return None;
+                    }
+                    rect.intersection(&visible).map(|step| step.center())
+                }));
+            }
             plot_area::Series::Bars(mark) => {
                 let state = child.state.downcast_ref::<bars::State<Renderer::Paragraph>>();
                 for (series, rects) in mark.data.series.iter().zip(&state.series_rects) {

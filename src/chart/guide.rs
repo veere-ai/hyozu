@@ -1093,47 +1093,16 @@ where
                     }
                 }
                 crate::Mark::Waterfall(wf) => {
-                    if is_x_axis {
-                        for (i, _) in wf.entries.iter().enumerate() {
-                            extent.include(i as f64);
+                    if is_x_axis == wf.is_horizontal() {
+                        let (low, high, zoomed) = wf.envelope();
+                        extent.include(low);
+                        extent.include(high);
+                        if !zoomed {
+                            extent.include(0.);
                         }
                     } else {
-                        // Track the envelope of all running totals (steps + totals)
-                        // and decide whether to zoom into the step range.
-                        let mut running: f64 = 0.0;
-                        let mut envelope_min: f64 = f64::INFINITY;
-                        let mut envelope_max: f64 = f64::NEG_INFINITY;
-
-                        for entry in &wf.entries {
-                            if !entry.value.is_finite() {
-                                continue;
-                            }
-                            match entry.kind {
-                                crate::mark::waterfall::EntryKind::Total => {
-                                    running = entry.value;
-                                }
-                                _ => {
-                                    running += entry.value;
-                                }
-                            }
-                            envelope_min = envelope_min.min(running);
-                            envelope_max = envelope_max.max(running);
-                        }
-
-                        let envelope_range = envelope_max - envelope_min;
-                        let full_range = envelope_max.max(0.0) - envelope_min.min(0.0);
-
-                        if full_range > 0.0 && envelope_range / full_range < 0.4 {
-                            // Steps are small relative to the full 0-based range.
-                            // Zoom in so the steps occupy ~50 % of the chart height.
-                            let padding = envelope_range * 0.5;
-                            extent.include(envelope_min - padding);
-                            extent.include(envelope_max + padding);
-                        } else {
-                            // Steps are large enough — use normal 0-based range.
-                            extent.include(envelope_min);
-                            extent.include(0.0);
-                            extent.include(envelope_max);
+                        for i in 0..wf.entries.len() {
+                            extent.include(i as f64);
                         }
                     }
                 }
