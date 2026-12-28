@@ -21,7 +21,7 @@ pub struct GeoBounds {
 }
 
 impl GeoBounds {
-    pub fn new(min_lon: f32, min_lat: f32, max_lon: f32, max_lat: f32) -> Self {
+    pub const fn new(min_lon: f32, min_lat: f32, max_lon: f32, max_lat: f32) -> Self {
         Self {
             min_lon,
             min_lat,
@@ -54,6 +54,7 @@ impl GeoBounds {
 pub enum MapScope {
     World,
     NorthAmerica,
+    /// Contiguous states with Alaska and Hawaii in the southwest margin.
     UnitedStates,
     Europe,
     LatinAmerica,
@@ -62,7 +63,20 @@ pub enum MapScope {
     Custom(GeoBounds),
 }
 
+// Alaska spans the date line. Keep the western Aleutians on its west side.
+const ALASKA: GeoBounds = GeoBounds::new(-189., 50., -129., 72.);
+const HAWAII: GeoBounds = GeoBounds::new(-161., 18., -154., 23.);
+
+fn us_inset(lon: f32, lat: f32) -> Option<(usize, f32)> {
+    let lon = if lon >= 171. { lon - 360. } else { lon };
+    [ALASKA, HAWAII]
+        .iter()
+        .position(|area| area.contains(lon, lat))
+        .map(|index| (index, lon))
+}
+
 impl MapScope {
+    /// Primary geographic rectangle. Use [`Projection::fit_scope`] to include insets.
     pub fn bounds(self) -> GeoBounds {
         match self {
             Self::World => GeoBounds::new(-180.0, -60.0, 180.0, 85.0),
@@ -150,13 +164,20 @@ impl GeoData {
     }
 
     /// Returns a new `GeoData` containing only features whose bounding
-    /// box intersects the given scope.
+    /// box intersects the primary view or whose vertices fall in a US inset.
     pub fn filter_by_scope(&self, scope: MapScope) -> GeoData {
         let scope_bounds = scope.bounds();
         let filtered: Vec<GeoFeature> = self
             .features
             .iter()
-            .filter(|f| f.bounds().map(|b| b.intersects(&scope_bounds)).unwrap_or(false))
+            .filter(|f| {
+                f.bounds().is_some_and(|b| b.intersects(&scope_bounds))
+                    || (scope == MapScope::UnitedStates
+                        && f.polygons
+                            .iter()
+                            .flatten()
+                            .any(|&(lon, lat)| us_inset(lon, lat).is_some()))
+            })
             .cloned()
             .collect();
         GeoData::new(filtered)
@@ -211,6 +232,12 @@ pub enum ProjectionKind {
 #[derive(Debug, Clone, Copy)]
 pub struct Projection {
     kind: ProjectionKind,
+    main: Transform,
+    insets: Option<[Transform; 2]>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Transform {
     scale: f32,
     translate_x: f32,
     translate_y: f32,
@@ -222,9 +249,12 @@ impl Projection {
     pub fn new(kind: ProjectionKind) -> Self {
         Self {
             kind,
-            scale: 1.0,
-            translate_x: 0.0,
-            translate_y: 0.0,
+            main: Transform {
+                scale: 1.0,
+                translate_x: 0.0,
+                translate_y: 0.0,
+            },
+            insets: None,
         }
     }
 
@@ -249,9 +279,13 @@ impl Projection {
     /// Input: `(lon, lat)` in degrees — longitude first, latitude second.
     /// Output: `(x, y)` in pixels within the fitted viewport.
     pub fn project(&self, lon: f32, lat: f32) -> (f32, f32) {
+        let (fit, lon) = match &self.insets {
+            Some(insets) => us_inset(lon, lat).map_or((&self.main, lon), |(index, lon)| (&insets[index], lon)),
+            None => (&self.main, lon),
+        };
         let (raw_x, raw_y) = self.project_raw(lon, lat);
-        let x = raw_x * self.scale + self.translate_x;
-        let y = raw_y * self.scale + self.translate_y;
+        let x = raw_x * fit.scale + fit.translate_x;
+        let y = raw_y * fit.scale + fit.translate_y;
         (x, y)
     }
 
@@ -289,12 +323,34 @@ impl Projection {
         }
     }
 
+    /// Fit a map preset, including any insets, or a plain custom rectangle.
+    pub fn fit_scope(self, width: f32, height: f32, scope: MapScope) -> Self {
+        let area = scope.bounds();
+        let mut fitted = self.fit_size(width, height, area);
+        if scope == MapScope::UnitedStates {
+            // Anchor both insets to the fitted mainland, so letterboxing never
+            // changes their location relative to California and Texas.
+            let (left, bottom) = fitted.project(area.min_lon, area.min_lat);
+            let (right, top) = fitted.project(area.max_lon, area.max_lat);
+            let inset = |bounds, west: f32, width: f32, height: f32| {
+                let height = height * (bottom - top);
+                let mut fit = self.fit_size(width * (right - left), height, bounds).main;
+                fit.translate_x += left + west * (right - left);
+                fit.translate_y += bottom - height;
+                fit
+            };
+            fitted.insets = Some([inset(ALASKA, 0., 0.21, 0.23), inset(HAWAII, 0.21, 0.12, 0.18)]);
+        }
+        fitted
+    }
+
     /// Computes scale and translation so that `bounds` fills the given
     /// viewport `(width, height)` with uniform scaling and centering.
     ///
     /// Analogous to D3's `projection.fitSize([width, height], object)`.
     /// Preserves aspect ratio; blank bands appear on the shorter axis.
     pub fn fit_size(mut self, width: f32, height: f32, bounds: GeoBounds) -> Self {
+        self.insets = None;
         // Project all four corners (non-linear projections produce different
         // extents at different latitudes).
         let (x0, y0) = self.project_raw(bounds.min_lon, bounds.max_lat);
@@ -311,22 +367,22 @@ impl Projection {
         let proj_height = py_max - py_min;
 
         if proj_width <= 0.0 || proj_height <= 0.0 {
-            self.scale = 1.0;
-            self.translate_x = width / 2.0;
-            self.translate_y = height / 2.0;
+            self.main.scale = 1.0;
+            self.main.translate_x = width / 2.0;
+            self.main.translate_y = height / 2.0;
             return self;
         }
 
         // Uniform scale: fit the larger dimension, blank bands on the other.
         let scale_x = width / proj_width;
         let scale_y = height / proj_height;
-        self.scale = scale_x.min(scale_y);
+        self.main.scale = scale_x.min(scale_y);
 
         // Center the projected bounds in the viewport.
-        let scaled_width = proj_width * self.scale;
-        let scaled_height = proj_height * self.scale;
-        self.translate_x = (width - scaled_width) / 2.0 - px_min * self.scale;
-        self.translate_y = (height - scaled_height) / 2.0 - py_min * self.scale;
+        let scaled_width = proj_width * self.main.scale;
+        let scaled_height = proj_height * self.main.scale;
+        self.main.translate_x = (width - scaled_width) / 2.0 - px_min * self.main.scale;
+        self.main.translate_y = (height - scaled_height) / 2.0 - py_min * self.main.scale;
 
         self
     }
@@ -696,6 +752,20 @@ mod tests {
         let (x, y) = proj.project(0.0, 0.0);
         assert!((x - 400.0).abs() < 1.0, "x={x}, expected ~400");
         assert!((y - 300.0).abs() < 1.0, "y={y}, expected ~300");
+    }
+
+    #[test]
+    fn us_aleutians_wrap_only_until_the_next_fit() {
+        let inset = Projection::mercator().fit_scope(480., 220., MapScope::UnitedStates);
+        let west = inset.project(173., 52.);
+        let east = inset.project(-179., 52.);
+        assert!(west.0 >= 0. && west.0 < east.0 && east.0 < 120.);
+        assert!(west.1 > 165. && west.1 < 220.);
+
+        let bounds = MapScope::World.bounds();
+        let world = inset.fit_size(480., 220., bounds);
+        let plain = Projection::mercator().fit_size(480., 220., bounds);
+        assert_eq!(world.project(173., 52.), plain.project(173., 52.));
     }
 
     #[test]

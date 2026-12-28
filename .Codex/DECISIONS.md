@@ -244,3 +244,35 @@ When both category axes fit their targets, the plot and its other decorations re
 ### Followups
 
 None.
+
+## D9 — Include Alaska and Hawaii in the United States preset
+
+**Date** 2026-12-27 · **Context** US state maps on dev · **Status** decided
+
+### Issue
+
+A dashboard with data for 50 US states lost both Alaska and Hawaii in the default map.
+
+### Investigation
+
+At `59bccca`, `src/geo.rs:70` defines the US rectangle by the contiguous states. `src/chart/plot_area/geo.rs:114–115` uses it both for fitting and for filtering features. The state atlas contains all 50 states plus DC. The omitted states lie fully outside that rectangle.
+
+### Options
+
+| | **A — Insets** | B — Whole US extent | C — Warn about omissions |
+|---|---|---|---|
+| State coverage | **All states** | All states | 48 states |
+| Mainland detail | **Unchanged** | Less room for small states | Unchanged |
+| Cost | **Fit two additional rectangles** | Resolve the date line and show ocean | Explain missing data to every reader |
+
+### Decision
+
+**Use A.** Fit the Alaska and Hawaii insets relative to the fitted mainland in the United States preset. Project polygons and point overlays through the same transform. Keep the primary rectangle available for explicit crops.
+
+### Why
+
+An inset preserves mainland detail in narrow charts. Hit tests use the same rings that render the states. A custom extent still refers to the actual geographic coordinates, even if its bounds match the mainland.
+
+### Followups
+
+None.

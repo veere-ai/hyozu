@@ -111,7 +111,7 @@ impl Plane {
                 self.fitted = None;
             }
             Some(data) => {
-                let fitted = Projection::new(projection).fit_size(bounds.width, bounds.height, scope.bounds());
+                let fitted = Projection::new(projection).fit_scope(bounds.width, bounds.height, scope);
                 let filtered = data.filter_by_scope(scope);
 
                 self.projected_polygons = filtered
@@ -250,6 +250,46 @@ mod tests {
             y: 0.0,
             width,
             height,
+        }
+    }
+
+    #[test]
+    fn us_insets_align_polygons_hit_targets_and_points_only_for_the_preset() {
+        let feature = |id: &str, x: f32, y: f32| crate::geo::GeoFeature {
+            id: id.into(),
+            name: id.into(),
+            polygons: vec![vec![(x - 0.1, y - 0.1), (x + 0.1, y - 0.1), (x, y + 0.1)]],
+            properties: Default::default(),
+        };
+        let cities = [("CA", -118.24, 34.05), ("AK", -149.90, 61.22), ("HI", -157.86, 21.31)];
+        let mut features: Vec<_> = cities.map(|(id, x, y)| feature(id, x, y)).into();
+        features.push(feature("GB", 0., 51.));
+        let data = Some(Arc::new(GeoData::new(features)));
+        let mut plane = Plane::new();
+        let scope = MapScope::UnitedStates;
+        for kind in [
+            ProjectionKind::Mercator,
+            ProjectionKind::Equirectangular,
+            ProjectionKind::EqualArea,
+            ProjectionKind::NaturalEarth,
+        ] {
+            for view in [rect(480., 220.), rect(250., 320.)] {
+                plane.ensure(view, &data, scope, kind);
+                assert_eq!(plane.filtered_ids.len(), 3);
+                for (index, (id, lon, lat)) in cities.into_iter().enumerate() {
+                    let point = plane.project_point(lon, lat);
+                    assert!(view.contains(point), "{kind:?} {id} {point:?}");
+                    assert_eq!(hit_test(&plane, point), Some(index));
+                    assert_eq!(plane.filtered_ids[index].as_str(), id);
+                }
+                let mainland = plane.project_point(-118.24, 34.05);
+                assert!(mainland.y < plane.project_point(-149.90, 61.22).y);
+                assert!(plane.project_point(-149.90, 61.22).x < plane.project_point(-157.86, 21.31).x);
+
+                plane.ensure(view, &data, MapScope::Custom(scope.bounds()), kind);
+                assert_eq!(plane.filtered_ids.len(), 1);
+                assert_eq!(plane.project_point(-118.24, 34.05), mainland);
+            }
         }
     }
 
