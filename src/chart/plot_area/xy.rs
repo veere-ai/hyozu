@@ -234,27 +234,31 @@ where
     /// Painting and pointer hits share animated centers and diameters.
     /// Enumerate before filtering gaps to preserve the original datum index.
     pub(crate) fn markers<'b>(&'b self, state: &'b State) -> impl Iterator<Item = (usize, Point, f32)> + 'b {
+        (0..state.pixel_points.len()).filter_map(move |i| self.marker(state, i).map(|(center, size)| (i, center, size)))
+    }
+
+    /// The current geometry of a specific entry, keeping gaps in the source indices.
+    pub(crate) fn marker(&self, state: &State, i: usize) -> Option<(Point, f32)> {
+        let point = *state.pixel_points.get(i)?;
         let progress = if self.animate { state.tick.progress() } else { 1. };
-        state.pixel_points.iter().enumerate().filter_map(move |(i, &point)| {
-            let diameter = state.resolved_sizes.get(i).copied().unwrap_or(self.data.marker.size);
-            if !point.x.is_finite() || !point.y.is_finite() || !diameter.is_finite() {
-                return None;
-            }
-            let (center, size) = if progress >= 1. {
-                (point, diameter)
-            } else if state.previous_pixel_points.is_empty() {
-                animate_marker(point, diameter, None, None, progress)
-            } else {
-                let prev = state
-                    .previous_pixel_points
-                    .get(i)
-                    .copied()
-                    .unwrap_or(state.pixel_points[0]);
-                let size = state.previous_resolved_sizes.get(i).copied().unwrap_or(0.);
-                animate_marker(point, diameter, Some(prev), Some(size), progress)
-            };
-            (center.x.is_finite() && center.y.is_finite() && size.is_finite() && size > 0.).then_some((i, center, size))
-        })
+        let diameter = state.resolved_sizes.get(i).copied().unwrap_or(self.data.marker.size);
+        if !point.x.is_finite() || !point.y.is_finite() || !diameter.is_finite() {
+            return None;
+        }
+        let (center, size) = if progress >= 1. {
+            (point, diameter)
+        } else if state.previous_pixel_points.is_empty() {
+            animate_marker(point, diameter, None, None, progress)
+        } else {
+            let prev = state
+                .previous_pixel_points
+                .get(i)
+                .copied()
+                .unwrap_or(state.pixel_points[0]);
+            let size = state.previous_resolved_sizes.get(i).copied().unwrap_or(0.);
+            animate_marker(point, diameter, Some(prev), Some(size), progress)
+        };
+        (center.x.is_finite() && center.y.is_finite() && size.is_finite() && size > 0.).then_some((center, size))
     }
 
     pub(crate) fn hit_radius(&self, diameter: f32) -> f32 {

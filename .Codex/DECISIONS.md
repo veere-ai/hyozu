@@ -813,3 +813,34 @@ One running total calculation supports either layout, including when the axis zo
 ### Followups
 
 None.
+
+## D27 — Expose a local point and draw its peer independently
+
+**Date** 2026-12-28 · **Context** D19 and Veere D740 · **Status** decided
+
+### Issue
+
+Two earthquakes share longitude 181.96 but have depths of 649 km and 53 km. A shared horizontal cursor cannot distinguish them.
+
+### Investigation
+
+The local picker knows the exact mark and point. The host knows which observation an entry denotes after filtering and sorting each plot. Shared X cursors and keyboard navigation intentionally have different semantics.
+
+### Options
+
+| | A — Share X | **B — Expose the pointer target and accept an exact entry** | C — Store host row IDs in each chart |
+|---|---|---|---|
+| Duplicates | Can select another event | **Exact visible point or nothing** | Exact after copying identity into each plot |
+| Cost | Existing interface | **Two optional widget builders** | Additional data and lookup rules |
+
+### Decision
+
+**Use B.** Notify the host when the local pointer changes or leaves a Cartesian XY entry. Let the host supply a peer entry for a passive ring. Keep existing action handlers and shared X cursors independent.
+
+### Why
+
+The host retains control of identity and access while the renderer resolves the exact entry against current visibility and animation. Highlighting a peer generates no further pointer event.
+
+### Followups
+
+None.

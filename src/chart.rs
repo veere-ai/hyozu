@@ -19,6 +19,7 @@ use std::collections::HashSet;
 use crate::animation;
 use crate::core::keyboard::key::Named;
 use crate::core::keyboard::{self, Key};
+use crate::core::renderer::Quad;
 use crate::core::time::Instant;
 use crate::core::widget::operation::Focusable;
 use crate::core::widget::{self, Tree, tree};
@@ -60,6 +61,7 @@ pub struct Chart<
     width: Length,
     height: Length,
     on_action: Option<Box<dyn Fn(Action) -> Option<Message> + 'a>>,
+    on_point_hover: Option<point::Listener<'a, Message>>,
     design: Option<Cow<'a, Design>>,
     style: StyleFn<'a>,
     kind: Kind<'a, Message, Theme, Renderer>,
@@ -87,6 +89,8 @@ struct Interaction {
     select: bool,
     /// The linked group's hover, when this chart joins one.
     sync: Option<crate::sync::Cursor>,
+    /// An exact peer entry to outline, independent of the local pointer.
+    highlight: Option<point::Entry>,
 }
 
 /// Pixels the pointer must travel with the button down before a press
@@ -128,6 +132,8 @@ struct State {
     navigation: Vec<Point>,
     selected: Option<usize>,
     hover: Option<hover::Geometry>,
+    /// Last local marker sent to the host. Keyboard and peer cursors never publish.
+    pointer: Option<point::Entry>,
     /// Last cursor position observed inside the chart's bounds, in
     /// layout coordinates. Scrollable parents translate pointer events into
     /// content space; overlay construction applies the inverse translation.
@@ -171,6 +177,7 @@ impl Default for State {
             navigation: Vec::new(),
             selected: None,
             hover: None,
+            pointer: None,
             last_cursor: None,
             annotation_tree: Tree::empty(),
             hidden_series: std::collections::HashSet::new(),
@@ -246,6 +253,7 @@ where
             width: Length::Fill,
             height: Length::Fill,
             on_action: None,
+            on_point_hover: None,
             design: None,
             style: Box::new(default),
             kind: Kind::Generic,
@@ -290,6 +298,7 @@ where
             width: self.width,
             height: self.height,
             on_action: self.on_action,
+            on_point_hover: self.on_point_hover,
             design: Some(design.into_design()),
             style: self.style,
             kind: self.kind,
@@ -344,6 +353,26 @@ where
     /// in the group.
     pub fn sync(mut self, cursor: crate::sync::Cursor) -> Self {
         self.interaction.sync = Some(cursor);
+        self
+    }
+
+    /// Reports a change of the Cartesian XY marker under the mouse or finger.
+    ///
+    /// The callback receives the same [entry](crate::Target::Entry) as a click,
+    /// including its original sparse index, and `None` when the pointer leaves
+    /// the marker. A keyboard cursor or a highlight from another chart never
+    /// publishes an entry.
+    pub fn on_point_hover(mut self, f: impl Fn(Option<crate::Target>) -> Message + 'a) -> Self {
+        self.on_point_hover = Some(Box::new(f));
+        self
+    }
+
+    /// Outlines an exact, visible Cartesian XY entry without changing hit testing,
+    /// the tooltip or the [shared X cursor](Self::sync). Use the entry in this
+    /// chart after mapping the source observation to its local mark and index.
+    /// An absent, hidden or invalid entry draws nothing.
+    pub fn highlight_point(mut self, target: Option<crate::Target>) -> Self {
+        self.interaction.highlight = target.and_then(point::Entry::from_target);
         self
     }
 
@@ -2025,6 +2054,9 @@ where
 
     fn diff(&mut self, tree: &mut Tree) {
         let state = tree.state.downcast_mut::<State>();
+        if self.on_point_hover.is_none() || state.generation != self.generation {
+            state.pointer = None;
+        }
         // Plant children when the generation changes, or when they're empty
         // (the unplanted initial state).
         if state.generation != self.generation || tree.children.is_empty() {
@@ -2210,6 +2242,7 @@ where
         // Wheel zoom, drag pan and rectangle selection take the event
         // before hover and click once a drag is underway.
         if self.interact(tree, event, layout, cursor, shell, viewport) {
+            self.report_point(tree.state.downcast_mut::<State>(), None, shell);
             return;
         }
 
@@ -2235,6 +2268,13 @@ where
 
         let state = tree.state.downcast_mut::<State>();
 
+        if matches!(
+            event,
+            Event::Touch(touch::Event::FingerLifted { .. }) | Event::Window(window::Event::Unfocused)
+        ) {
+            self.report_point(state, None, shell);
+        }
+
         if let Some(idx) = legend_click
             && let Some(legend) = self.scene.legend()
         {
@@ -2245,13 +2285,14 @@ where
                 state.hidden_series.insert(entry.name.clone());
             }
             // Both the required insets and competing label positions may change.
+            self.report_point(state, None, shell);
             shell.invalidate_layout();
             shell.capture_event();
             shell.request_redraw();
             return;
         }
 
-        if !has_tooltip && !has_action {
+        if !has_tooltip && !has_action && self.on_point_hover.is_none() {
             return;
         }
 
@@ -2261,6 +2302,7 @@ where
         let scene_tree = &tree.children[0];
         let plot_area_state = scene_tree.children[6].state.downcast_ref::<plot_area::State>();
         let Some(domain) = &plot_area_state.domain else {
+            self.report_point(state, None, shell);
             return;
         };
         let content_rect = plot_area_state.content_rect;
@@ -2276,6 +2318,7 @@ where
         if state.focus_pending {
             state.focus_pending = false;
             if let Some(&local) = state.navigation.first() {
+                self.report_point(state, None, shell);
                 state.selected = Some(0);
                 state.hover = find_nearest_cartesian_hover(
                     local,
@@ -2340,6 +2383,7 @@ where
                 } else {
                     return;
                 }
+                self.report_point(state, None, shell);
                 shell.capture_event();
                 shell.request_redraw();
             }
@@ -2363,6 +2407,11 @@ where
                         // identical hovered points produce identical f64 bits — exact
                         // equality is sufficient (no need for an epsilon shim).
                         let changed = state.hover != new_hover || state.linked.is_some();
+
+                        if self.on_point_hover.is_some() {
+                            let entry = point::Entry::picked(new_hover.as_ref(), self.scene.plot_area());
+                            self.report_point(state, entry, shell);
+                        }
 
                         if let Some(group) = self.interaction.sync
                             && let Some(on_action) = &self.on_action
@@ -2692,6 +2741,36 @@ where
                     .element
                     .draw(center_tree, renderer, theme, defaults, center_layout, cursor, viewport);
             });
+        }
+
+        // A peer ring follows the current marker, including during a sweep.
+        // Keep it out of local hover, annotation and selection state.
+        if let Some(entry) = self.interaction.highlight
+            && let Some(ring) = entry.ring(
+                &tree.children[0].children[6],
+                self.scene.plot_area(),
+                &state.hidden_series,
+            )
+        {
+            let bounds = compute_plot_bounds(layout.bounds(), self.padding, self.scene.plot_area_offset(), ring);
+            if let Some(clip) = layout.bounds().intersection(viewport)
+                && clip.contains(bounds.center())
+            {
+                let color =
+                    design
+                        .text_color()
+                        .resolve(design.background_color(), design.text_pair(), &design.seed(), None);
+                renderer.with_layer(clip, |renderer| {
+                    renderer.fill_quad(
+                        Quad {
+                            bounds,
+                            border: border::rounded(bounds.width * 0.5).width(1.5).color(color),
+                            ..Default::default()
+                        },
+                        crate::core::Color::TRANSPARENT,
+                    );
+                });
+            }
         }
 
         // The selection rectangle being dragged.
@@ -3198,6 +3277,7 @@ where
     /// Ends a pointer hover and, when this chart led its linked group,
     /// tells the group the pointer left.
     fn leave(&self, state: &mut State, shell: &mut Shell<'_, Message>) {
+        self.report_point(state, None, shell);
         let led = state.last_cursor.take().is_some();
         if state.hover.take().is_some() {
             shell.request_redraw();
@@ -3208,6 +3288,15 @@ where
             && let Some(on_action) = &self.on_action
         {
             publish(shell, on_action(Action::Hovered(crate::sync::Cursor::IDLE)));
+        }
+    }
+
+    fn report_point(&self, state: &mut State, entry: Option<point::Entry>, shell: &mut Shell<'_, Message>) {
+        if let Some(listener) = &self.on_point_hover
+            && state.pointer != entry
+        {
+            state.pointer = entry;
+            shell.publish(listener(entry.map(point::Entry::target)));
         }
     }
 }
@@ -5103,6 +5192,12 @@ mod tests {
         use crate::core::{Theme, shell};
         use iced::futures::executor;
 
+        #[derive(Debug, PartialEq)]
+        enum Message {
+            Action(Action),
+            Point(Option<crate::Target>),
+        }
+
         let renderer =
             executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
         let data = crate::Data::from(vec![
@@ -5114,10 +5209,11 @@ mod tests {
         .x_axis_bounds(0.35, 0.6)
         .y_axis_bounds(3500., 4100.)
         .animate(false);
-        let mut chart = chart::<Action, Theme, Renderer>(&data)
+        let mut chart = chart::<Message, Theme, Renderer>(&data)
             .width(460)
             .height(240)
-            .on_action(|a| a)
+            .on_action(Message::Action)
+            .on_point_hover(Message::Point)
             .hover_group(Theme::Light, |group| {
                 hover::Annotation::new(crate::widget::text(group.label.clone()))
             });
@@ -5141,6 +5237,18 @@ mod tests {
         let last = points[2] + shift;
         let hidden = HashSet::from(["South".to_owned()]);
         assert!(point::pick(points[2], plot_tree, chart.scene.plot_area(), &hidden).is_none());
+        let entry = |index| crate::Target::Entry {
+            mark: 1,
+            series: 0,
+            index,
+        };
+        let ring = |index, hidden: &HashSet<String>| {
+            point::Entry::from_target(entry(index))?.ring(plot_tree, chart.scene.plot_area(), hidden)
+        };
+        assert_eq!(ring(2, &HashSet::new()).expect("last point").center(), points[2]);
+        assert_eq!(ring(2, &hidden), None);
+        assert_eq!(ring(1, &HashSet::new()), None);
+        assert_eq!(ring(3, &HashSet::new()), None);
         let mut bus = shell::Bus::new();
         let mut send = |event, cursor| {
             let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
@@ -5153,6 +5261,7 @@ mod tests {
         let mouse = mouse::Cursor::Available(first);
         let entries = send(Event::Mouse(mouse::Event::CursorMoved { position: first }), mouse);
         assert_eq!(entries, [(1, 0, 0), (0, 0, 1)]);
+        send(Event::Mouse(mouse::Event::CursorMoved { position: first }), mouse);
         send(Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), mouse);
         send(Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), mouse);
         let id = touch::Finger(1);
@@ -5179,15 +5288,14 @@ mod tests {
             mouse::Cursor::Available(position),
         );
         assert_eq!(entries, [(0, 0, 1)]);
-        let clicks: Vec<_> = bus.drain().map(|(action, _)| action).collect();
-        assert_eq!(
-            clicks,
-            [0, 2].map(|index| Action::Clicked(crate::Target::Entry {
-                mark: 1,
-                series: 0,
-                index
-            }))
-        );
+        let messages: Vec<_> = bus.drain().map(|(message, _)| message).collect();
+        assert_eq!(messages, [
+            Message::Point(Some(entry(0))),
+            Message::Action(Action::Clicked(entry(0))),
+            Message::Point(Some(entry(2))),
+            Message::Point(None),
+            Message::Action(Action::Clicked(entry(2))),
+        ],);
     }
 
     #[test]
