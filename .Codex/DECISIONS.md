@@ -339,3 +339,34 @@ The same numeric bounds should have the same meaning whether a chart stands alon
 ### Followups
 
 None.
+
+## D12 — Share the rounded tile outline with hover and clicks
+
+**Date** 2026-12-27 · **Context** Geographic tile maps · **Status** decided
+
+### Issue
+
+The US tile preset should start with 4 px corners while allowing square tiles and larger radii. A transparent corner must not respond to a click or highlight the neighboring state.
+
+### Investigation
+
+At `98ce3d4`, `src/chart/plot_area/geo.rs:128–138` constructs a rectangular outline for each tile. The same rings supply the fills, hover checks and the click handler in `src/chart.rs:2494–2530`.
+
+### Options
+
+| | A — Round only the fill | **B — Cache rounded outlines** |
+|---|---|---|
+| Interaction | Invisible corners still hit | **One shape for drawing and hits** |
+| Geometry | Build curves on repaint | **Flatten one template per layout and translate to each cell** |
+
+### Decision
+
+**Use B.** Apply a logical pixel radius to the US preset, clamp it to half the side and keep zero as the square option. Custom grids start square.
+
+### Why
+
+All tiles share a side length and a layout cache. The existing ray tests already handle arbitrary outlines, and the unchanged bounds keep labels centered.
+
+### Followups
+
+None.

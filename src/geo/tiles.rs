@@ -4,13 +4,22 @@ use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 use super::GeoData;
-use crate::core::{Point, Rectangle, Size};
+use crate::core::{Point, Size};
 use crate::feature::Id;
+use crate::widget::canvas::Path;
+use crate::widget::renderer::geometry::path::lyon_path::Event;
+use crate::widget::renderer::geometry::path::lyon_path::iterator::PathIterator;
 
 /// A grid of equal squares keyed by geographic feature ID.
 /// Each tile keeps its feature's original name, value and interaction target.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Tiles(Arc<[(Id, u16, u16)]>);
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tiles {
+    cells: Arc<[(Id, u16, u16)]>,
+    radius: f32,
+}
+
+// The radius setter maps NaN to zero.
+impl Eq for Tiles {}
 
 impl Tiles {
     /// Place feature IDs in zero-based (column, row) cells, starting at the
@@ -18,8 +27,8 @@ impl Tiles {
     pub fn new<I: Into<Id>>(cells: impl IntoIterator<Item = (I, u16, u16)>) -> Self {
         let mut ids = HashSet::new();
         let mut occupied = HashSet::new();
-        Self(
-            cells
+        Self {
+            cells: cells
                 .into_iter()
                 .filter_map(|(id, x, y)| {
                     let id = id.into();
@@ -30,10 +39,18 @@ impl Tiles {
                     Some((id, x, y))
                 })
                 .collect(),
-        )
+            radius: 0.,
+        }
     }
 
-    /// A compact map keyed by USPS codes. DC has its own cell when
+    /// Set corner radius in logical pixels. Zero keeps corners square.
+    /// The radius cannot exceed half the side of a tile.
+    pub fn radius(mut self, pixels: f32) -> Self {
+        self.radius = pixels.max(0.);
+        self
+    }
+
+    /// A compact map keyed by USPS codes with 4 px corners. DC has its own cell when
     /// present in the atlas. Empty cells preserve relative positions.
     pub fn us_states() -> Self {
         static GRID: OnceLock<Tiles> = OnceLock::new();
@@ -53,25 +70,45 @@ impl Tiles {
                     .enumerate()
                     .filter_map(move |(x, id)| (id != "..").then_some((id, x as u16, y as u16)))
             }))
+            .radius(4.)
         })
         .clone()
     }
 
-    pub(crate) fn layout(&self, atlas: &GeoData, size: Size) -> impl Iterator<Item = (Id, Rectangle)> {
-        let (columns, rows) = self.0.iter().fold((1., 1.), |(w, h): (f32, f32), &(_, x, y)| {
+    pub(crate) fn layout(&self, atlas: &GeoData, size: Size) -> impl Iterator<Item = (Id, Vec<(f32, f32)>)> {
+        let (columns, rows) = self.cells.iter().fold((1., 1.), |(w, h): (f32, f32), &(_, x, y)| {
             (w.max(f32::from(x) + 1.), h.max(f32::from(y) + 1.))
         });
         let pitch = (size.width / columns).min(size.height / rows);
         let side = pitch * 0.92;
         let left = (size.width - columns * pitch + pitch - side) / 2.;
         let top = (size.height - rows * pitch + pitch - side) / 2.;
-        self.0.iter().filter_map(move |(id, x, y)| {
+        let shape = outline(side, self.radius);
+        self.cells.iter().filter_map(move |(id, x, y)| {
             atlas.id_index().contains_key(id).then(|| {
-                let origin = Point::new(left + f32::from(*x) * pitch, top + f32::from(*y) * pitch);
-                (id.clone(), Rectangle::new(origin, Size::new(side, side)))
+                let x = left + f32::from(*x) * pitch;
+                let y = top + f32::from(*y) * pitch;
+                (id.clone(), shape.iter().map(|(dx, dy)| (x + dx, y + dy)).collect())
             })
         })
     }
+}
+
+// Flatten one outline per grid layout. The translated rings supply fills,
+// hover outlines and hit testing, so the transparent corners stay inert.
+fn outline(side: f32, radius: f32) -> Vec<(f32, f32)> {
+    if radius == 0. || side <= 0. {
+        return vec![(0., 0.), (side, 0.), (side, side), (0., side)];
+    }
+    let path = Path::rounded_rectangle(Point::ORIGIN, Size::new(side, side), radius.min(side / 2.).into());
+    path.raw()
+        .iter()
+        .flattened(0.05)
+        .filter_map(|event| match event {
+            Event::Begin { at } | Event::Line { to: at, .. } => Some((at.x, at.y)),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -81,15 +118,15 @@ mod tests {
     #[test]
     fn preset_has_one_unique_cell_per_state_and_dc() {
         let grid = Tiles::us_states();
-        assert_eq!(grid.0.len(), 51);
+        assert_eq!(grid.cells.len(), 51);
         for id in ["AK", "HI", "DC", "RI"] {
-            assert!(grid.0.iter().any(|tile| tile.0.as_str() == id));
+            assert!(grid.cells.iter().any(|tile| tile.0.as_str() == id));
         }
     }
 
     #[test]
     fn custom_tiles_keep_the_first_placement() {
         let grid = Tiles::new([("A", 0, 0), ("A", 0, 1), ("B", 0, 0), ("B", 0, 1)]);
-        assert_eq!(&*grid.0, &[("A".into(), 0, 0), ("B".into(), 0, 1)]);
+        assert_eq!(&*grid.cells, &[("A".into(), 0, 0), ("B".into(), 0, 1)]);
     }
 }

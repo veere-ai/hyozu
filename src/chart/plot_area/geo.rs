@@ -129,11 +129,7 @@ impl Plane {
             self.fitted = None;
             (self.filtered_ids, self.projected_polygons) = grid
                 .layout(data, bounds.size())
-                .map(|(id, cell)| {
-                    let (x, y) = (cell.x, cell.y);
-                    let (right, bottom) = (x + cell.width, y + cell.height);
-                    (id, vec![vec![(x, y), (right, y), (right, bottom), (x, bottom)]])
-                })
+                .map(|(id, outline)| (id, vec![outline]))
                 .unzip();
         } else {
             let fitted = Projection::new(projection).fit_scope(bounds.width, bounds.height, scope);
@@ -346,6 +342,34 @@ mod tests {
             plane.ensure(view, &data, scope, kind);
             assert_eq!(plane.projected_polygons[0][0].len(), 3);
         }
+    }
+
+    #[test]
+    fn rounded_tiles_exclude_cut_corners_and_fit_even_oversized_radii() {
+        let atlas = Some(Arc::new(GeoData::new(vec![crate::geo::GeoFeature {
+            id: "AK".into(),
+            name: "Alaska".into(),
+            polygons: Vec::new(),
+            properties: Default::default(),
+        }])));
+        let mut plane = Plane::new();
+        let mut layout = |tiles: Tiles| {
+            // A 100 px pitch leaves a 92 px Alaska tile beginning at (4, 4).
+            plane.ensure_layout(
+                rect(1100., 800.),
+                &atlas,
+                MapScope::UnitedStates,
+                ProjectionKind::Mercator,
+                Some(&tiles),
+            );
+            assert_eq!(hit_test(&plane, Point::new(50., 50.)), Some(0));
+            [4.5, 6., 16., 18.].map(|p| hit_test(&plane, Point::new(p, p)).is_some())
+        };
+        let states = Tiles::us_states();
+        assert_eq!(layout(states.clone()), [false, true, true, true]);
+        assert_eq!(layout(states.clone().radius(0.)), [true; 4]);
+        assert_eq!(layout(states.clone().radius(46.)), [false, false, false, true]);
+        assert_eq!(layout(states.radius(100.)), [false, false, false, true]);
     }
 
     #[test]
