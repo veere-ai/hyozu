@@ -25,13 +25,19 @@ pub enum CoordKind {
     Geo,
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct Strip {
+    names: Vec<String>,
+    horizontal: bool,
+}
+
 /// XY scatter chart specification.
 ///
 /// Plots points on a two-dimensional coordinate system without connecting lines.
 #[derive(Debug, Clone)]
 pub struct Xy {
     pub(crate) points: Vec<Datum>,
-    pub(super) strip: Option<Vec<String>>,
+    pub(super) strip: Option<Strip>,
     pub(crate) color: Option<Color>,
     pub(crate) marker: marker::Marker,
     /// Visible Cartesian y-value labels, independent of geographic tooltip text.
@@ -121,42 +127,76 @@ impl Xy {
     /// let samples = hyozu::xy([(0., 3.), (0., 3.), (1., 5.)]).strip(["East", "West"]);
     /// ```
     pub fn strip(mut self, categories: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.strip = Some(categories.into_iter().map(Into::into).collect());
+        self.strip = Some(Strip {
+            names: categories.into_iter().map(Into::into).collect(),
+            horizontal: false,
+        });
         self.coord_kind = CoordKind::Cartesian;
         self
     }
 
     /// Names in category order for a strip plot.
     pub fn strip_categories(&self) -> Option<&[String]> {
-        self.strip.as_deref()
+        self.strip.as_ref().map(|strip| strip.names.as_slice())
     }
 
-    pub(crate) fn horizontal_axis(&self) -> Axis {
-        match self.strip_categories() {
-            Some(names) => Axis::groups(Orientation::Bottom, names.iter().map(|name| Some(name.as_str()))),
-            None => Self::x_axis(),
+    /// Lay out a [strip](Self::strip) in rows, first category at the top.
+    /// Inputs remain `(category index, value)`. Close points spread vertically
+    /// at their exact measured x position. Other scatter plots are unchanged.
+    ///
+    /// ```
+    /// let rows = hyozu::xy([(0., 5.), (1., 12.)]).strip(["East", "West"]).horizontal();
+    /// ```
+    pub fn horizontal(mut self) -> Self {
+        if let Some(strip) = &mut self.strip {
+            strip.horizontal = true;
         }
+        self
+    }
+
+    /// Whether the category axis runs down the side of the plot.
+    pub fn is_horizontal_strip(&self) -> bool {
+        self.strip.as_ref().is_some_and(|strip| strip.horizontal)
+    }
+
+    pub(crate) fn axes(&self) -> (Axis, Axis) {
+        let Some(strip) = &self.strip else {
+            return (Self::x_axis(), Self::y_axis());
+        };
+        let names = strip.names.iter().map(|name| Some(name.as_str()));
+        if strip.horizontal {
+            (Self::x_axis(), Axis::groups(Orientation::Left, names).reverse())
+        } else {
+            (Axis::groups(Orientation::Bottom, names), Self::y_axis())
+        }
+    }
+
+    /// Convert logical data to physical axis order for projection and bounds.
+    pub(crate) fn coordinates(&self, point: Datum) -> Datum {
+        if let Some(strip) = &self.strip {
+            if point.x.fract() != 0. || point.x < 0. || point.x >= strip.names.len() as f64 {
+                return Datum::new(f64::NAN, f64::NAN);
+            }
+            if strip.horizontal {
+                return Datum::new(point.y, point.x);
+            }
+        }
+        point
     }
 
     /// Out-of-range indices leave a gap at their source row.
     pub(crate) fn observations(&self) -> impl Iterator<Item = Datum> {
-        let categories = self.strip_categories();
-        self.points.iter().copied().map(move |point| {
-            if categories.is_some_and(|names| point.x.fract() != 0. || point.x < 0. || point.x >= names.len() as f64) {
-                Datum::new(f64::NAN, f64::NAN)
-            } else {
-                point
-            }
-        })
+        self.points.iter().map(|&point| self.coordinates(point))
     }
 
-    /// Include empty edge categories in x bounds without adding observations.
+    /// Include empty edge categories in the bounds without adding observations.
     pub(crate) fn extent(&self) -> impl Iterator<Item = Datum> {
         let edges = self.strip_categories().and_then(|names| names.len().checked_sub(1));
         self.observations().chain(
             edges
                 .into_iter()
-                .flat_map(|last| [Datum::new(0., f64::NAN), Datum::new(last as f64, f64::NAN)]),
+                .flat_map(|last| [0., last as f64])
+                .map(|i| self.coordinates(Datum::new(i, f64::NAN))),
         )
     }
 

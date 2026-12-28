@@ -15,6 +15,7 @@ pub struct Signature {
 #[derive(Debug, Clone, PartialEq)]
 enum Sample {
     Square(Color),
+    Marker(Marker),
     Line {
         color: Color,
         dash: Vec<f32>,
@@ -33,6 +34,15 @@ pub(super) struct Marker {
 }
 
 impl Marker {
+    /// Scatter opacity scales the fill alone, leaving an outline visible
+    /// even on a completely hollow marker.
+    pub fn opacity(mut self, opacity: f32) -> Self {
+        if let Some(fill) = &mut self.fill {
+            fill.a *= opacity.clamp(0., 1.);
+        }
+        self
+    }
+
     pub fn resolve(
         marker: &marker::Marker,
         font_size: f32,
@@ -95,6 +105,9 @@ impl Data {
                 .resolve(background, text, colors, None);
             let sample = match entry.swatch {
                 LegendSwatch::Square => Sample::Square(color),
+                LegendSwatch::Marker { marker, opacity } => {
+                    Sample::Marker(Marker::resolve(&marker, size, color, background, text, &seed).opacity(opacity))
+                }
                 LegendSwatch::Line { style, marker } => Sample::Line {
                     color,
                     dash: super::dashes(&style).to_vec(),

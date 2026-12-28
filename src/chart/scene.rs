@@ -174,10 +174,7 @@ where
 {
     /// Format the category independently of the axis label's visual truncation.
     pub(super) fn category_label(&self, x: f64) -> String {
-        let horizontal = self.plot_area.series.iter().any(|series| {
-            matches!(series, super::plot_area::Series::Bars(bars)
-                if bars.data.direction == crate::mark::bar::Direction::Horizontal)
-        });
+        let horizontal = self.plot_area.horizontal_values();
         let guide = if horizontal { &self.left_axis } else { &self.bottom_axis };
         if let Some(guide) = guide {
             let labels = &guide.axis().labels;
@@ -377,13 +374,12 @@ where
         // is tagged with. Only numeric x scales carry a transform; category
         // and time axes map linearly and keep their own tick alignment.
         //
-        // Scales follow the data channels, not the screen: horizontal bars
-        // lay their values (the y channel) along the bottom axis and their
-        // categories (the x channel) up the left, so `y_log` logs the
-        // bottom axis there.
+        // Horizontal bars and strips put the value channel along the bottom,
+        // so `y_log` logs the bottom axis there.
         let values = (data.y_scale().transform, data.y_scale().nice);
         let categories = (data.x_scale_ref().transform(), data.x_scale_ref().nice());
-        let ((x_transform, x_nice), (y_transform, y_nice)) = if has_horizontal_bars(primary_marks) {
+        let area = PlotArea::new(primary_marks).with_secondary(secondary_marks);
+        let ((x_transform, x_nice), (y_transform, y_nice)) = if area.horizontal_values() {
             (values, categories)
         } else {
             (categories, values)
@@ -456,11 +452,6 @@ where
                 let mut chain = primary_chain;
                 chain.extend(secondary_chain);
 
-                let area = if data.secondary.is_empty() {
-                    PlotArea::new(primary_marks)
-                } else {
-                    PlotArea::new(primary_marks).with_secondary(secondary_marks)
-                };
                 area.with_value_formats(chain).with_animate(data.animate)
             },
             palette: palette_strategy,
@@ -1466,14 +1457,6 @@ where
     }
 }
 
-/// Whether `marks` include horizontal bars, which swap the channels'
-/// screen axes: values run along x and categories up y.
-fn has_horizontal_bars(marks: &[crate::Mark]) -> bool {
-    marks.iter().any(
-        |mark| matches!(mark, crate::Mark::Bars(bars) if bars.direction == crate::mark::bar::Direction::Horizontal),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1603,7 +1586,7 @@ mod tests {
     }
 
     #[test]
-    fn y_log_on_horizontal_bars_logs_the_value_axis() {
+    fn y_log_on_horizontal_bars_and_strips_logs_the_value_axis() {
         use crate::scale::Transform;
         let data = crate::data(crate::bars([2950.0, 410.0, 63.0, 8.2]).horizontal()).y_log();
         let scene = super::Scene::<(), ()>::new(&data);
@@ -1613,6 +1596,11 @@ mod tests {
         let left = scene.left_axis.as_ref().expect("category axis");
         assert_eq!(bottom.mapping().transform, Transform::Log);
         assert_eq!(left.mapping().transform, Transform::Linear);
+
+        let strip = crate::data(crate::xy([1., 10.]).strip(["A", "B"]).horizontal()).y_log();
+        let scene = super::Scene::<(), ()>::new(&strip);
+        assert_eq!(scene.mappings.x.transform, Transform::Log);
+        assert_eq!(scene.mappings.y.transform, Transform::Linear);
 
         let vertical = crate::data(crate::bars([2950.0, 410.0])).y_log();
         let scene = super::Scene::<(), ()>::new(&vertical);

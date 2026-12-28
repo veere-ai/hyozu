@@ -46,6 +46,8 @@ pub enum LegendSwatch {
     /// Filled rounded square. Default for fill-based marks (bars, pie, etc.).
     #[default]
     Square,
+    /// Point with the scatter series' shape, fill and outline.
+    Marker { marker: line::marker::Marker, opacity: f32 },
     /// Horizontal line with an optional marker overlay — used for line and
     /// area series.
     Line {
@@ -175,7 +177,10 @@ impl Mark {
                     vec![LegendEntry {
                         name: name.clone(),
                         color: xy.color,
-                        swatch: LegendSwatch::Square,
+                        swatch: LegendSwatch::Marker {
+                            marker: xy.marker.clone(),
+                            opacity: xy.opacity,
+                        },
                         value: None,
                     }]
                 })

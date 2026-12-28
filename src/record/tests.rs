@@ -442,6 +442,52 @@ fn annotation_icon_and_title_fit_the_same_plate_at_the_plot_edge() {
 }
 
 #[test]
+fn xy_legend_distinguishes_filled_and_hollow_points_of_one_color() {
+    use crate::line::marker::Marker;
+    let series = |name: &str| {
+        crate::xy([(0., 8.), (1., 5.)])
+            .strip(["East", "West"])
+            .horizontal()
+            .with_name(name)
+            .color(MARKS[0])
+            .markers(Marker::new().size(8.))
+    };
+    let ring = |mark: crate::Xy| {
+        mark.markers(
+            Marker::new()
+                .size(8.)
+                .color(Color::TRANSPARENT)
+                .stroke(MARKS[0])
+                .stroke_width(2.),
+        )
+    };
+    let data = |second: crate::Xy| {
+        crate::Data::from(vec![series("Prior").into(), second.into()])
+            .legend(crate::legend::Config::above())
+            .animate(false)
+    };
+    let source = data(ring(series("Current")));
+    let key = source.legend_key(&Theme::Light).expect("named XY series");
+    assert_ne!(Some(key), data(series("Current")).legend_key(&Theme::Light));
+    let chart = crate::chart::<(), Theme, Recorder>(&source).legend_only();
+    let panel = Recording::new(chart.boxed(), &Theme::Light, Size::new(240., 32.));
+    let filled = marks(&panel);
+    assert_eq!(filled.len(), 1);
+    let (outline, stroke) = reference(&panel, MARKS[0]);
+    assert_eq!(stroke.width(), 2.);
+    assert_eq!(outline.bounds().size(), filled[0].1.size());
+    assert!(outline.bounds().x > filled[0].1.x);
+    let chart = record(&source);
+    let labels = runs(&chart);
+    let row = |name| {
+        labels.iter().find(|run| run.text() == name).expect("row").glyphs()[0]
+            .origin()
+            .y
+    };
+    assert!(row("East") < row("West"));
+}
+
+#[test]
 fn shared_legend_reuses_the_native_swatch_and_leaves_local_settings_intact() {
     let trace = crate::line([1., 2., 1.]).with_name("North").color(MARKS[0]);
     let data = |line| crate::data(line).legend(crate::legend::Config::below());

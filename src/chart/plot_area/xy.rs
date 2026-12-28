@@ -144,9 +144,13 @@ where
             return Insets::default();
         };
         let state = tree.state.downcast_ref::<State>();
-        labels.min_insets(&self.data.points, self.data.data_label(), size, domain, |i| {
-            self.clearance(state, i)
-        })
+        labels.min_insets(
+            |i| self.data.coordinates(self.data.points[i]),
+            self.data.data_label(),
+            size,
+            domain,
+            |i| self.clearance(state, i),
+        )
     }
 
     pub(super) fn reserve(&self, state: &State, field: &mut Field) {
@@ -292,59 +296,7 @@ where
         for (_, center, size) in self.markers(state) {
             let half = size / 2.0;
 
-            let path = Path::new(|builder| match marker_config.shape {
-                Shape::Circle => {
-                    builder.circle(center, half);
-                }
-                Shape::Square => {
-                    builder.rectangle(
-                        Point::new(center.x - half, center.y - half),
-                        crate::core::Size::new(size, size),
-                    );
-                }
-                Shape::Diamond => {
-                    builder.move_to(Point::new(center.x, center.y - half));
-                    builder.line_to(Point::new(center.x + half, center.y));
-                    builder.line_to(Point::new(center.x, center.y + half));
-                    builder.line_to(Point::new(center.x - half, center.y));
-                    builder.close();
-                }
-                Shape::Triangle => {
-                    builder.move_to(Point::new(center.x, center.y - half));
-                    builder.line_to(Point::new(center.x + half, center.y + half));
-                    builder.line_to(Point::new(center.x - half, center.y + half));
-                    builder.close();
-                }
-                Shape::TriangleDown => {
-                    builder.move_to(Point::new(center.x, center.y + half));
-                    builder.line_to(Point::new(center.x + half, center.y - half));
-                    builder.line_to(Point::new(center.x - half, center.y - half));
-                    builder.close();
-                }
-                Shape::Cross => {
-                    let arm = half * 0.3;
-                    builder.move_to(Point::new(center.x - arm, center.y - half));
-                    builder.line_to(Point::new(center.x + arm, center.y - half));
-                    builder.line_to(Point::new(center.x + arm, center.y - arm));
-                    builder.line_to(Point::new(center.x + half, center.y - arm));
-                    builder.line_to(Point::new(center.x + half, center.y + arm));
-                    builder.line_to(Point::new(center.x + arm, center.y + arm));
-                    builder.line_to(Point::new(center.x + arm, center.y + half));
-                    builder.line_to(Point::new(center.x - arm, center.y + half));
-                    builder.line_to(Point::new(center.x - arm, center.y + arm));
-                    builder.line_to(Point::new(center.x - half, center.y + arm));
-                    builder.line_to(Point::new(center.x - half, center.y - arm));
-                    builder.line_to(Point::new(center.x - arm, center.y - arm));
-                    builder.close();
-                }
-                Shape::X => {
-                    let diag = half * 0.707;
-                    builder.move_to(Point::new(center.x - diag, center.y - diag));
-                    builder.line_to(Point::new(center.x + diag, center.y + diag));
-                    builder.move_to(Point::new(center.x + diag, center.y - diag));
-                    builder.line_to(Point::new(center.x - diag, center.y + diag));
-                }
-            });
+            let path = line::build_marker_path(marker_config.shape, center, size);
 
             // Fill (except X shape)
             let marker_color = if let Some(color_spec) = marker_config.color {

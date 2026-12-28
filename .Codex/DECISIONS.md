@@ -719,3 +719,35 @@ The measured value remains on its exact scale. Blank rows retain their slots and
 ### Followups
 
 Revisit packing if variable marker sizes routinely crowd a category.
+
+## D24 — Orient strips without rewriting observations
+
+**Date** 2026-12-28 · **Context** Categorical scatter · **Status** decided
+
+### Issue
+
+Long categories need more room than the bottom axis can provide. Comparing two groups in one strip also requires the legend to distinguish hollow and filled points of the same color.
+
+### Investigation
+
+At `09e8872`, `src/data/mark/xy.rs:134` puts all strip categories on the bottom axis. The packing in `src/chart/plot_area/strip.rs:23` measures the horizontal band and moves only x. The tooltip in `src/chart.rs:3815` uses the original x as the category index. Scatter legends use a square at `src/data/mark.rs:178` even though line legends already resolve marker fills and outlines.
+
+### Options
+
+| | A — Keep strips vertical | **B — Orient during projection** | C — Exchange input channels |
+|---|---|---|---|
+| Labels | Long names compete for width | **One name per row** | One name per row |
+| Interaction | Existing targets | **Original category and value on either axis** | Every consumer needs the new order |
+| Layout | No change | **Reuse one packing pass** | Adapt packing and mark semantics |
+
+### Decision
+
+**Use B.** Keep D23 as the default. After `strip`, `horizontal` maps the measured value to the bottom axis and puts the first named category at the top. Offset only the category coordinate. Use the same marker path for plot and legend and include fill opacity and outline in the legend comparison.
+
+### Why
+
+Source indices, measurement labels, keyboard selection and linked category cursors keep the same meaning in either orientation. Series with different symbols retain distinct keys.
+
+### Followups
+
+Revisit if a strip needs independent category axes within the same plot.

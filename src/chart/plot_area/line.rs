@@ -182,7 +182,7 @@ impl<P: text::Paragraph + 'static> State<P> {
     /// region. Automatic labels already search inside that region.
     pub(super) fn min_insets(
         &self,
-        points: &[Datum],
+        coordinates: impl Fn(usize) -> Datum,
         label: Option<&Label>,
         size: Size,
         domain: &Domain,
@@ -197,7 +197,7 @@ impl<P: text::Paragraph + 'static> State<P> {
         }
         let unit = Rectangle::with_size(Size::new(1., 1.));
         for (&datum, paragraph) in self.label_indices.iter().zip(&self.labels) {
-            let point = to_pixel(domain, unit, points[datum]);
+            let point = to_pixel(domain, unit, coordinates(datum));
             let bounds = paragraph.min_bounds();
             if !(0.0..=1.0).contains(&point.x) || !(0.0..=1.0).contains(&point.y) || bounds.width == 0.0 {
                 continue;
@@ -337,9 +337,13 @@ where
     }
 
     pub(super) fn min_insets(&self, state: &State<Renderer::Paragraph>, size: Size, domain: &Domain) -> super::Insets {
-        state.min_insets(&self.data.points, self.data.label.as_ref(), size, domain, |_| {
-            self.clearance()
-        })
+        state.min_insets(
+            |i| self.data.points[i],
+            self.data.label.as_ref(),
+            size,
+            domain,
+            |_| self.clearance(),
+        )
     }
 
     /// Standalone marks shape their own labels. A chart shapes them before
@@ -902,7 +906,7 @@ pub(super) fn draw_markers<R>(
 }
 
 /// Builds the path for a single marker shape centered on `point`.
-fn build_marker_path(shape: marker::Shape, point: Point, size: f32) -> Path {
+pub(in crate::chart) fn build_marker_path(shape: marker::Shape, point: Point, size: f32) -> Path {
     use marker::Shape;
     let half = size / 2.0;
     Path::new(|builder| match shape {

@@ -551,21 +551,16 @@ where
     let xy_tag = tree::Tag::of::<plot_area::xy::State>();
     let bars_tag = tree::Tag::of::<plot_area::bars::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
 
-    let is_geo_xy = |mark_idx: usize| {
+    let horizontal = plot_area.horizontal_values();
+    let primary = |point: Point| if horizontal { point.y } else { point.x };
+    let cursor_primary = primary(local);
+    let include_points = |mark_idx: usize| {
         matches!(
             plot_area.series.get(mark_idx),
-            Some(plot_area::Series::Xy(xy)) if xy.data.coord_kind == crate::mark::xy::CoordKind::Geo
+            Some(plot_area::Series::Xy(xy)) if xy.data.coord_kind == crate::mark::xy::CoordKind::Cartesian
+                && xy.data.is_horizontal_strip() == horizontal
         )
     };
-
-    // Horizontal bar charts invert the axes: categories run along Y and bars
-    // extend along X. Hover then snaps along Y (the category axis) instead of
-    // X, and only bars participate — continuous marks (line/area/xy) are
-    // inherently X-major and don't appear in a horizontal-bar chart.
-    let horizontal = plot_area.series.iter().any(
-        |s| matches!(s, plot_area::Series::Bars(b) if b.data.direction == crate::mark::bar::Direction::Horizontal),
-    );
-    let cursor_primary = if horizontal { local.y } else { local.x };
 
     // A bar's coordinate along the category (primary) axis: center-x for
     // vertical columns, center-y for horizontal bars.
@@ -621,10 +616,7 @@ where
                     }
                 }
             }
-        } else if include_xy && !horizontal && child.tag == xy_tag {
-            if is_geo_xy(mark_idx) {
-                continue;
-            }
+        } else if include_xy && child.tag == xy_tag && include_points(mark_idx) {
             let s = child.state.downcast_ref::<plot_area::xy::State>();
             let strip = match &plot_area.series[mark_idx] {
                 plot_area::Series::Xy(mark) if mark.data.strip_categories().is_some() => Some(mark.data),
@@ -645,10 +637,10 @@ where
                         entries: vec![(mark_idx, 0, index)],
                     });
                 }
-                let d = (pt.x - cursor_primary).abs();
+                let d = (primary(*pt) - cursor_primary).abs();
                 if d < best_dist {
                     best_dist = d;
-                    best_primary = pt.x;
+                    best_primary = primary(*pt);
                     best_category = category;
                 }
             }
@@ -734,16 +726,13 @@ where
                     }
                 }
             }
-        } else if include_xy && !horizontal && child.tag == xy_tag {
-            if is_geo_xy(mark_idx) {
-                continue;
-            }
+        } else if include_xy && child.tag == xy_tag && include_points(mark_idx) {
             let s = child.state.downcast_ref::<plot_area::xy::State>();
             for (pt_idx, pt) in s.pixel_points.iter().enumerate() {
                 if !pt.x.is_finite() || !pt.y.is_finite() {
                     continue;
                 }
-                if (pt.x - best_primary).abs() <= tolerance {
+                if (primary(*pt) - best_primary).abs() <= tolerance {
                     entries.push((mark_idx, 0, pt_idx));
                     break;
                 }
@@ -3134,10 +3123,17 @@ where
         let plot_state = plot_tree.state.downcast_ref::<plot_area::State>();
         let linked = group.x().zip(plot_state.domain.as_ref()).and_then(|(x, domain)| {
             let content = plot_state.content_rect;
-            let anchor = Point::new(
-                plot_area::to_pixel(domain, content, crate::Datum { x, y: domain.y.min }).x,
-                content.center_y(),
-            );
+            let anchor = if self.scene.plot_area().horizontal_values() {
+                Point::new(
+                    content.center_x(),
+                    plot_area::to_pixel(domain, content, crate::Datum::new(domain.x.min, x)).y,
+                )
+            } else {
+                Point::new(
+                    plot_area::to_pixel(domain, content, crate::Datum::new(x, domain.y.min)).x,
+                    content.center_y(),
+                )
+            };
             find_nearest_cartesian_hover(anchor, plot_tree, self.scene.plot_area(), domain, content, true)
                 .map(|hover| (hover, anchor))
         });
@@ -4859,19 +4855,29 @@ mod tests {
 
     #[test]
     fn strip_hits_keep_the_original_observations_and_named_categories() {
+        check_strip(false);
+        check_strip(true);
+    }
+
+    fn check_strip(horizontal: bool) {
         use crate::core::Theme;
         use crate::core::renderer::{Headless, Settings};
         use iced::futures::executor;
 
         let labels = ["North", "South", "East"];
+        let strip = |mark: crate::Xy| {
+            let mark = mark.strip(labels);
+            if horizontal { mark.horizontal() } else { mark }
+        };
         let data = crate::Data::from(vec![
-            crate::xy([(0., 2.), (0., f64::NAN), (0., 2.), (0., 8.), (1., 2.)])
-                .strip(labels)
-                .into(),
-            crate::xy([(0., 2.01)]).strip(labels).into(),
+            strip(crate::xy([(0., 2.), (0., f64::NAN), (0., 2.), (0., 8.), (1., 2.)])).into(),
+            strip(crate::xy([(0., 2.01)]).markers(crate::line::marker::Marker::new().size(12.))).into(),
         ])
         .animate(false);
-        let mut chart = chart::<(), Theme, Renderer>(&data).width(500).height(280);
+        let mut chart = chart::<(), Theme, Renderer>(&data)
+            .width(500)
+            .height(280)
+            .sync(crate::sync::Cursor::at(1.));
         let mut tree = Tree::new(&chart);
         chart.diff(&mut tree);
         let renderer =
@@ -4881,12 +4887,17 @@ mod tests {
             &renderer,
             &layout::Limits::new(Size::ZERO, Size::new(500., 280.)),
         );
+        let Some(hover::Geometry::Cartesian { data_x, entries }) = &tree.state.downcast_ref::<State>().hover else {
+            panic!("linked category");
+        };
+        assert_eq!((*data_x, entries.as_slice()), (1., [(0, 0, 4)].as_slice()));
         let plot = chart.scene.plot_area();
         let tree = &tree.children[0].children[6];
         let state = tree.state.downcast_ref::<plot_area::State>();
         let domain = state.domain.as_ref().expect("strip domain");
         let rect = state.content_rect;
-        assert_eq!((domain.x.min, domain.x.max), (-0.5, 2.5));
+        let axis = if horizontal { &domain.y } else { &domain.x };
+        assert_eq!((axis.min, axis.max), (-0.5, 2.5));
         assert_eq!(chart.scene.category_label(0.), "North");
         assert_eq!(chart.scene.category_label(2.), "East");
         let points = |i: usize| {
@@ -4896,10 +4907,14 @@ mod tests {
                 .pixel_points
         };
         let first = points(0);
-        assert!(!first[1].y.is_finite());
-        assert_ne!(first[0].x, first[2].x);
-        assert_ne!(points(1)[0].x, first[0].x);
-        assert_ne!(points(1)[0].x, first[2].x);
+        let category = |p: Point| if horizontal { p.y } else { p.x };
+        let value = |p: Point| if horizontal { p.x } else { p.y };
+        assert!(!value(first[1]).is_finite());
+        assert!(category(first[3]) < category(first[4]));
+        assert_ne!(category(first[0]), category(first[2]));
+        for index in [0, 2] {
+            assert!((category(points(1)[0]) - category(first[index])).abs() >= 9.);
+        }
         let hidden = HashSet::new();
         let targets = navigation::targets(plot, tree, &hidden);
         assert_eq!(targets.len(), 5);
@@ -4908,11 +4923,11 @@ mod tests {
                 panic!("strip")
             };
             let datum = series.points()[index];
-            let raw = plot_area::to_pixel(domain, rect, datum);
+            let raw = plot_area::to_pixel(domain, rect, series.coordinates(datum));
             let center = points(mark)[index];
-            assert_eq!(center.y, raw.y);
+            assert_eq!(value(center), value(raw));
             if index >= 3 {
-                assert_eq!(center.x, raw.x);
+                assert_eq!(category(center), category(raw));
             }
             assert!(targets.contains(&center));
             let pointer = point::pick(center, tree, plot, &hidden).expect("dot").hover(plot, true);

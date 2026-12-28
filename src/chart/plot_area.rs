@@ -352,6 +352,18 @@ where
         Self { series, axis_side }
     }
 
+    /// Shared by axis mapping, category labels and linked hover.
+    pub(super) fn horizontal_values(&self) -> bool {
+        self.series.iter().zip(&self.axis_side).any(|(series, side)| {
+            matches!(side, AxisSide::Primary)
+                && match series {
+                    Series::Bars(bars) => bars.data.direction == crate::mark::bar::Direction::Horizontal,
+                    Series::Xy(xy) => xy.data.is_horizontal_strip(),
+                    _ => false,
+                }
+        })
+    }
+
     /// Appends marks plotted against the secondary (top/right) axis pair.
     pub fn with_secondary(mut self, marks: &'a [crate::Mark]) -> Self {
         for mark in marks {

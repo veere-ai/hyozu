@@ -11,7 +11,6 @@ use crate::core::{Point, Rectangle, Size, text};
 use crate::data::legend::{Anchor, Orientation};
 use crate::data::mark::{LegendEntry, LegendSwatch};
 use crate::line::LineStyle;
-use crate::line::marker::Shape;
 use crate::scale;
 use crate::widget::canvas::{Frame, LineCap, LineDash, Path, Stroke};
 use crate::widget::renderer::geometry;
@@ -535,19 +534,26 @@ where
                             &dim,
                         );
                     }
-                    LegendSwatch::Line { style, marker } => {
-                        draw_line_swatch(
+                    LegendSwatch::Marker { marker, opacity } => {
+                        let point = key::Marker::resolve(marker, font_size, raw_swatch, background, text_pair, &seed);
+                        draw_symbol(
                             renderer,
-                            x,
-                            row_y,
-                            sw,
-                            font_size,
-                            style,
-                            marker.as_ref(),
-                            swatch_color,
-                            background,
-                            text_pair,
-                            &roles,
+                            Point::new(x, row_y),
+                            Size::new(sw, font_size),
+                            None,
+                            Some(point.opacity(*opacity)),
+                            &dim,
+                        );
+                    }
+                    LegendSwatch::Line { style, marker } => {
+                        draw_symbol(
+                            renderer,
+                            Point::new(x, row_y),
+                            Size::new(sw, font_size),
+                            Some((style, swatch_color)),
+                            marker
+                                .as_ref()
+                                .map(|m| key::Marker::resolve(m, font_size, raw_swatch, background, text_pair, &roles)),
                             &dim,
                         );
                     }
@@ -621,6 +627,7 @@ where
 fn swatch_width(swatch: &LegendSwatch, font_size: f32) -> f32 {
     match swatch {
         LegendSwatch::Square => font_size * SWATCH_SCALE,
+        LegendSwatch::Marker { .. } => font_size,
         LegendSwatch::Line { .. } => font_size * LINE_SWATCH_SCALE,
         LegendSwatch::Pattern(_) => font_size * PATTERN_SWATCH_SCALE,
     }
@@ -674,100 +681,33 @@ fn dashes(style: &LineStyle) -> &[f32] {
     }
 }
 
-/// Draws a horizontal line swatch with an optional marker overlay.
-#[allow(clippy::too_many_arguments)]
-fn draw_line_swatch<Renderer>(
+/// Scatter points and line markers share the same geometry as the plot.
+fn draw_symbol<Renderer: geometry::Renderer>(
     renderer: &mut Renderer,
-    x: f32,
-    row_y: f32,
-    width: f32,
-    font_size: f32,
-    style: &LineStyle,
-    marker: Option<&crate::line::marker::Marker>,
-    line_color: crate::core::Color,
-    background: crate::core::Color,
-    text_pair: crate::color::Pair,
-    seed: &crate::palette::Seed,
+    origin: Point,
+    bounds: Size,
+    line: Option<(&LineStyle, crate::core::Color)>,
+    marker: Option<key::Marker>,
     dim: &dyn Fn(crate::core::Color) -> crate::core::Color,
-) where
-    Renderer: geometry::Renderer,
-{
-    let cy = font_size / 2.0;
-    let mut frame = Frame::new(renderer, Size::new(width, font_size));
-
-    let line_path = Path::new(|builder| {
-        builder.move_to(Point::new(0.0, cy));
-        builder.line_to(Point::new(width, cy));
-    });
-
-    let mut stroke = Stroke::default().with_width(1.5).with_color(line_color);
-    stroke.line_dash = LineDash {
-        segments: dashes(style),
-        offset: 0,
-    };
-    if matches!(style, LineStyle::Dotted) {
-        stroke = stroke.with_line_cap(LineCap::Round);
+) {
+    let cy = bounds.height / 2.;
+    let mut frame = Frame::new(renderer, bounds);
+    if let Some((style, color)) = line {
+        let path = Path::line(Point::new(0., cy), Point::new(bounds.width, cy));
+        let mut stroke = Stroke::default().with_width(1.5).with_color(color);
+        stroke.line_dash = LineDash {
+            segments: dashes(style),
+            offset: 0,
+        };
+        if matches!(style, LineStyle::Dotted) {
+            stroke = stroke.with_line_cap(LineCap::Round);
+        }
+        frame.stroke(&path, stroke);
     }
-    frame.stroke(&line_path, stroke);
 
     if let Some(marker) = marker {
-        let marker = key::Marker::resolve(marker, font_size, line_color, background, text_pair, seed);
-        let size = marker.size;
-        let half = size / 2.0;
-        let cx = width / 2.0;
-        let center = Point::new(cx, cy);
-
-        let marker_path = Path::new(|builder| match marker.shape {
-            Shape::Circle => {
-                builder.circle(center, half);
-            }
-            Shape::Square => {
-                builder.rectangle(Point::new(cx - half, cy - half), Size::new(size, size));
-            }
-            Shape::Diamond => {
-                builder.move_to(Point::new(cx, cy - half));
-                builder.line_to(Point::new(cx + half, cy));
-                builder.line_to(Point::new(cx, cy + half));
-                builder.line_to(Point::new(cx - half, cy));
-                builder.close();
-            }
-            Shape::Triangle => {
-                builder.move_to(Point::new(cx, cy - half));
-                builder.line_to(Point::new(cx + half, cy + half));
-                builder.line_to(Point::new(cx - half, cy + half));
-                builder.close();
-            }
-            Shape::TriangleDown => {
-                builder.move_to(Point::new(cx, cy + half));
-                builder.line_to(Point::new(cx + half, cy - half));
-                builder.line_to(Point::new(cx - half, cy - half));
-                builder.close();
-            }
-            Shape::Cross => {
-                let arm = half * 0.3;
-                builder.move_to(Point::new(cx - arm, cy - half));
-                builder.line_to(Point::new(cx + arm, cy - half));
-                builder.line_to(Point::new(cx + arm, cy - arm));
-                builder.line_to(Point::new(cx + half, cy - arm));
-                builder.line_to(Point::new(cx + half, cy + arm));
-                builder.line_to(Point::new(cx + arm, cy + arm));
-                builder.line_to(Point::new(cx + arm, cy + half));
-                builder.line_to(Point::new(cx - arm, cy + half));
-                builder.line_to(Point::new(cx - arm, cy + arm));
-                builder.line_to(Point::new(cx - half, cy + arm));
-                builder.line_to(Point::new(cx - half, cy - arm));
-                builder.line_to(Point::new(cx - arm, cy - arm));
-                builder.close();
-            }
-            Shape::X => {
-                let diag = half * 0.707;
-                builder.move_to(Point::new(cx - diag, cy - diag));
-                builder.line_to(Point::new(cx + diag, cy + diag));
-                builder.move_to(Point::new(cx + diag, cy - diag));
-                builder.line_to(Point::new(cx - diag, cy + diag));
-            }
-        });
-
+        let center = Point::new(bounds.width / 2., cy);
+        let marker_path = super::plot_area::line::build_marker_path(marker.shape, center, marker.size);
         if let Some(fill) = marker.fill {
             frame.fill(&marker_path, dim(fill));
         }
@@ -777,7 +717,7 @@ fn draw_line_swatch<Renderer>(
     }
 
     let geometry = frame.into_geometry();
-    renderer.with_translation(crate::core::Vector::new(x, row_y), |renderer| {
+    renderer.with_translation(crate::core::Vector::new(origin.x, origin.y), |renderer| {
         renderer.draw_geometry(geometry);
     });
 }
