@@ -68,6 +68,51 @@ fn runs(recording: &Recording) -> Vec<&Run> {
 }
 
 #[test]
+fn compact_waterfall_labels_clear_the_high_and_low_bars() {
+    use crate::waterfall::{self, EntryKind};
+
+    let labels = ["-€4.1M", "+€3.2M", "+€1.5M", "+€0.6M"];
+    let bridge = |labeled: bool| {
+        let entry = |i: usize, value, kind| {
+            let bar = waterfall::entry(value, kind).color(MARKS[i]);
+            if labeled { bar.text(labels[i]) } else { bar }
+        };
+        crate::data(waterfall::waterfall([
+            entry(0, -4_100_000, EntryKind::Total),
+            entry(1, 3_200_000, EntryKind::Increase),
+            entry(2, 1_500_000, EntryKind::Increase),
+            entry(3, 600_000, EntryKind::Total),
+        ]))
+        .animate(false)
+        .x_axis_labels(["Revenue", "Cost of sales", "Opex", "Total"])
+        .y_axis_labels(|v: f64| format!("€{:.0}M", v / 1_000_000.))
+    };
+    let size = Size::new(336., 173.);
+    let fixed = |labeled| {
+        marks(&record_at(
+            &bridge(labeled).y_axis_bounds(-7_000_000., 5_000_000.),
+            size,
+        ))
+    };
+    assert_eq!(fixed(false), fixed(true), "explicit headroom is sufficient");
+
+    let recording = record_at(&bridge(true), size);
+    let bars = marks(&recording);
+    let runs = runs(&recording);
+    assert_eq!(bars.len(), labels.len());
+    for ((_, bar), label) in bars.iter().zip(labels) {
+        let run = runs.iter().find(|run| run.text() == label).expect("waterfall label");
+        let baseline = run.glyphs()[0].origin().y;
+        let gap = if label.starts_with('-') {
+            baseline - run.size() - bar.y - bar.height
+        } else {
+            bar.y - baseline
+        };
+        assert!(gap > 0., "{label} overlaps its bar by {}px", -gap);
+    }
+}
+
+#[test]
 fn unstyled_band_and_rule_labels_follow_the_chart_background() {
     let data = crate::Data::from(vec![
         crate::line([1., 2., 3., 2.]).into(),

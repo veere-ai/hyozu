@@ -1,11 +1,11 @@
-use super::{Domain, to_pixel};
+use super::{Domain, Insets, required, to_pixel};
 use crate::animation;
 use crate::core::layout::Limits;
 use crate::core::widget::{Tree, tree};
 use crate::core::{Rectangle, Size};
 use crate::data::Datum;
-use crate::mark::waterfall::EntryKind;
 use crate::mark::waterfall::label::Position;
+use crate::mark::waterfall::{Entry, EntryKind};
 use crate::widget::canvas::{Frame, Path, Stroke};
 
 use crate::core::text::{self, paragraph};
@@ -110,6 +110,43 @@ where
         // No children to diff
     }
 
+    /// Only outside labels need extra space. Measure from each cumulative
+    /// endpoint, leaving any headroom already present in the domain intact.
+    pub(super) fn min_insets(&self, state: &State<Renderer::Paragraph>, size: Size, domain: &Domain) -> Insets {
+        let mut insets = Insets::default();
+        if self
+            .data
+            .label
+            .as_ref()
+            .is_some_and(|label| label.position != Position::Above)
+        {
+            return insets;
+        }
+        let unit = Rectangle::with_size(Size::new(1., 1.));
+        let mut running = 0.;
+        for (entry, paragraph) in self.data.entries.iter().zip(&state.labels) {
+            let Some((start, end)) = span(domain, unit, &mut running, entry) else {
+                continue;
+            };
+            let bounds = paragraph.min_bounds();
+            if bounds.width == 0. || !end.is_finite() {
+                continue;
+            }
+            let below = negative(entry.kind, entry.value);
+            let y = if below { start.max(end) } else { start.min(end) };
+            if !(0.0..=1.0).contains(&y) {
+                continue;
+            }
+            let reach = bounds.height + GAP;
+            if below {
+                insets.bottom = insets.bottom.max(required(size.height, y, reach));
+            } else {
+                insets.top = insets.top.max(required(size.height, 1. - y, reach));
+            }
+        }
+        insets
+    }
+
     /// Layout the waterfall — compute bar positions from running totals
     pub fn layout(
         &self,
@@ -122,6 +159,17 @@ where
     ) {
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
 
+        self.shape_labels(state, renderer, design);
+        self.project(state, domain, rect, design);
+    }
+
+    pub(super) fn project(
+        &self,
+        state: &mut State<Renderer::Paragraph>,
+        domain: &Domain,
+        rect: Rectangle,
+        design: Option<&dyn crate::design::Design>,
+    ) {
         if self.data.entries.is_empty() {
             state.labels.clear();
             state.rects.clear();
@@ -135,7 +183,6 @@ where
         let total_width = rect.width;
         let bin_width = total_width / num_entries as f32;
         let bar_width = bin_width * 0.75;
-        let zero_y = to_pixel(domain, rect, Datum::ORIGIN).y;
 
         let mut running_total: f64 = 0.0;
         state.rects.clear();
@@ -149,7 +196,7 @@ where
             // Non-finite entry value = gap: don't poison the running total
             // and don't emit a renderable rect. The sentinel NaN rect is
             // skipped by the bar/label/connector loops in `draw`.
-            if !entry.value.is_finite() {
+            let Some((start, end)) = span(domain, rect, &mut running_total, entry) else {
                 state.rects.push(Rectangle {
                     x: f32::NAN,
                     y: f32::NAN,
@@ -159,62 +206,18 @@ where
                 state.tops.push(f32::NAN);
                 state.kinds.push(entry.kind);
                 continue;
-            }
-
-            match entry.kind {
-                EntryKind::Total => {
-                    running_total = entry.value;
-                    let top_y = to_pixel(domain, rect, Datum::new(0.0, entry.value)).y;
-                    let height = (zero_y - top_y).abs();
-                    let y = top_y.min(zero_y);
-
-                    state.rects.push(Rectangle {
-                        x,
-                        y,
-                        width: bar_width,
-                        height,
-                    });
-                    state.tops.push(top_y);
-                }
-                EntryKind::Increase => {
-                    let prev_total = running_total;
-                    running_total += entry.value;
-                    let bottom_y = to_pixel(domain, rect, Datum::new(0.0, prev_total)).y;
-                    let top_y = to_pixel(domain, rect, Datum::new(0.0, running_total)).y;
-                    let height = (bottom_y - top_y).abs();
-                    let y = top_y.min(bottom_y);
-
-                    state.rects.push(Rectangle {
-                        x,
-                        y,
-                        width: bar_width,
-                        height,
-                    });
-                    state.tops.push(top_y);
-                }
-                EntryKind::Decrease => {
-                    let prev_total = running_total;
-                    running_total += entry.value;
-                    let top_y = to_pixel(domain, rect, Datum::new(0.0, prev_total)).y;
-                    let bottom_y = to_pixel(domain, rect, Datum::new(0.0, running_total)).y;
-                    let height = (bottom_y - top_y).abs();
-                    let y = top_y.min(bottom_y);
-
-                    state.rects.push(Rectangle {
-                        x,
-                        y,
-                        width: bar_width,
-                        height,
-                    });
-                    state.tops.push(bottom_y);
-                }
-            }
-
+            };
+            state.rects.push(Rectangle {
+                x,
+                y: start.min(end),
+                width: bar_width,
+                height: (end - start).abs(),
+            });
+            state.tops.push(end);
             state.kinds.push(entry.kind);
         }
 
         state.label_rects = self.compute_label_rects(state, design);
-        self.shape_labels(state, renderer, design);
     }
 
     /// Shapes one label paragraph per entry index, theme-free (font from the
@@ -223,7 +226,7 @@ where
     /// Entries with no resolvable label keep a default (empty) paragraph; the
     /// draw pass skips them with the same `resolve_label`/`show.allows` guards,
     /// so the index stays aligned with the entry order.
-    fn shape_labels(
+    pub(super) fn shape_labels(
         &self,
         state: &mut State<Renderer::Paragraph>,
         renderer: &Renderer,
@@ -248,7 +251,17 @@ where
         for (i, entry) in self.data.entries.iter().enumerate() {
             let paragraph = &mut state.labels[i];
 
-            let Some(LabelDraw { text, size, .. }) = resolve_label(entry, chart_label, default_size) else {
+            let visible = entry.value.is_finite()
+                && chart_label.is_none_or(|label| label.show.allows(i, entry_count, entry.kind));
+            let label = if visible {
+                resolve_label(entry, chart_label, default_size)
+            } else {
+                None
+            };
+            let Some(LabelDraw { text, size, .. }) = label else {
+                if !paragraph.content().is_empty() {
+                    *paragraph = paragraph::Plain::default();
+                }
                 continue;
             };
 
@@ -618,6 +631,24 @@ fn resolve_label(
     Some(LabelDraw { text, position, size })
 }
 
+/// The same running total drives the unit-space measurement and pixel layout.
+/// A missing entry is a gap, preserving the preceding total.
+fn span(domain: &Domain, rect: Rectangle, running: &mut f64, entry: &Entry) -> Option<(f32, f32)> {
+    if !entry.value.is_finite() {
+        return None;
+    }
+    let from = if entry.kind == EntryKind::Total { 0. } else { *running };
+    *running = from + entry.value;
+    let y = |value| to_pixel(domain, rect, Datum::new(0., value)).y;
+    Some((y(from), y(*running)))
+}
+
+const GAP: f32 = 4.;
+
+fn negative(kind: EntryKind, value: f64) -> bool {
+    kind == EntryKind::Decrease || (kind == EntryKind::Total && value < 0.)
+}
+
 /// Computes label position and alignment for a waterfall bar.
 ///
 /// `Above` flips below the bar for negative values so labels always sit on the
@@ -635,34 +666,30 @@ fn label_position(
 ) {
     use crate::core::alignment::{Horizontal, Vertical};
 
-    let negative = match kind {
-        EntryKind::Decrease => true,
-        EntryKind::Increase => false,
-        EntryKind::Total => value < 0.0,
-    };
+    let negative = negative(kind, value);
     let cx = rect.x + rect.width / 2.0;
 
     match position {
         Position::Above => {
             if negative {
-                (cx, rect.y + rect.height + 4.0, Horizontal::Center, Vertical::Top)
+                (cx, rect.y + rect.height + GAP, Horizontal::Center, Vertical::Top)
             } else {
-                (cx, rect.y - 4.0, Horizontal::Center, Vertical::Bottom)
+                (cx, rect.y - GAP, Horizontal::Center, Vertical::Bottom)
             }
         }
         Position::End => {
             if negative {
-                (cx, rect.y + rect.height - 4.0, Horizontal::Center, Vertical::Bottom)
+                (cx, rect.y + rect.height - GAP, Horizontal::Center, Vertical::Bottom)
             } else {
-                (cx, rect.y + 4.0, Horizontal::Center, Vertical::Top)
+                (cx, rect.y + GAP, Horizontal::Center, Vertical::Top)
             }
         }
         Position::Center => (cx, rect.y + rect.height / 2.0, Horizontal::Center, Vertical::Center),
         Position::Base => {
             if negative {
-                (cx, rect.y + 4.0, Horizontal::Center, Vertical::Top)
+                (cx, rect.y + GAP, Horizontal::Center, Vertical::Top)
             } else {
-                (cx, rect.y + rect.height - 4.0, Horizontal::Center, Vertical::Bottom)
+                (cx, rect.y + rect.height - GAP, Horizontal::Center, Vertical::Bottom)
             }
         }
     }

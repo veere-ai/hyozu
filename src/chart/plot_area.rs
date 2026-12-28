@@ -228,6 +228,15 @@ impl Insets {
     }
 }
 
+/// A point at fraction `unit` from the opposite end moves by `unit * inset`.
+/// Preserve the plot when the whole label cannot fit on the requested side.
+fn required(extent: f32, unit: f32, reach: f32) -> f32 {
+    if unit <= 0.0 || reach >= extent {
+        return 0.0;
+    }
+    (extent - (extent - reach) / unit).max(0.0)
+}
+
 /// Chart-level geographic configuration, sourced from
 /// [`crate::Data::geo_data`] / [`crate::Data::geo_scope`] /
 /// [`crate::Data::geo_projection`] / [`crate::Data::geo_basemap`] and
@@ -900,6 +909,7 @@ where
             match series {
                 Series::Bars(bars) => bars.shape_labels(child.state.downcast_mut(), renderer, design),
                 Series::Line(line) => line.shape_labels(child.state.downcast_mut(), renderer, design),
+                Series::Waterfall(wf) => wf.shape_labels(child.state.downcast_mut(), renderer, design),
                 _ => {}
             }
         }
@@ -951,7 +961,7 @@ where
         hidden: &std::collections::HashSet<String>,
     ) -> Insets {
         let mut insets = Insets::default();
-        let mut lines = Insets::default();
+        let mut fixed = Insets::default();
         for (i, series) in self.series.iter().enumerate() {
             let state = &tree.children[i].state;
             match series {
@@ -961,22 +971,26 @@ where
                 }
                 Series::Line(line) if !line.data.name().is_some_and(|name| hidden.contains(name)) => {
                     let domain = domains.for_side(self.axis_side[i]);
-                    lines.include(line.min_insets(state.downcast_ref(), plot_size, domain));
+                    fixed.include(line.min_insets(state.downcast_ref(), plot_size, domain));
+                }
+                Series::Waterfall(wf) => {
+                    let domain = domains.for_side(self.axis_side[i]);
+                    fixed.include(wf.min_insets(state.downcast_ref(), plot_size, domain));
                 }
                 _ => {}
             }
         }
         // If competing edges cannot fit, retain the plot and let the placement
         // search work inside the available width or height.
-        if lines.left.max(insets.left) + lines.right.max(insets.right) >= plot_size.width {
-            lines.left = 0.;
-            lines.right = 0.;
+        if fixed.left.max(insets.left) + fixed.right.max(insets.right) >= plot_size.width {
+            fixed.left = 0.;
+            fixed.right = 0.;
         }
-        if lines.top.max(insets.top) + lines.bottom.max(insets.bottom) >= plot_size.height {
-            lines.top = 0.;
-            lines.bottom = 0.;
+        if fixed.top.max(insets.top) + fixed.bottom.max(insets.bottom) >= plot_size.height {
+            fixed.top = 0.;
+            fixed.bottom = 0.;
         }
-        insets.include(lines);
+        insets.include(fixed);
         insets
     }
 
@@ -1105,7 +1119,7 @@ where
                     gauge.layout(series_tree, renderer, limits, use_domain, plot_rect, design);
                 }
                 Series::Waterfall(wf) => {
-                    wf.layout(series_tree, renderer, limits, use_domain, plot_rect, design);
+                    wf.project(series_tree.state.downcast_mut(), use_domain, plot_rect, design);
                 }
                 Series::Xy(xy) => {
                     xy.layout(series_tree, renderer, limits, use_domain, plot_rect, geo_plane_ref);

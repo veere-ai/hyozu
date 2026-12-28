@@ -1,5 +1,5 @@
 use super::obstacles::Field;
-use super::{Domain, to_pixel};
+use super::{Domain, required, to_pixel};
 use crate::animation;
 use crate::core::Size;
 use crate::core::layout::Limits;
@@ -929,15 +929,6 @@ fn selected(points: &[Datum], show: Show) -> impl Iterator<Item = (usize, &Datum
                 }
             }
     })
-}
-
-/// A point at fraction `unit` from the opposite end moves by `unit * inset`.
-/// Preserve the plot when the whole label cannot fit on the requested side.
-fn required(extent: f32, unit: f32, reach: f32) -> f32 {
-    if unit <= 0.0 || reach >= extent {
-        return 0.0;
-    }
-    (extent - (extent - reach) / unit).max(0.0)
 }
 
 const PADDING: f32 = 6.;
