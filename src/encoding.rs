@@ -484,10 +484,10 @@ impl Encoding<Size> {
         self.scale(SizeScale::Linear)
     }
 
-    /// Sqrt scale (the default): diameter is proportional to sqrt(value), so
-    /// bubble *area* is perceptually proportional to the value. This is the
-    /// right choice when the user thinks of the encoded value as "size of
-    /// the thing" (population, sales, count).
+    /// Sqrt scale (the default): interpolate the square root of the value
+    /// so bubble area can represent a quantity such as population or sales.
+    /// When the domain starts below zero, take the square root of distance
+    /// from its lower bound, as on a square-root axis.
     pub fn sqrt(self) -> Self {
         self.scale(SizeScale::Sqrt)
     }
@@ -591,6 +591,13 @@ impl Diameters {
         }
         let t = match self.scale {
             SizeScale::Linear => (v - d_min) / (d_max - d_min),
+            SizeScale::Sqrt if d_min < 0.0 && d_min < d_max => {
+                // Use the axis transform's origin. Halve opposite extremes
+                // before subtraction if their span overflows.
+                let scale = if (d_max - d_min).is_infinite() { 0.5 } else { 1.0 };
+                let floor = scale * d_min;
+                (scale * v.clamp(d_min, d_max) - floor).sqrt() / (scale * d_max - floor).sqrt()
+            }
             SizeScale::Sqrt => {
                 // Stevens' law: linearly interpolate sqrt(value) so
                 // that the resulting diameter, when squared into an
@@ -962,6 +969,21 @@ mod tests {
         let pts = points(&[0.0, 4.0, 16.0]);
         let got = enc.resolve_size(&pts);
         assert_eq!(got, vec![Some(0.0), Some(8.0), Some(16.0)]);
+    }
+
+    #[test]
+    fn size_sqrt_preserves_below_zero_temperatures() {
+        let temperatures = [-23., -20., -16., -4., 2., f64::NAN];
+        let stations = points(&[350., 620., 280., 430., 505., 120.]);
+        let sizes = size_by(move |i, _| temperatures[i]).domain(-20.0..=-4.0);
+        assert_eq!(sizes.resolve_size(&stations), [
+            Some(2.),
+            Some(2.),
+            Some(11.),
+            Some(20.),
+            Some(20.),
+            None
+        ]);
     }
 
     #[test]
