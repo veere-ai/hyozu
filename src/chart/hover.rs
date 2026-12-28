@@ -80,6 +80,9 @@ pub(crate) enum Geometry {
         /// Index of the point within `state.pixel_points`.
         point_idx: usize,
     },
+    /// Aggregate sample in plot-local coordinates, without a row target.
+    #[cfg(feature = "raster")]
+    Density { mark_idx: usize, local: crate::core::Point },
     /// Hover over a choropleth polygon area.
     ChoroplethArea {
         /// Index of the `Mark::Choropleth` in the marks list.
@@ -125,6 +128,14 @@ pub(crate) struct Row {
 /// theme directly.
 #[non_exhaustive]
 pub enum Entry<'a> {
+    /// Smoothed intensity relative to the filtered peak (0 to 1) and
+    /// total number of active observations. No individual point is selected.
+    #[cfg(feature = "raster")]
+    Density {
+        mark_idx: usize,
+        relative: f32,
+        count: usize,
+    },
     /// A selected flow, region or scientific mark. Series spanning several values carry no single measurement.
     Diagram {
         mark_idx: usize,

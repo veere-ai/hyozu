@@ -906,3 +906,35 @@ Local indices distinguish observations independently of repeated text. The calle
 ### Followups
 
 None.
+
+## D30 — Read relative observation density on the fitted map
+
+**Date** 2026-12-28 · **Context** dev, D28 and D29 · **Status** decided
+
+### Issue
+
+Dense groups of geographic observations hide one another. A reader needs to see concentrations while keeping the original point reading and geographic context available.
+
+### Investigation
+
+At `e65b096`, `src/chart/plot_area/geo.rs:184` projects observation centers through the fitted plane. The backdrop at `src/chart/plot_area/choropleth/context.rs:53` already registers raster imagery against that fit. The same projection handles both sides of the date line.
+
+### Options
+
+| | **A — Alternate reading** | B — Independent density layer | C — Separate chart |
+|---|---|---|---|
+| Data | **Reuse the active observations** | Can have separate filters | Repeat bindings |
+| Geometry | **Same plane as the backdrop** | Can overlay points | Must synchronize viewports |
+| Interaction | **One aggregate or one point** | Requires hit priority | Requires navigation |
+
+### Decision
+
+**Choose A.** Give the geographic backdrop an optional relative density reading. Project unit-weight observations and smooth with a Gaussian of 16 logical pixels by default. Cache a bounded field per map. Label the active count and display intensity relative to the peak. Hover reports the aggregate without targeting a record.
+
+### Why
+
+The caller owns filtering and chooses which reading to show. The default answers where records cluster within the current view. It does not estimate a geographic rate or use marker magnitude as weight. Keeping the field separate from its painted colors supports theme changes and the existing native image recorder.
+
+### Followups
+
+Revisit B if callers need independent density filters and simultaneous point overlays.

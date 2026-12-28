@@ -106,6 +106,8 @@ pub struct Choropleth {
     pub(crate) scale_bar: bool,
     pub(crate) places: Option<Arc<[crate::geo::Place]>>,
     #[cfg(feature = "raster")]
+    pub(crate) density: Option<crate::geo::Density>,
+    #[cfg(feature = "raster")]
     pub(crate) relief: Option<Arc<crate::geo::Relief>>,
     #[cfg(feature = "raster")]
     pub(crate) deep: Option<crate::Color>,
@@ -270,6 +272,8 @@ impl IntoChoropleth for Vec<ChoroplethEntry> {
             scale_bar: false,
             places: None,
             #[cfg(feature = "raster")]
+            density: None,
+            #[cfg(feature = "raster")]
             relief: None,
             #[cfg(feature = "raster")]
             deep: None,
@@ -326,15 +330,20 @@ impl Choropleth {
     /// Sets a named or custom color scheme.
     ///
     /// Use `-scheme` to reverse: `.scheme(-palette::Scheme::GreenRed)`.
-    pub fn scheme(mut self, scheme: crate::palette::Scheme) -> Self {
-        let stops: Vec<crate::color::Color> = scheme.stops().into_iter().map(Into::into).collect();
-        self.color.palette = Some(Palette::Gradient(stops));
-        self
+    pub fn scheme(self, scheme: crate::palette::Scheme) -> Self {
+        self.gradient(scheme.stops().into_iter().map(Into::into).collect())
     }
 
     /// Sets raw color scale stops.
-    pub fn color_range(mut self, stops: impl Into<Vec<crate::core::Color>>) -> Self {
-        let stops: Vec<crate::color::Color> = stops.into().into_iter().map(Into::into).collect();
+    pub fn color_range(self, stops: impl Into<Vec<crate::core::Color>>) -> Self {
+        self.gradient(stops.into().into_iter().map(Into::into).collect())
+    }
+
+    fn gradient(mut self, stops: Vec<crate::color::Color>) -> Self {
+        #[cfg(feature = "raster")]
+        if self.density.is_some() && self.color.palette.is_none() {
+            self.color.reverse = false;
+        }
         self.color.palette = Some(Palette::Gradient(stops));
         self
     }
@@ -436,6 +445,28 @@ impl Choropleth {
     pub fn backdrop(mut self) -> Self {
         self.backdrop = true;
         self
+    }
+
+    /// Read the relative concentration of observations over this backdrop.
+    /// Hover reports intensity as a fraction of the peak, without selecting
+    /// a record or region. Customize the palette and scale guide as usual.
+    #[cfg(feature = "raster")]
+    pub fn density(mut self, source: crate::geo::Density) -> Self {
+        let count = source.count();
+        let unit = if count == 1 { "record" } else { "records" };
+        // The default sequential palette starts furthest from the
+        // background. Emphasize the peak, preserving explicit stop order.
+        if self.color.palette.is_none() {
+            self.color.reverse = true;
+        }
+        self.density = Some(source);
+        self.quantiles = None;
+        self.color = self.color.format(|level| format!("{:.0}%", level * 100.));
+        self.backdrop()
+            .linear()
+            .color_domain(0., 1.)
+            .legend_title(format!("Relative density · {count} {unit}"))
+            .scale_legend(legend::Config::below())
     }
 
     /// Draw outlines from the chart's actual feature geometry. Defaults

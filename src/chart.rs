@@ -386,7 +386,8 @@ where
     ///
     /// Match on [`hover::Entry`] to dispatch by mark shape:
     /// `Cartesian` (line/area/xy/bars), `Pie`, `Geographic`
-    /// (geo-Xy bubbles), `Choropleth` (polygon areas).
+    /// (geo-Xy bubbles), `Choropleth` (polygon areas), `Density`
+    /// (aggregate intensity, with the raster feature).
     ///
     /// When unset, the chart falls back to its built-in tooltip box
     /// (resolved through [`Data::tooltip`] formatter).
@@ -546,6 +547,12 @@ where
         return Some(geo_hover);
     }
     let state = plot_area_tree.state.downcast_ref::<plot_area::State>();
+    #[cfg(feature = "raster")]
+    if state.geo_plane.is_some()
+        && let Some(mark_idx) = density_mark(plot_area_tree, local)
+    {
+        return Some(hover::Geometry::Density { mark_idx, local });
+    }
     if let Some(geo_plane) = state.geo_plane.as_ref()
         && let Some(choropleth_hover) = find_choropleth_hover(local, plot_area, geo_plane)
     {
@@ -1066,6 +1073,15 @@ where
                 value,
             })
         }
+        #[cfg(feature = "raster")]
+        hover::Geometry::Density { mark_idx, local } => {
+            let (relative, count) = density_at(plot_area_tree, *mark_idx, *local)?;
+            Some(hover::Entry::Density {
+                mark_idx: *mark_idx,
+                relative,
+                count,
+            })
+        }
         hover::Geometry::ChoroplethArea { mark_idx, feature_idx } => {
             let plot_area::Series::Choropleth(c) = plot_area.series.get(*mark_idx)? else {
                 return None;
@@ -1262,6 +1278,25 @@ where
             .content
             .mouse_interaction(self.tree, self.content_layout(), cursor, &self.bounds, renderer)
     }
+}
+
+#[cfg(feature = "raster")]
+fn density_mark(tree: &Tree, local: Point) -> Option<usize> {
+    (0..tree.children.len())
+        .rev()
+        .find(|&mark| density_at(tree, mark, local).is_some())
+}
+
+#[cfg(feature = "raster")]
+fn density_at(tree: &Tree, mark: usize, local: Point) -> Option<(f32, usize)> {
+    let child = tree.children.get(mark)?;
+    if child.tag != tree::Tag::of::<plot_area::choropleth::State>() {
+        return None;
+    }
+    child
+        .state
+        .downcast_ref::<plot_area::choropleth::State>()
+        .density_at(local)
 }
 
 /// Hit-test the cursor against the choropleth's projected polygons.
@@ -2598,6 +2633,15 @@ where
                         }
                     }
 
+                    // A density sample is informational. Avoid publishing
+                    // the empty-plot deselection for a hit on the field.
+                    #[cfg(feature = "raster")]
+                    if point.is_none()
+                        && plot_area_state.geo_plane.is_some()
+                        && density_mark(plot_area_tree, local).is_some()
+                    {
+                        return;
+                    }
                     let target = point.map_or(crate::Target::Mark(usize::MAX), point::Hit::target);
                     publish(shell, on_action(Action::Clicked(target)));
                 }
@@ -3555,6 +3599,47 @@ fn draw_tooltip_overlay<Message, Renderer>(
             viewport,
             draw_box,
         ),
+        #[cfg(feature = "raster")]
+        hover::Geometry::Density { mark_idx, local } => {
+            let Some(anchor) = cursor.position().filter(|_| draw_box) else {
+                return;
+            };
+            let Some((relative, count)) = density_at(&scene_tree.children[6], *mark_idx, *local) else {
+                return;
+            };
+            let color = design.text_pair().resolve(design.background_color(), None);
+            let entry = hover::Row {
+                tooltip: TooltipEntry {
+                    x: count as f64,
+                    y: relative as f64,
+                    series_name: Some("Relative density".into()),
+                    series_index: 0,
+                    mark_index: *mark_idx,
+                    color,
+                },
+                anchor,
+                color,
+                highlight: hover::Highlight::None,
+            };
+            let mut config = tooltip_config.clone();
+            if config.format_is_default() {
+                config.swatch = false;
+                config = config.format(|entry| format!("{:.0}% of peak", entry.y * 100.));
+            }
+            renderer.with_layer(*viewport, |renderer| {
+                draw_tooltip_box(
+                    renderer,
+                    design,
+                    &config,
+                    &[entry],
+                    anchor,
+                    chart_bounds.x + chart_bounds.width,
+                    chart_bounds,
+                    color,
+                    viewport,
+                );
+            });
+        }
         hover::Geometry::ChoroplethArea { mark_idx, feature_idx } => draw_choropleth_tooltip_overlay(
             renderer,
             design,
@@ -3580,6 +3665,8 @@ fn hover_mark_indices_are_current(hover: &hover::Geometry, mark_count: usize) ->
         hover::Geometry::Cartesian { entries, .. } => {
             !entries.is_empty() && entries.iter().all(|(mark_idx, _, _)| *mark_idx < mark_count)
         }
+        #[cfg(feature = "raster")]
+        hover::Geometry::Density { mark_idx, .. } => *mark_idx < mark_count,
         hover::Geometry::Diagram { mark_idx, .. }
         | hover::Geometry::Pie { mark_idx, .. }
         | hover::Geometry::Geographic { mark_idx, .. }

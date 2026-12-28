@@ -7,6 +7,11 @@
 #[cfg(feature = "simple-features")]
 pub mod features;
 
+#[cfg(feature = "raster")]
+pub(crate) mod density;
+#[cfg(feature = "raster")]
+pub use density::Density;
+
 mod longitude;
 #[cfg(feature = "raster")]
 pub(crate) mod relief;

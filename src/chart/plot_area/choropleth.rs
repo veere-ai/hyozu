@@ -72,6 +72,13 @@ pub struct State {
     pub tick: animation::Tick,
 }
 
+#[cfg(feature = "raster")]
+impl State {
+    pub(crate) fn density_at(&self, local: crate::core::Point) -> Option<(f32, usize)> {
+        self.context.density.as_ref()?.sample(local)
+    }
+}
+
 /// A Choropleth series that renders geographic features filled with
 /// data-driven colors using a sequential color scale.
 pub struct Choropleth<'a, Message, Renderer>
@@ -629,6 +636,12 @@ where
                     });
                 }
             }
+        }
+
+        #[cfg(feature = "raster")]
+        if let Some(grid) = &state.context.density {
+            let image = grid.image(&color_stops);
+            frame.draw_image(crate::core::Rectangle::with_size(layout_bounds.size()), &image);
         }
 
         state

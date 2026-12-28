@@ -15,6 +15,8 @@ pub(super) struct Context {
     grid: Option<Path>,
     candidates: Vec<Caption>,
     #[cfg(feature = "raster")]
+    pub(super) density: Option<crate::geo::density::Grid>,
+    #[cfg(feature = "raster")]
     pub(super) raster: Option<crate::geo::relief::Raster>,
 }
 
@@ -36,6 +38,10 @@ impl Context {
     }
 
     pub(super) fn empty(&self) -> bool {
+        #[cfg(feature = "raster")]
+        if self.density.is_some() {
+            return false;
+        }
         !self.has_relief() && self.grid.is_none() && self.candidates.is_empty()
     }
 
@@ -50,6 +56,15 @@ impl Context {
             return;
         };
         let size = plane.bounds.size();
+        #[cfg(feature = "raster")]
+        crate::geo::density::Grid::layout(
+            &mut self.density,
+            map.density.as_ref(),
+            plane.scope,
+            plane.projection,
+            fit,
+            size,
+        );
         #[cfg(feature = "raster")]
         if let Some(atlas) = &map.relief {
             let density = renderer.scale().map_or(2., |s| s.total());
