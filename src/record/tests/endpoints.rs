@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::font;
 use crate::line::label::{Position, Show};
+use crate::line::marker::Marker;
 
 const AIR: [i32; 13] = [
     6790, 4580, 4870, 2660, 15760, 13550, 11340, 9130, 6920, 4710, 2500, 4790, 2580,
@@ -16,6 +17,42 @@ const BASELINE: [i32; 13] = [
     7300, 5600, 6400, 4700, 3000, 5800, 4100, 2400, 7100, 5400, 3700, 2000, 300,
 ];
 const SIZES: [Size; 2] = [Size::new(480., 250.), Size::new(940., 320.)];
+
+#[test]
+fn sparse_xy_labels_the_selected_point_below_its_marker() {
+    let dots: Vec<_> = (0..=40)
+        .map(|i| (i as f64, if i == 10 { 30000. } else { f64::NAN }))
+        .collect();
+    let fill = MARKS[0].scale_alpha(0.1);
+    let label_style = (Position::Below + Show::Any)
+        .format(|y| {
+            assert_eq!(y, 30000.);
+            "$30,000".to_owned()
+        })
+        .size(13.)
+        .weight(font::Weight::Semibold)
+        .fill(fill);
+    let selected = crate::xy(dots)
+        .color(MARKS[0])
+        .markers(Marker::new().size(12.))
+        .data_labels(label_style);
+    let data = crate::Data::from(vec![crate::line([(0., 20000.), (40., 60000.)]).into(), selected.into()])
+        .y_axis_bounds(0., 70000.)
+        .animate(false);
+    for size in SIZES {
+        let recording = record_at(&data, size);
+        let labels = plate(&recording, fill);
+        let markers = marks(&recording);
+        assert_eq!(markers.len(), 1);
+        let (_, marker) = markers[0];
+        assert!(labels.y > marker.y + marker.height);
+        assert!(
+            (labels.x..=labels.x + labels.width).contains(&marker.center_x()),
+            "{labels:?} below {marker:?}"
+        );
+        label(&recording, "$30,000", |_| true);
+    }
+}
 
 fn labelled(values: [i32; 13], color: Color) -> crate::Line {
     let label = (Position::Right + Show::LastOnly)

@@ -1,8 +1,11 @@
-use super::{Domain, geo, to_pixel};
+use super::obstacles::Field;
+use super::{Domain, Insets, geo, line, to_pixel};
 use crate::animation;
-use crate::core::Point;
+use crate::chart::labels;
 use crate::core::layout::Limits;
 use crate::core::widget::{Tree, tree};
+use crate::core::{Point, Rectangle, Size};
+use crate::design::Design;
 use crate::line::marker::Shape;
 use crate::mark::xy::CoordKind;
 use crate::widget::canvas::{Frame, Path, Stroke};
@@ -14,10 +17,8 @@ use crate::widget::renderer::geometry;
 pub struct State {
     /// Pixel coordinates for each point
     pub pixel_points: Vec<Point>,
-    /// Resolved marker diameter per point. Computed in `layout` so the
-    /// `size_by` encoding only re-runs when the layout invalidates, not on
-    /// every repaint. When no encoding is configured this is empty and the
-    /// renderer falls back to `marker.size` per point.
+    /// Resolved diameter per point, using `marker.size` for encoding misses.
+    /// Label measurement, painting and hover share this one result.
     pub resolved_sizes: Vec<f32>,
     /// Pixel coordinates from the most recent layout before the current
     /// one, captured by [`crate::chart::Chart::diff`] when data changes
@@ -88,40 +89,13 @@ where
 
     /// Reconcile the tree with current Xy state
     pub(super) fn diff(&self, _tree: &mut Tree) {
-        // No children to diff
+        // Measurement reconciles the optional label layer.
     }
 
-    /// Layout the scatter — transform data to pixel coordinates and resolve
-    /// per-point marker diameters from the `size_by` encoding (if any).
-    /// Both vectors are stored on `State` so `draw` is a pure read.
-    ///
-    /// `geo_plane` is consulted only when `self.data.coord_kind ==
-    /// CoordKind::Geo`. Geo-coord Xy with no geo plane (misconfiguration)
-    /// emits an empty `pixel_points`, which makes `draw` short-circuit.
-    pub fn layout(
-        &self,
-        tree: &mut Tree,
-        _renderer: &Renderer,
-        _limits: &Limits,
-        domain: &Domain,
-        rect: crate::core::Rectangle,
-        geo_plane: Option<&geo::Plane>,
-    ) {
+    /// Allocate a point-label layer only for labelled Cartesian series. Keep
+    /// the original XY state and its source indices for hover and animation.
+    pub(super) fn shape_labels(&self, tree: &mut Tree, renderer: &Renderer, design: Option<&dyn Design>) {
         let state = tree.state.downcast_mut::<State>();
-
-        state.pixel_points = match self.data.coord_kind {
-            CoordKind::Cartesian => self.data.points.iter().map(|p| to_pixel(domain, rect, *p)).collect(),
-            CoordKind::Geo => match geo_plane {
-                Some(plane) => self
-                    .data
-                    .points
-                    .iter()
-                    .map(|p| plane.project_point(p.x as f32, p.y as f32))
-                    .collect(),
-                None => Vec::new(),
-            },
-        };
-
         // Resolve per-point sizes once per layout. Encoding misses (None)
         // and the no-encoding case both fall back to `marker.size`, so the
         // renderer can index `resolved_sizes` unconditionally without a
@@ -134,6 +108,97 @@ where
                 .map(|s| s.unwrap_or(fallback))
                 .collect(),
             None => vec![fallback; self.data.points.len()],
+        };
+
+        let Some(label) = self.data.data_label() else {
+            tree.children.clear();
+            return;
+        };
+        if tree.children.is_empty() {
+            tree.children.push(line::State::<Renderer::Paragraph>::tree());
+        }
+        let labels = tree.children[0]
+            .state
+            .downcast_mut::<line::State<Renderer::Paragraph>>();
+        labels.shape_labels(&self.data.points, Some(label), renderer, design);
+    }
+
+    fn labels(tree: &Tree) -> Option<&line::State<Renderer::Paragraph>> {
+        Some(tree.children.first()?.state.downcast_ref())
+    }
+
+    pub(crate) fn visible_labels<'p>(&self, tree: &'p Tree) -> Option<&'p line::State<Renderer::Paragraph>> {
+        let state = tree.state.downcast_ref::<State>();
+        if self.animate && state.tick.progress() < 1. - f32::EPSILON {
+            return None;
+        }
+        Self::labels(tree)
+    }
+
+    fn clearance(&self, state: &State, index: usize) -> f32 {
+        (line::radius(&self.data.marker, state.resolved_sizes[index]) + 1.).max(line::PADDING)
+    }
+
+    pub(super) fn min_insets(&self, tree: &Tree, size: Size, domain: &Domain) -> Insets {
+        let Some(labels) = Self::labels(tree) else {
+            return Insets::default();
+        };
+        let state = tree.state.downcast_ref::<State>();
+        labels.min_insets(&self.data.points, self.data.data_label(), size, domain, |i| {
+            self.clearance(state, i)
+        })
+    }
+
+    pub(super) fn reserve(&self, state: &State, field: &mut Field) {
+        for (&point, &size) in state.pixel_points.iter().zip(&state.resolved_sizes) {
+            if point.x.is_finite() && point.y.is_finite() && size.is_finite() {
+                field.reserve(Rectangle::new(point, Size::ZERO).expand(line::radius(&self.data.marker, size)));
+            }
+        }
+    }
+
+    pub(super) fn place(&self, tree: &mut Tree, field: &mut Field) {
+        let Some(child) = tree.children.first_mut() else { return };
+        let state = tree.state.downcast_ref::<State>();
+        let labels = child.state.downcast_mut::<line::State<Renderer::Paragraph>>();
+        labels.place(self.data.data_label(), field, Some(&state.pixel_points), |i| {
+            self.clearance(state, i)
+        });
+    }
+
+    /// Position a standalone scatter and its labels. Charts share the
+    /// measurement and collision passes with the other series.
+    pub fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &Limits,
+        domain: &Domain,
+        rect: Rectangle,
+        geo_plane: Option<&geo::Plane>,
+    ) {
+        self.shape_labels(tree, renderer, None);
+        self.project(tree.state.downcast_mut(), domain, rect, geo_plane);
+        if self.data.data_label().is_some() {
+            let bounds = Rectangle::with_size(limits.bounds());
+            let mut field = Field::new(rect, bounds, vec![bounds], &[]);
+            self.reserve(tree.state.downcast_ref(), &mut field);
+            self.place(tree, &mut field);
+        }
+    }
+
+    pub(super) fn project(&self, state: &mut State, domain: &Domain, rect: Rectangle, geo_plane: Option<&geo::Plane>) {
+        state.pixel_points = match self.data.coord_kind {
+            CoordKind::Cartesian => self.data.points.iter().map(|p| to_pixel(domain, rect, *p)).collect(),
+            CoordKind::Geo => match geo_plane {
+                Some(plane) => self
+                    .data
+                    .points
+                    .iter()
+                    .map(|p| plane.project_point(p.x as f32, p.y as f32))
+                    .collect(),
+                None => Vec::new(),
+            },
         };
     }
 
@@ -153,6 +218,22 @@ where
     ) where
         Theme: crate::design::Design + ?Sized,
     {
+        let mut labels = labels::Layer::new(labels::Space::new(layout.bounds()));
+        self.draw_with_labels(tree, renderer, theme, layout, color_offset, palette, &mut labels);
+        labels.draw(renderer, _viewport);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_with_labels<'p>(
+        &self,
+        tree: &'p Tree,
+        renderer: &mut Renderer,
+        theme: &(impl Design + ?Sized),
+        layout: crate::core::Layout,
+        color_offset: usize,
+        palette: &crate::palette::Resolved,
+        labels: &mut labels::Layer<'p, Renderer::Paragraph>,
+    ) {
         let state = tree.state.downcast_ref::<State>();
 
         if state.pixel_points.is_empty() {
@@ -318,6 +399,18 @@ where
                         .with_color(marker_color),
                 );
             }
+        }
+
+        if let Some(config) = self.data.data_label()
+            && let Some(layer) = self.visible_labels(tree)
+        {
+            for &(point, edge) in &layer.leaders {
+                frame.stroke(
+                    &Path::line(point, edge),
+                    Stroke::default().with_color(color).with_width(1.),
+                );
+            }
+            layer.enqueue(config, theme, color, layout_bounds, labels);
         }
 
         let geometry = frame.into_geometry();

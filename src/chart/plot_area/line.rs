@@ -1,9 +1,11 @@
 use super::obstacles::Field;
 use super::{Domain, required, to_pixel};
 use crate::animation;
+use crate::chart::labels;
 use crate::core::Size;
 use crate::core::layout::Limits;
 use crate::core::widget::{Tree, tree};
+use crate::design::Design;
 use crate::line::LineStyle;
 use crate::widget::canvas::{Frame, LineCap, LineDash, Path, Stroke};
 
@@ -12,7 +14,7 @@ use crate::widget::renderer::geometry;
 
 use crate::core::{Point, Rectangle};
 use crate::data::Datum;
-use crate::line::label::{Position, Show};
+use crate::line::label::{Label, Position, Show};
 use crate::line::{Connector, Interpolation, Nulls, marker};
 
 /// State for a Line - stores positioned line points and label info
@@ -90,31 +92,13 @@ where
     _marker: std::marker::PhantomData<(Message, Renderer)>,
 }
 
-impl<'a, Message, Renderer> Line<'a, Message, Renderer>
-where
-    Message: 'a,
-    Renderer: text::Renderer + geometry::Renderer,
-{
-    /// Create a new Line borrowing data
-    pub fn new(data: &'a crate::line::Line) -> Self {
-        Self {
-            data,
-            animate: true,
-            _marker: std::marker::PhantomData,
-        }
-    }
-
-    /// Sets whether the mount/data-change sweep should run. Wired by
-    /// [`super::PlotArea::with_animate`] from [`crate::Data::animate`].
-    pub(crate) fn set_animate(&mut self, animate: bool) {
-        self.animate = animate;
-    }
-
-    /// Returns the initial tree state for this Line
-    pub(super) fn state(&self) -> Tree {
+// Cartesian scatter uses just the point labels. Its XY coordinates remain
+// in the original XY state so hit-testing and animations use the same slots.
+impl<P: text::Paragraph + 'static> State<P> {
+    pub(super) fn tree() -> Tree {
         Tree {
-            tag: tree::Tag::of::<State<Renderer::Paragraph>>(),
-            state: tree::State::new(State::<Renderer::Paragraph> {
+            tag: tree::Tag::of::<State<P>>(),
+            state: tree::State::new(State::<P> {
                 pixel_points: Vec::new(),
                 path: Vec::new(),
                 zero_y: 0.0,
@@ -135,26 +119,22 @@ where
         }
     }
 
-    /// Reconcile the tree with current Line state
-    pub(super) fn diff(&self, _tree: &mut Tree) {
-        // No children to diff
-    }
-
     /// Shape the chosen labels ahead of the axis inset pass. The same paragraphs
     /// supply the collision boxes and the glyphs in the chart layer.
     pub(super) fn shape_labels(
-        &self,
-        state: &mut State<Renderer::Paragraph>,
-        renderer: &Renderer,
-        design: Option<&dyn crate::design::Design>,
+        &mut self,
+        points: &[Datum],
+        label: Option<&Label>,
+        renderer: &impl text::Renderer<Paragraph = P>,
+        design: Option<&dyn Design>,
     ) {
-        state.label_texts.clear();
-        state.label_indices.clear();
-        state.leaders.clear();
-        state.label_positions.clear();
-        state.label_rects.clear();
-        let Some(label_config) = &self.data.label else {
-            state.labels.clear();
+        self.label_texts.clear();
+        self.label_indices.clear();
+        self.leaders.clear();
+        self.label_positions.clear();
+        self.label_rects.clear();
+        let Some(label_config) = label else {
+            self.labels.clear();
             return;
         };
         let default_font = design
@@ -168,14 +148,14 @@ where
         let label_font = label_config.text.resolved_font(default_font);
         let hint_factor = renderer.hint_factor();
 
-        for (datum, point) in selected(&self.data.points, label_config.show) {
-            state.label_indices.push(datum);
+        for (datum, point) in selected(points, label_config.show) {
+            self.label_indices.push(datum);
             let label_text = (label_config.format)(point.y);
-            let index = state.label_texts.len();
-            if index == state.labels.len() {
-                state.labels.push(paragraph::Plain::default());
+            let index = self.label_texts.len();
+            if index == self.labels.len() {
+                self.labels.push(paragraph::Plain::default());
             }
-            let paragraph = &mut state.labels[index];
+            let paragraph = &mut self.labels[index];
             let _ = paragraph.update(text::Text {
                 content: &label_text,
                 bounds: Size::INFINITE,
@@ -193,35 +173,173 @@ where
                 letter_spacing: Default::default(),
                 weight: None,
             });
-            state.label_texts.push(label_text);
+            self.label_texts.push(label_text);
         }
-        state.labels.truncate(state.label_texts.len());
+        self.labels.truncate(self.label_texts.len());
     }
 
     /// Reserve only the part of a fixed label that needs space beyond the data
     /// region. Automatic labels already search inside that region.
-    pub(super) fn min_insets(&self, state: &State<Renderer::Paragraph>, size: Size, domain: &Domain) -> super::Insets {
+    pub(super) fn min_insets(
+        &self,
+        points: &[Datum],
+        label: Option<&Label>,
+        size: Size,
+        domain: &Domain,
+        clearance: impl Fn(usize) -> f32,
+    ) -> super::Insets {
         let mut insets = super::Insets::default();
-        let Some(config) = &self.data.label else {
+        let Some(config) = label else {
             return insets;
         };
         if config.position == Position::Auto {
             return insets;
         }
         let unit = Rectangle::with_size(Size::new(1., 1.));
-        for (&datum, paragraph) in state.label_indices.iter().zip(&state.labels) {
-            let point = to_pixel(domain, unit, self.data.points[datum]);
+        for (&datum, paragraph) in self.label_indices.iter().zip(&self.labels) {
+            let point = to_pixel(domain, unit, points[datum]);
             let bounds = paragraph.min_bounds();
             if !(0.0..=1.0).contains(&point.x) || !(0.0..=1.0).contains(&point.y) || bounds.width == 0.0 {
                 continue;
             }
-            let rect = anchored(Point::ORIGIN, bounds, config.position, self.clearance());
+            let rect = anchored(Point::ORIGIN, bounds, config.position, clearance(datum));
             insets.left = insets.left.max(required(size.width, 1. - point.x, -rect.x));
             insets.right = insets.right.max(required(size.width, point.x, rect.x + rect.width));
             insets.top = insets.top.max(required(size.height, 1. - point.y, -rect.y));
             insets.bottom = insets.bottom.max(required(size.height, point.y, rect.y + rect.height));
         }
         insets
+    }
+
+    pub(super) fn place(
+        &mut self,
+        label: Option<&Label>,
+        field: &mut Field,
+        projected: Option<&[Point]>,
+        clearance: impl Fn(usize) -> f32,
+    ) {
+        let points = projected.unwrap_or(&self.pixel_points);
+        let Some(config) = label else {
+            return;
+        };
+        for index in 0..self.label_indices.len() {
+            let datum = self.label_indices[index];
+            let point = points[datum];
+            let Some(clip) = field.clip(point) else {
+                continue;
+            };
+            let bounds = self.labels[index].min_bounds();
+            if bounds.width <= 0. || bounds.height <= 0. {
+                continue;
+            }
+            let clearance = clearance(datum);
+            let (position, label) = match config.position {
+                Position::Auto => {
+                    let Some(data) = clip.intersection(&field.data) else {
+                        continue;
+                    };
+                    automatic(point, bounds, clearance, |rect| field.available(rect, data), Some(data))
+                }
+                position => {
+                    let start = anchored(point, bounds, position, clearance);
+                    (position, fixed(field, clip, start, position))
+                }
+            };
+
+            let natural = anchored(point, bounds, position, clearance);
+            if natural != label {
+                let edge = Point::new(
+                    point.x.clamp(label.x, label.x + label.width),
+                    point.y.clamp(label.y, label.y + label.height),
+                );
+                field.stroke(point, edge, 1.);
+                self.leaders.push((point, edge));
+            }
+            field.reserve(label);
+
+            // A gap in projected coordinates must not shift later paragraphs
+            // onto the wrong points.
+            let slot = self.label_rects.len();
+            self.labels.swap(index, slot);
+            self.label_texts.swap(index, slot);
+            self.label_indices.swap(index, slot);
+            self.label_positions.push(position);
+            self.label_rects.push(label);
+        }
+        self.labels.truncate(self.label_rects.len());
+        self.label_texts.truncate(self.label_rects.len());
+        self.label_indices.truncate(self.label_rects.len());
+    }
+
+    pub(super) fn enqueue<'p>(
+        &'p self,
+        label_config: &Label,
+        theme: &(impl Design + ?Sized),
+        color: crate::core::Color,
+        layout_bounds: Rectangle,
+        labels: &mut labels::Layer<'p, P>,
+    ) {
+        let background = theme.background_color();
+        let text_pair = theme.text_pair();
+        let roles = theme.semantic_seed(theme.seed());
+        let label_fill_color = label_config
+            .fill
+            .map(|spec| spec.resolve(background, text_pair, &roles, None));
+        let label_color = if let Some(label_color_spec) = label_config.color {
+            label_color_spec.resolve(background, text_pair, &roles, None)
+        } else {
+            labels::point_ink(color, background, label_fill_color, text_pair)
+        };
+
+        let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
+        for (rect, paragraph) in self.label_rects.iter().zip(&self.labels) {
+            labels.placed(paragraph.raw(), *rect + translation, label_color, label_fill_color);
+        }
+    }
+}
+
+impl<'a, Message, Renderer> Line<'a, Message, Renderer>
+where
+    Message: 'a,
+    Renderer: text::Renderer + geometry::Renderer,
+{
+    /// Create a new Line borrowing data
+    pub fn new(data: &'a crate::line::Line) -> Self {
+        Self {
+            data,
+            animate: true,
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    /// Sets whether the mount/data-change sweep should run. Wired by
+    /// [`super::PlotArea::with_animate`] from [`crate::Data::animate`].
+    pub(crate) fn set_animate(&mut self, animate: bool) {
+        self.animate = animate;
+    }
+
+    pub(super) fn state(&self) -> Tree {
+        State::<Renderer::Paragraph>::tree()
+    }
+
+    /// Reconcile the tree with current Line state
+    pub(super) fn diff(&self, _tree: &mut Tree) {
+        // No children to diff
+    }
+
+    pub(super) fn shape_labels(
+        &self,
+        state: &mut State<Renderer::Paragraph>,
+        renderer: &Renderer,
+        design: Option<&dyn Design>,
+    ) {
+        state.shape_labels(&self.data.points, self.data.label.as_ref(), renderer, design);
+    }
+
+    pub(super) fn min_insets(&self, state: &State<Renderer::Paragraph>, size: Size, domain: &Domain) -> super::Insets {
+        state.min_insets(&self.data.points, self.data.label.as_ref(), size, domain, |_| {
+            self.clearance()
+        })
     }
 
     /// Standalone marks shape their own labels. A chart shapes them before
@@ -281,56 +399,7 @@ where
     }
 
     pub(super) fn place(&self, state: &mut State<Renderer::Paragraph>, field: &mut Field) {
-        let Some(config) = &self.data.label else {
-            return;
-        };
-        for index in 0..state.label_indices.len() {
-            let datum = state.label_indices[index];
-            let point = state.pixel_points[datum];
-            let Some(clip) = field.clip(point) else {
-                continue;
-            };
-            let bounds = state.labels[index].min_bounds();
-            if bounds.width <= 0. || bounds.height <= 0. {
-                continue;
-            }
-            let clearance = self.clearance();
-            let (position, label) = match config.position {
-                Position::Auto => {
-                    let Some(data) = clip.intersection(&field.data) else {
-                        continue;
-                    };
-                    automatic(point, bounds, clearance, |rect| field.available(rect, data), Some(data))
-                }
-                position => {
-                    let start = anchored(point, bounds, position, clearance);
-                    (position, fixed(field, clip, start, position))
-                }
-            };
-
-            let natural = anchored(point, bounds, position, clearance);
-            if natural != label {
-                let edge = Point::new(
-                    point.x.clamp(label.x, label.x + label.width),
-                    point.y.clamp(label.y, label.y + label.height),
-                );
-                field.stroke(point, edge, 1.);
-                state.leaders.push((point, edge));
-            }
-            field.reserve(label);
-
-            // A gap in projected coordinates must not shift later paragraphs
-            // onto the wrong points.
-            let slot = state.label_rects.len();
-            state.labels.swap(index, slot);
-            state.label_texts.swap(index, slot);
-            state.label_indices.swap(index, slot);
-            state.label_positions.push(position);
-            state.label_rects.push(label);
-        }
-        state.labels.truncate(state.label_rects.len());
-        state.label_texts.truncate(state.label_rects.len());
-        state.label_indices.truncate(state.label_rects.len());
+        state.place(self.data.label.as_ref(), field, None, |_| self.clearance());
     }
 
     /// Draws the line using pre-calculated pixel coordinates
@@ -524,19 +593,7 @@ where
         if let Some(label_config) = &self.data.label
             && !animating
         {
-            let label_fill_color = label_config
-                .fill
-                .map(|spec| spec.resolve(background, text_pair, &roles, None));
-            let label_color = if let Some(label_color_spec) = label_config.color {
-                label_color_spec.resolve(background, text_pair, &roles, None)
-            } else {
-                crate::chart::labels::point_ink(color, background, label_fill_color, text_pair)
-            };
-
-            let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
-            for (rect, paragraph) in state.label_rects.iter().zip(&state.labels) {
-                labels.placed(paragraph.raw(), *rect + translation, label_color, label_fill_color);
-            }
+            state.enqueue(label_config, theme, color, layout_bounds, labels);
         }
     }
 }
@@ -756,6 +813,10 @@ impl Paint {
 }
 
 fn marker_radius(marker: &marker::Marker) -> f32 {
+    radius(marker, marker.size)
+}
+
+pub(super) fn radius(marker: &marker::Marker, diameter: f32) -> f32 {
     let stroke = if marker.stroke.is_some() {
         marker.stroke_width
     } else if marker.shape == marker::Shape::X {
@@ -763,7 +824,7 @@ fn marker_radius(marker: &marker::Marker) -> f32 {
     } else {
         0.
     };
-    (marker.size + stroke) / 2.
+    (diameter + stroke) / 2.
 }
 
 fn markers<'a>(pixels: &'a [Point], raw: &'a [Datum], config: &marker::Marker) -> impl Iterator<Item = Point> + 'a {
@@ -932,7 +993,7 @@ fn selected(points: &[Datum], show: Show) -> impl Iterator<Item = (usize, &Datum
     })
 }
 
-const PADDING: f32 = 6.;
+pub(super) const PADDING: f32 = 6.;
 
 /// Compute label rectangle for a given position (pixel coordinates)
 pub(super) fn compute_label_rect(point: Point, label_width: f32, label_height: f32, position: Position) -> Rectangle {

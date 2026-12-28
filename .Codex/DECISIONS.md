@@ -529,3 +529,34 @@ The same role now follows appearance changes across these marks. Explicit litera
 ### Followups
 
 None.
+
+## D18 — Use measured point labels on Cartesian XY marks
+
+**Date** 2026-12-28 · **Context** Sparse XY series on dev · **Status** decided
+
+### Issue
+
+A single selected value on a curve needs a visible label below its marker. That label must follow the selected datum when other values are missing.
+
+### Investigation
+
+At `d574c27`, `src/data/mark/xy.rs:50–61` holds geographic tooltip text. Cartesian XY drawing stops at markers. The line renderer at `src/chart/plot_area/line.rs:143–225,283–334` already measures point labels, retains source indices and positions labels against other series.
+
+### Options
+
+| | A — Add a text mark per point | **B — Share line label layout** |
+|---|---|---|
+| Identity | Requires a separate mapping to the point | **Retains the existing mark and source index** |
+| Placement | Requires custom offsets and clipping | **Uses measured insets, marker diameter and shared obstacle checks** |
+
+### Decision
+
+**Use B.** Accept an optional line label configuration on Cartesian XY data. Shape its paragraphs during layout and use the existing XY coordinates and sizes. Leave geographic tooltip data independent.
+
+### Why
+
+A label can participate in the chart’s placement and hit testing without adding a plotted series or changing the point used for hover. Only labelled XY marks allocate a label layer.
+
+### Followups
+
+None.

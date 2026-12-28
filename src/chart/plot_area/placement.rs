@@ -26,13 +26,18 @@ where
         hidden: &HashSet<String>,
         zoomed: bool,
     ) {
-        let needs_labels = self.series.iter().any(|series| match series {
-            Series::Line(line) => {
-                line.data.label.is_some() && !line.data.name().is_some_and(|name| hidden.contains(name))
-            }
-            Series::Rule(rule) => rule.data.label.is_some(),
-            _ => false,
+        let labelled_xy = self.series.iter().any(|series| {
+            matches!(series, Series::Xy(xy)
+            if xy.data.data_label().is_some() && !xy.data.name().is_some_and(|name| hidden.contains(name)))
         });
+        let needs_labels = labelled_xy
+            || self.series.iter().any(|series| match series {
+                Series::Line(line) => {
+                    line.data.label.is_some() && !line.data.name().is_some_and(|name| hidden.contains(name))
+                }
+                Series::Rule(rule) => rule.data.label.is_some(),
+                _ => false,
+            });
         if !needs_labels {
             return;
         }
@@ -46,6 +51,9 @@ where
             match series {
                 Series::Line(line) if !line.data.name().is_some_and(|name| hidden.contains(name)) => {
                     line.reserve(child.state.downcast_ref(), &mut field);
+                }
+                Series::Xy(xy) if labelled_xy && !xy.data.name().is_some_and(|name| hidden.contains(name)) => {
+                    xy.reserve(child.state.downcast_ref(), &mut field);
                 }
                 Series::Rule(rule) => {
                     rule.reserve(child.state.downcast_ref(), &mut field);
@@ -105,6 +113,16 @@ where
                 match (series, &pass) {
                     (Series::Rule(rule), Pass::Captions) => {
                         rule.place(child.state.downcast_mut(), &mut field);
+                    }
+                    (Series::Xy(xy), Pass::Fixed | Pass::Automatic) => {
+                        let Some(label) = xy.data.data_label() else {
+                            continue;
+                        };
+                        if (label.position == Position::Auto) == matches!(pass, Pass::Automatic)
+                            && !xy.data.name().is_some_and(|name| hidden.contains(name))
+                        {
+                            xy.place(child, &mut field);
+                        }
                     }
                     (Series::Line(line), Pass::Fixed | Pass::Automatic) => {
                         let Some(label) = &line.data.label else {

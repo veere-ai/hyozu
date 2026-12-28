@@ -1,6 +1,6 @@
 use crate::color::Color;
 use crate::data::axis::{self, Axis, Kind, Orientation, Placement};
-use crate::data::mark::line::marker;
+use crate::data::mark::line::{label, marker};
 use crate::data::{Datum, IntoDatums, legend};
 use crate::encoding::{self, Encoding, channel};
 use crate::feature;
@@ -33,6 +33,8 @@ pub struct Xy {
     pub(crate) points: Vec<Datum>,
     pub(crate) color: Option<Color>,
     pub(crate) marker: marker::Marker,
+    /// Visible Cartesian y-value labels, independent of geographic tooltip text.
+    pub(super) label: Option<label::Label>,
     /// Optional name for this scatter series (used in legends).
     pub(crate) name: Option<String>,
     /// Optional size-channel encoding: binds each point's marker diameter to
@@ -92,6 +94,7 @@ pub fn xy(data: impl IntoDatums) -> Xy {
         points: data.into_datums(),
         color: None,
         marker: marker::Marker::default(),
+        label: None,
         name: None,
         size_by: None,
         coord_kind: CoordKind::Cartesian,
@@ -124,6 +127,21 @@ impl Xy {
     pub fn markers(mut self, marker: impl Into<marker::Marker>) -> Self {
         self.marker = marker.into();
         self
+    }
+
+    /// Label Cartesian points by y value. Missing coordinates retain their
+    /// original indices but never produce a label. Pass `None` to clear.
+    pub fn data_labels(mut self, label: impl Into<Option<label::Label>>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    /// Visible point label settings. Geographic marks use their map overlays.
+    pub fn data_label(&self) -> Option<&label::Label> {
+        match self.coord_kind {
+            CoordKind::Cartesian => self.label.as_ref(),
+            CoordKind::Geo => None,
+        }
     }
 
     /// Encode the size channel: compute each point's marker diameter from

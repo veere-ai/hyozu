@@ -40,7 +40,7 @@ pub enum Show {
     MinMaxLast,
 }
 
-/// Data label configuration for line and area charts.
+/// Data label configuration for lines, areas and Cartesian scatter points.
 #[derive(Clone)]
 pub struct Label {
     /// Position of the label relative to the data point

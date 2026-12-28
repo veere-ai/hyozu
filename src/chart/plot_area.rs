@@ -909,6 +909,7 @@ where
             match series {
                 Series::Bars(bars) => bars.shape_labels(child.state.downcast_mut(), renderer, design),
                 Series::Line(line) => line.shape_labels(child.state.downcast_mut(), renderer, design),
+                Series::Xy(xy) => xy.shape_labels(child, renderer, design),
                 Series::Waterfall(wf) => wf.shape_labels(child.state.downcast_mut(), renderer, design),
                 _ => {}
             }
@@ -972,6 +973,10 @@ where
                 Series::Line(line) if !line.data.name().is_some_and(|name| hidden.contains(name)) => {
                     let domain = domains.for_side(self.axis_side[i]);
                     fixed.include(line.min_insets(state.downcast_ref(), plot_size, domain));
+                }
+                Series::Xy(xy) if !xy.data.name().is_some_and(|name| hidden.contains(name)) => {
+                    let domain = domains.for_side(self.axis_side[i]);
+                    fixed.include(xy.min_insets(&tree.children[i], plot_size, domain));
                 }
                 Series::Waterfall(wf) => {
                     let domain = domains.for_side(self.axis_side[i]);
@@ -1122,7 +1127,7 @@ where
                     wf.project(series_tree.state.downcast_mut(), use_domain, plot_rect, design);
                 }
                 Series::Xy(xy) => {
-                    xy.layout(series_tree, renderer, limits, use_domain, plot_rect, geo_plane_ref);
+                    xy.project(series_tree.state.downcast_mut(), use_domain, plot_rect, geo_plane_ref);
                 }
                 Series::Rule(rule) => {
                     rule.project(series_tree, renderer, use_domain, plot_rect, design);
@@ -1795,17 +1800,7 @@ where
                 Series::Xy(xy) => {
                     let hidden = xy.data.name().map(|n| hidden_series.contains(n)).unwrap_or(false);
                     if !hidden {
-                        xy.draw(
-                            series_tree,
-                            renderer,
-                            design,
-                            style,
-                            layout,
-                            cursor,
-                            viewport,
-                            color_offset,
-                            palette,
-                        );
+                        xy.draw_with_labels(series_tree, renderer, design, layout, color_offset, palette, labels);
                     }
                     color_offset += 1;
                 }

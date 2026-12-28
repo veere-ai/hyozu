@@ -1124,6 +1124,8 @@ where
         position: crate::core::Point,
         hidden: &std::collections::HashSet<String>,
     ) -> Option<crate::Target> {
+        use super::plot_area::{Series, line};
+
         if !layout.bounds().contains(position) {
             return None;
         }
@@ -1133,27 +1135,30 @@ where
         let hit = |rect: &Option<crate::core::Rectangle>| {
             rect.is_some_and(|rect| space.place(rect + shift).contains(position))
         };
+        let point_label = |state: &line::State<Renderer::Paragraph>| {
+            state
+                .label_rects
+                .iter()
+                .zip(&state.label_indices)
+                .find_map(|(rect, &index)| (*rect + shift).contains(position).then_some(index))
+        };
         for (mark, (series, child)) in self.plot_area.series.iter().zip(&plot_tree.children).enumerate().rev() {
             match series {
-                crate::chart::plot_area::Series::Line(line)
-                    if !line.data.name().is_some_and(|name| hidden.contains(name)) =>
-                {
-                    let state = child
-                        .state
-                        .downcast_ref::<crate::chart::plot_area::line::State<Renderer::Paragraph>>();
+                Series::Line(line) if !line.data.name().is_some_and(|name| hidden.contains(name)) => {
+                    let state = child.state.downcast_ref::<line::State<Renderer::Paragraph>>();
                     if line.animate && state.tick.progress() < 1. - f32::EPSILON {
                         continue;
                     }
-                    if let Some((_, &index)) = state
-                        .label_rects
-                        .iter()
-                        .zip(&state.label_indices)
-                        .find(|(rect, _)| (**rect + shift).contains(position))
-                    {
+                    if let Some(index) = point_label(state) {
                         return Some(crate::Target::EntryLabel { mark, series: 0, index });
                     }
                 }
-                crate::chart::plot_area::Series::Rule(_) => {
+                Series::Xy(xy) if !xy.data.name().is_some_and(|name| hidden.contains(name)) => {
+                    if let Some(index) = xy.visible_labels(child).and_then(point_label) {
+                        return Some(crate::Target::EntryLabel { mark, series: 0, index });
+                    }
+                }
+                Series::Rule(_) => {
                     let state = child
                         .state
                         .downcast_ref::<crate::chart::plot_area::rule::State<Renderer::Paragraph>>();
@@ -1161,7 +1166,7 @@ where
                         return Some(crate::Target::Mark(mark));
                     }
                 }
-                crate::chart::plot_area::Series::Bars(bars) => {
+                Series::Bars(bars) => {
                     let state = child
                         .state
                         .downcast_ref::<crate::chart::plot_area::bars::State<Renderer::Paragraph>>();
@@ -1179,7 +1184,7 @@ where
                         }
                     }
                 }
-                crate::chart::plot_area::Series::Pie(_) => {
+                Series::Pie(_) => {
                     let state = child
                         .state
                         .downcast_ref::<crate::chart::plot_area::pie::State<Renderer::Paragraph>>();
