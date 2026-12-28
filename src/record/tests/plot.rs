@@ -37,6 +37,53 @@ fn signed_bars_and_legend_use_the_resized_data_rectangle() {
 }
 
 #[test]
+fn signed_stacks_grow_apart_from_zero_in_both_directions() {
+    // Changes in costs and operating profit add to zero for one hotel and -20k for the other.
+    for horizontal in [false, true] {
+        let mut costs = crate::bar([5000., -10000.]);
+        let mut profits = crate::bar([-5000., -10000.]);
+        for i in 0..2 {
+            costs.set_point_color(i, MARKS[i]);
+            profits.set_point_color(i, MARKS[i + 2]);
+        }
+        let bars = crate::bars([costs, profits]).stacked();
+        let data = crate::data(if horizontal { bars.horizontal() } else { bars });
+        let bounds = data.primary_bounds();
+        let recording = record(&data);
+        let [cost, loss, profit, more_loss] = recording.plot_hits() else {
+            panic!("both components must remain visible for both hotels")
+        };
+        let painted = marks(&recording);
+        assert_eq!(painted.len(), 4);
+        for ((_, rect), hit) in painted.iter().zip(recording.plot_hits()) {
+            assert!(rect.is_within(&hit.bounds().expand(0.01)));
+            assert!(hit.bounds().is_within(&rect.expand(0.01)));
+        }
+        let span = |hit: &crate::record::Hit| {
+            let r = hit.bounds();
+            if horizontal {
+                (r.x, r.x + r.width)
+            } else {
+                (-r.y - r.height, -r.y)
+            }
+        };
+        let (zero, high) = span(cost);
+        let unit = high - zero;
+        for (hit, lo, hi) in [(profit, -1., 0.), (loss, -2., 0.), (more_loss, -4., -2.)] {
+            let (start, end) = span(hit);
+            assert!((start - (zero + lo * unit)).abs() < 0.01);
+            assert!((end - (zero + hi * unit)).abs() < 0.01);
+        }
+        let range = if horizontal {
+            (bounds.x_min, bounds.x_max)
+        } else {
+            (bounds.y_min, bounds.y_max)
+        };
+        assert_eq!(range, (-20000., 5000.));
+    }
+}
+
+#[test]
 fn broken_axis_keeps_both_visible_parts_of_a_bar_and_skips_gaps() {
     let data = crate::data(crate::bars([crate::bar([100.]), crate::bar([f64::NAN])]))
         .y_axis(|axis| axis.with_bounds(0., 100.).broken(20., 80.));

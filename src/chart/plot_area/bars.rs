@@ -364,6 +364,36 @@ where
         // Bars take no space - they're rendered within the plane
     }
 
+    fn layout_stacked(&self, domain: &Domain, rect: Rectangle, thickness: f32) -> Vec<Vec<Rectangle>> {
+        use crate::mark::bar::Direction;
+
+        let mut stacks: Vec<_> = self
+            .data
+            .series
+            .iter()
+            .map(|s| Vec::with_capacity(s.points.len()))
+            .collect();
+        self.data.visit_segments(|index, base, tip| {
+            let start = to_pixel(domain, rect, base);
+            let end = to_pixel(domain, rect, tip);
+            stacks[index].push(match self.data.direction {
+                Direction::Vertical => Rectangle {
+                    x: start.x - thickness / 2.0,
+                    y: start.y.min(end.y),
+                    width: thickness,
+                    height: (end.y - start.y).abs(),
+                },
+                Direction::Horizontal => Rectangle {
+                    x: start.x.min(end.x),
+                    y: start.y - thickness / 2.0,
+                    width: (end.x - start.x).abs(),
+                    height: thickness,
+                },
+            });
+        });
+        stacks
+    }
+
     /// Layout bars vertically (default) - bars grow upward from baseline.
     #[allow(clippy::too_many_arguments)]
     fn layout_vertical(
@@ -433,45 +463,8 @@ where
                     .collect();
             }
             Layout::Stacked => {
-                // For stacked: full width for each bin (spacing has no effect)
-                let total_width = rect.width;
-                let bin_width = total_width / num_bins as f32;
-                let bar_width = bin_width * bar_length;
-
-                // Use fold to accumulate both rectangles and cumulative tops
-                let (series_rects, _) = self.data.series.iter().fold(
-                    (Vec::new(), vec![zero_y; num_bins]),
-                    |(mut all_rects, mut cumulative_tops), series| {
-                        let rects = series
-                            .points
-                            .iter()
-                            .enumerate()
-                            .map(|(bin_idx, point)| {
-                                let pixel_point = to_pixel(domain, rect, *point);
-                                let bar_height = (zero_y - pixel_point.y).abs();
-
-                                let y = cumulative_tops[bin_idx] - bar_height;
-                                cumulative_tops[bin_idx] = y;
-
-                                // Use plane to transform data coordinate to pixel
-                                let bar_center_x = to_pixel(domain, rect, Datum::x(point.x)).x;
-                                let x = bar_center_x - bar_width / 2.0;
-
-                                Rectangle {
-                                    x,
-                                    y,
-                                    width: bar_width,
-                                    height: bar_height,
-                                }
-                            })
-                            .collect();
-
-                        all_rects.push(rects);
-                        (all_rects, cumulative_tops)
-                    },
-                );
-
-                state.series_rects = series_rects;
+                let width = rect.width / num_bins as f32 * bar_length;
+                state.series_rects = self.layout_stacked(domain, rect, width);
             }
             Layout::Overlaid => {
                 // For overlaid: same position for all series (spacing has no effect)
@@ -573,43 +566,8 @@ where
                     .collect();
             }
             Layout::Stacked => {
-                let total_height = rect.height;
-                let bin_height = total_height / num_bins as f32;
-                let bar_height = bin_height * bar_length;
-
-                // Accumulate along x instead of y
-                let (series_rects, _) = self.data.series.iter().fold(
-                    (Vec::new(), vec![zero_x; num_bins]),
-                    |(mut all_rects, mut cumulative_rights), series| {
-                        let rects = series
-                            .points
-                            .iter()
-                            .enumerate()
-                            .map(|(bin_idx, point)| {
-                                let value_x = to_pixel(domain, rect, Datum::new(point.y, 0.0)).x;
-                                let bar_width = (value_x - zero_x).abs();
-
-                                let x = cumulative_rights[bin_idx];
-                                cumulative_rights[bin_idx] = x + bar_width;
-
-                                let bar_center_y = to_pixel(domain, rect, Datum::new(0.0, point.x)).y;
-                                let y = bar_center_y - bar_height / 2.0;
-
-                                Rectangle {
-                                    x,
-                                    y,
-                                    width: bar_width,
-                                    height: bar_height,
-                                }
-                            })
-                            .collect();
-
-                        all_rects.push(rects);
-                        (all_rects, cumulative_rights)
-                    },
-                );
-
-                state.series_rects = series_rects;
+                let height = rect.height / num_bins as f32 * bar_length;
+                state.series_rects = self.layout_stacked(domain, rect, height);
             }
             Layout::Overlaid => {
                 let total_height = rect.height;

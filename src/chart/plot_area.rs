@@ -640,7 +640,6 @@ where
     /// Compute data bounds from all series.
     fn compute_data_bounds(&self) -> (f64, f64, f64, f64) {
         use crate::mark::area::Layout as AreaLayout;
-        use crate::mark::bar::{Direction, Layout};
         use std::collections::HashMap;
 
         let mut x_min = f64::INFINITY;
@@ -650,34 +649,6 @@ where
 
         for series in &self.series {
             match series {
-                Series::Bars(bars) if bars.data.direction == Direction::Horizontal => {
-                    // For horizontal: x-values are categories (y-axis),
-                    // y-values are magnitudes (x-axis)
-                    if bars.data.layout == Layout::Stacked {
-                        let mut sums: HashMap<i64, f64> = HashMap::new();
-                        for bar_series in &bars.data.series {
-                            for point in &bar_series.points {
-                                let y_key = (point.x * 1000.0).round() as i64;
-                                *sums.entry(y_key).or_insert(0.0) += point.y;
-                                y_min = y_min.min(point.x);
-                                y_max = y_max.max(point.x);
-                            }
-                        }
-                        for sum in sums.values() {
-                            x_min = x_min.min(*sum);
-                            x_max = x_max.max(*sum);
-                        }
-                    } else {
-                        for bar_series in &bars.data.series {
-                            for point in &bar_series.points {
-                                y_min = y_min.min(point.x);
-                                y_max = y_max.max(point.x);
-                                x_min = x_min.min(point.y);
-                                x_max = x_max.max(point.y);
-                            }
-                        }
-                    }
-                }
                 Series::Area(a) => {
                     if a.data.layout == AreaLayout::Stacked {
                         let mut sums: HashMap<i64, f64> = HashMap::new();
@@ -705,36 +676,12 @@ where
                     }
                 }
                 Series::Bars(bars) => {
-                    // Vertical bars (default)
-                    // For stacked layout, compute cumulative sums
-                    if bars.data.layout == Layout::Stacked {
-                        let mut sums: HashMap<i64, f64> = HashMap::new();
-
-                        for bar_series in &bars.data.series {
-                            for point in &bar_series.points {
-                                let x_key = (point.x * 1000.0).round() as i64;
-                                *sums.entry(x_key).or_insert(0.0) += point.y;
-
-                                x_min = x_min.min(point.x);
-                                x_max = x_max.max(point.x);
-                            }
-                        }
-
-                        for sum in sums.values() {
-                            y_min = y_min.min(*sum);
-                            y_max = y_max.max(*sum);
-                        }
-                    } else {
-                        // For grouped/overlaid, use individual values
-                        for bar_series in &bars.data.series {
-                            for point in &bar_series.points {
-                                x_min = x_min.min(point.x);
-                                x_max = x_max.max(point.x);
-                                y_min = y_min.min(point.y);
-                                y_max = y_max.max(point.y);
-                            }
-                        }
-                    }
+                    bars.data.visit_segments(|_, _, tip| {
+                        x_min = x_min.min(tip.x);
+                        x_max = x_max.max(tip.x);
+                        y_min = y_min.min(tip.y);
+                        y_max = y_max.max(tip.y);
+                    });
                 }
                 Series::Line(line) => {
                     for point in &line.data.points {

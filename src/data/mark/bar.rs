@@ -1,5 +1,6 @@
-use crate::data::IntoDatums;
 use crate::data::axis::{self, Axis, Kind, Orientation, Placement};
+use crate::data::{Datum, IntoDatums};
+use std::collections::HashMap;
 
 pub mod label;
 pub mod layout;
@@ -391,6 +392,30 @@ impl Bars {
 
     pub(crate) fn visual_series_index(&self, index: usize) -> usize {
         self.series_order.index(self.series.len(), index)
+    }
+
+    /// Visit each bar's base and tip in axis coordinates, preserving series and point order.
+    /// Positive and negative segments stack independently from zero within each category.
+    pub(crate) fn visit_segments(&self, mut visit: impl FnMut(usize, Datum, Datum)) {
+        let mut totals = HashMap::<i64, [f64; 2]>::new();
+        for (index, series) in self.series.iter().enumerate() {
+            for point in &series.points {
+                let base = if self.layout == Layout::Stacked && point.y.is_finite() {
+                    let category = (point.x * 1000.0).round() as i64;
+                    let total = &mut totals.entry(category).or_default()[usize::from(point.y < 0.0)];
+                    let start = *total;
+                    *total += point.y;
+                    start
+                } else {
+                    0.0
+                };
+                let at = |value| match self.direction {
+                    Direction::Vertical => Datum::new(point.x, value),
+                    Direction::Horizontal => Datum::new(value, point.x),
+                };
+                visit(index, at(base), at(base + point.y));
+            }
+        }
     }
 
     // === Axis factory methods ===

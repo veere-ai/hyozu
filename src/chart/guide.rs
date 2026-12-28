@@ -1045,7 +1045,6 @@ where
 
     /// Find the extent of the values this axis dimension must show.
     fn find_range(&self, is_x_axis: bool) -> Extent {
-        use crate::bar::Layout;
         use crate::mark::area::Layout as AreaLayout;
         use std::collections::HashMap;
 
@@ -1076,41 +1075,10 @@ where
                     }
                 }
                 crate::Mark::Bars(bars) => {
-                    use crate::mark::bar::Direction;
-
-                    // For horizontal bars, the axes are swapped:
-                    // - x-axis (bottom) shows values (point.y)
-                    // - y-axis (left) shows categories (point.x)
-                    let is_horizontal = bars.direction == Direction::Horizontal;
-
-                    // Determine which field is the "category" and which is the "value"
-                    // based on direction and which axis we're computing for
-                    let is_value_axis = (is_x_axis && is_horizontal) || (!is_x_axis && !is_horizontal);
-
-                    if is_value_axis && bars.layout == Layout::Stacked {
-                        // For stacked bars on the value axis, compute cumulative sums
-                        let mut sums: HashMap<i64, f64> = HashMap::new();
-
-                        for series in &bars.series {
-                            for point in &series.points {
-                                let cat_key = (point.x * 1000.0).round() as i64;
-                                *sums.entry(cat_key).or_insert(0.0) += point.y;
-                            }
-                        }
-
-                        // Update with stacked totals
-                        for sum in sums.values() {
-                            extent.include(*sum);
-                        }
-                    } else if is_value_axis {
-                        // Value axis (non-stacked): use point.y (the values)
-                        for series in &bars.series {
-                            for point in &series.points {
-                                extent.include(point.y);
-                            }
-                        }
+                    let horizontal = bars.direction == crate::mark::bar::Direction::Horizontal;
+                    if is_x_axis == horizontal {
+                        bars.visit_segments(|_, _, tip| extent.include(if horizontal { tip.x } else { tip.y }));
                     } else {
-                        // Category axis: use point.x (the category indices)
                         for series in &bars.series {
                             for point in &series.points {
                                 extent.include(point.x);
