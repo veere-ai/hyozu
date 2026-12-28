@@ -1,4 +1,4 @@
-//! Pointer targeting for Cartesian XY markers. Keyboard and linked cursors
+//! Pointer targeting for Cartesian and geographic XY markers. Keyboard and linked cursors
 //! have only a category, so they continue to use the shared-axis scan.
 
 use std::collections::HashSet;
@@ -16,7 +16,7 @@ const SLOP: f32 = 4.;
 
 pub(super) type Listener<'a, Message> = Box<dyn Fn(Option<crate::Target>) -> Message + 'a>;
 
-/// The single Cartesian marker under a pointer, or selected by a peer.
+/// The single XY marker under a pointer, or selected by a peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Entry {
     mark: usize,
@@ -48,13 +48,20 @@ impl Entry {
     where
         Renderer: text::Renderer + geometry::Renderer,
     {
-        let hover::Geometry::Cartesian { entries, .. } = geometry? else {
+        let (mark, index) = match geometry? {
+            hover::Geometry::Cartesian { entries, .. } => {
+                let &(mark, 0, index) = entries.first()? else {
+                    return None;
+                };
+                (mark, index)
+            }
+            hover::Geometry::Geographic { mark_idx, point_idx } => (*mark_idx, *point_idx),
+            _ => return None,
+        };
+        let Series::Xy(xy) = plot.series.get(mark)? else {
             return None;
         };
-        let &(mark, 0, index) = entries.first()? else {
-            return None;
-        };
-        matches!(plot.series.get(mark), Some(Series::Xy(_))).then_some(Self { mark, index })
+        xy.data.targets_entry(index).then_some(Self { mark, index })
     }
 
     /// Resolve the same geometry as a hit, directly by index. Never snap to X.
@@ -70,28 +77,45 @@ impl Entry {
         let Series::Xy(xy) = plot.series.get(self.mark)? else {
             return None;
         };
-        if !shown(xy.data, hidden) {
+        if !shown(xy.data, hidden) || !xy.data.targets_entry(self.index) {
             return None;
         }
         let state = tree.children.get(self.mark)?.state.downcast_ref::<xy::State>();
         let (center, size) = xy.marker(state, self.index)?;
         let datum = xy.data.points.get(self.index)?;
-        visible(bounds(tree), plot.gaps(tree), datum, center)
+        let (rect, gaps) = clip(tree, plot, xy.data.coord_kind)?;
+        visible(rect, gaps, datum, center)
             .then(|| Rectangle::new(center, Size::ZERO).expand(xy.hit_radius(size) + SLOP))
     }
 }
 
 fn shown(data: &Xy, hidden: &HashSet<String>) -> bool {
-    data.coord_kind == CoordKind::Cartesian
-        && !data.name().is_some_and(|name| hidden.contains(name))
+    !data.name().is_some_and(|name| hidden.contains(name))
         && !(data.opacity <= 0. && data.marker.stroke.is_none() && data.marker.shape != Shape::X)
 }
 
-fn bounds(tree: &Tree) -> Rectangle {
-    let rect = tree.state.downcast_ref::<plot_area::State>().content_rect;
+fn clip<Message, Renderer>(
+    tree: &Tree,
+    plot: &PlotArea<'_, Message, Renderer>,
+    kind: CoordKind,
+) -> Option<(Rectangle, plot_area::Gaps)>
+where
+    Renderer: text::Renderer + geometry::Renderer,
+{
+    let state = tree.state.downcast_ref::<plot_area::State>();
+    let (rect, gaps) = match kind {
+        CoordKind::Cartesian => (state.content_rect, plot.gaps(tree)),
+        // Geographic points project into the full plane, independent of axis insets.
+        CoordKind::Geo => {
+            let plane = state.geo_plane.as_ref()?;
+            plane.geo.as_ref()?;
+            (plane.bounds, plot_area::Gaps::default())
+        }
+    };
     // The upper Y endpoint projects through (y + height) - height.
     // Include both plot edges even when that subtraction loses a bit.
-    rect.expand(f32::EPSILON * (rect.x + rect.width).max(rect.y + rect.height) * 2.)
+    let epsilon = f32::EPSILON * (rect.x + rect.width).max(rect.y + rect.height) * 2.;
+    Some((rect.expand(epsilon), gaps))
 }
 
 fn visible(rect: Rectangle, gaps: plot_area::Gaps, datum: &Datum, center: Point) -> bool {
@@ -168,12 +192,40 @@ pub(super) fn pick<Message, Renderer>(
 where
     Renderer: text::Renderer + geometry::Renderer,
 {
-    let rect = bounds(tree);
-    let gaps = plot.gaps(tree);
+    pick_xy(local, tree, plot, hidden, CoordKind::Cartesian)
+}
+
+pub(super) fn geo<Message, Renderer>(
+    local: Point,
+    tree: &Tree,
+    plot: &PlotArea<'_, Message, Renderer>,
+    hidden: &HashSet<String>,
+) -> Option<hover::Geometry>
+where
+    Renderer: text::Renderer + geometry::Renderer,
+{
+    let hit = pick_xy(local, tree, plot, hidden, CoordKind::Geo)?;
+    Some(hover::Geometry::Geographic {
+        mark_idx: hit.mark,
+        point_idx: hit.index,
+    })
+}
+
+fn pick_xy<Message, Renderer>(
+    local: Point,
+    tree: &Tree,
+    plot: &PlotArea<'_, Message, Renderer>,
+    hidden: &HashSet<String>,
+    kind: CoordKind,
+) -> Option<Hit>
+where
+    Renderer: text::Renderer + geometry::Renderer,
+{
+    let (rect, gaps) = clip(tree, plot, kind)?;
     let mut best: Option<Hit> = None;
     for (mark, (series, child)) in plot.series.iter().zip(&tree.children).enumerate() {
         let Series::Xy(xy) = series else { continue };
-        if !shown(xy.data, hidden) {
+        if xy.data.coord_kind != kind || !shown(xy.data, hidden) {
             continue;
         }
         let state = child.state.downcast_ref::<xy::State>();
@@ -208,7 +260,8 @@ where
     }
     let hit = best?;
     // A tolerance-only hit must not steal a directly targeted bar.
-    if !hit.direct
+    if kind == CoordKind::Cartesian
+        && !hit.direct
         && plot.series.iter().zip(&tree.children).any(|(series, child)| {
             matches!(series, Series::Bars(_))
                 && child

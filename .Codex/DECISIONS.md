@@ -875,3 +875,34 @@ A single cached plane keeps polygon drawing, labels, points, picking and recorde
 ### Followups
 
 None.
+
+## D29 — Share marker picking with geographic observations
+
+**Date** 2026-12-28 · **Context** D27, Veere D748, unanimous Oracle B · **Status** decided
+
+### Issue
+
+A larger bubble could take a click at a smaller bubble’s center. Distinct observations can share a geographic label.
+
+### Investigation
+
+At `c24cfff` the map picker subtracted each radius from its center distance and included hidden series. Cartesian picking already ranked direct hits before near misses and kept the nearest visible center.
+
+### Options
+
+| | A — Cap the diameter | **B — Share point settings** | C — New layer |
+|---|---|---|---|
+| Picking | Larger markers can still steal hits | **Same ranking for every XY marker** | Requires another picker |
+| Identity | Geographic feature | **Entry or geographic feature** | New layer convention |
+
+### Decision
+
+**Use B.** Pick within the projected plane. Give geographic marks an opt-in entry target using the original mark and point indices. A feature id retains priority. Use the same geometry for clicks, linked hover and highlights.
+
+### Why
+
+Local indices distinguish observations independently of repeated text. The caller can map each hit through its own grouping and filtering.
+
+### Followups
+
+None.

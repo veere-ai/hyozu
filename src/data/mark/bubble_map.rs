@@ -75,8 +75,9 @@ impl MapPoint {
     }
 
     /// Sets the feature id used when this bubble is clicked. A click
-    /// emits `Action::Clicked(Target::Feature { mark, id })`; unset points
-    /// are click-silent. Accepts anything convertible into an
+    /// emits `Action::Clicked(Target::Feature { mark, id })`. Unset points
+    /// are click-silent unless [entry targets](Xy::entry_targets) are enabled.
+    /// Accepts anything convertible into an
     /// [`Id`](crate::feature::Id) (`&str`, `String`, or an existing `Id`).
     pub fn id(mut self, id: impl Into<crate::feature::Id>) -> Self {
         self.id = Some(id.into());
@@ -218,6 +219,7 @@ pub fn bubble_map(points: impl IntoIterator<Item = MapPoint>) -> Xy {
         tooltip_values,
         details: entries.into_iter().map(|point| point.detail).collect(),
         feature_ids,
+        entry_targets: false,
         size_legend: None,
         size_legend_title: None,
     }

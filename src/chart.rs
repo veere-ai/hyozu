@@ -356,7 +356,8 @@ where
         self
     }
 
-    /// Reports a change of the Cartesian XY marker under the mouse or finger.
+    /// Reports changes of the XY marker under the mouse or finger, including
+    /// geographic points with [entry targets](crate::Xy::entry_targets).
     ///
     /// The callback receives the same [entry](crate::Target::Entry) as a click,
     /// including its original sparse index, and `None` when the pointer leaves
@@ -367,7 +368,7 @@ where
         self
     }
 
-    /// Outlines an exact, visible Cartesian XY entry without changing hit testing,
+    /// Outlines an exact, visible XY entry without changing hit testing,
     /// the tooltip or the [shared X cursor](Self::sync). Use the entry in this
     /// chart after mapping the source observation to its local mark and index.
     /// An absent, hidden or invalid entry draws nothing.
@@ -541,7 +542,7 @@ where
     if let Some(pie_hover) = find_pie_hover::<Renderer>(local, plot_area_tree) {
         return Some(pie_hover);
     }
-    if let Some(geo_hover) = find_geo_hover(local, plot_area_tree, plot_area) {
+    if let Some(geo_hover) = point::geo(local, plot_area_tree, plot_area, hidden) {
         return Some(geo_hover);
     }
     let state = plot_area_tree.state.downcast_ref::<plot_area::State>();
@@ -563,7 +564,7 @@ where
 /// Geo-coord Xy series are excluded — their `pixel_points` are projected
 /// `(lon, lat)` positions, not cartesian data, so snap-to-x against them
 /// would produce nonsensical hover state. Those bubbles get hit-tested
-/// by [`find_geo_hover`] before this function runs.
+/// by [`point::geo`] before this function runs.
 fn find_nearest_cartesian_hover<Message, Renderer>(
     local: Point,
     plot_area_tree: &Tree,
@@ -890,90 +891,35 @@ where
     None
 }
 
-/// Hit-test the cursor against any geo-projected Xy bubbles.
-///
-/// Walks every `Series::Xy` whose `coord_kind == Geo` and finds the
-/// closest bubble within `radius + 4px` of the cursor. Distance ties
-/// resolve by smallest `(distance - radius)`, so a cursor inside two
-/// overlapping bubbles snaps to the one whose interior it penetrates
-/// further. Returns `None` when no geo bubble is in range — the
-/// caller falls through to the cartesian snap-to-x.
-fn find_geo_hover<Message, Renderer>(
+fn find_geo_click<Message, Renderer>(
     local: Point,
     plot_area_tree: &Tree,
     plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
-) -> Option<hover::Geometry>
-where
-    Renderer: crate::core::text::Renderer + geometry::Renderer,
-{
-    let xy_tag = tree::Tag::of::<plot_area::xy::State>();
-    let mut best: Option<(usize, usize, f32)> = None;
-
-    for (mark_idx, series) in plot_area.series.iter().enumerate() {
-        let plot_area::Series::Xy(xy) = series else {
-            continue;
-        };
-        if xy.data.coord_kind != crate::mark::xy::CoordKind::Geo {
-            continue;
-        }
-        let Some(child) = plot_area_tree.children.get(mark_idx) else {
-            continue;
-        };
-        if child.tag != xy_tag {
-            continue;
-        }
-        let state = child.state.downcast_ref::<plot_area::xy::State>();
-        for (point_idx, pixel) in state.pixel_points.iter().enumerate() {
-            let radius = state.resolved_sizes.get(point_idx).copied().unwrap_or(0.0) / 2.0;
-            let dx = local.x - pixel.x;
-            let dy = local.y - pixel.y;
-            let dist = (dx * dx + dy * dy).sqrt();
-            let tolerance = radius + 4.0;
-            if dist > tolerance {
-                continue;
-            }
-            // `dist - radius` is negative when the cursor is inside
-            // the marker; smallest value wins so deeper-penetrated
-            // overlaps take priority over neighbours just inside
-            // their tolerance band.
-            let key = dist - radius;
-            let take = match best {
-                Some((_, _, b)) => key < b,
-                None => true,
-            };
-            if take {
-                best = Some((mark_idx, point_idx, key));
-            }
-        }
-    }
-
-    best.map(|(mark_idx, point_idx, _)| hover::Geometry::Geographic { mark_idx, point_idx })
-}
-
-fn find_geo_feature_click<Message, Renderer>(
-    local: Point,
-    plot_area_tree: &Tree,
-    plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
+    hidden: &HashSet<String>,
 ) -> Option<crate::target::Target>
 where
     Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
-    let hover::Geometry::Geographic { mark_idx, point_idx } = find_geo_hover(local, plot_area_tree, plot_area)? else {
+    let hover::Geometry::Geographic { mark_idx, point_idx } = point::geo(local, plot_area_tree, plot_area, hidden)?
+    else {
         return None;
     };
     let plot_area::Series::Xy(xy) = plot_area.series.get(mark_idx)? else {
         return None;
     };
-    geo_feature_target_for_point(xy.data, mark_idx, point_idx)
+    geo_target_for_point(xy.data, mark_idx, point_idx)
 }
 
-fn geo_feature_target_for_point(
-    xy: &crate::mark::xy::Xy,
-    mark_idx: usize,
-    point_idx: usize,
-) -> Option<crate::target::Target> {
+fn geo_target_for_point(xy: &crate::mark::xy::Xy, mark_idx: usize, point_idx: usize) -> Option<crate::target::Target> {
     if xy.coord_kind != crate::mark::xy::CoordKind::Geo {
         return None;
+    }
+    if xy.targets_entry(point_idx) {
+        return Some(crate::Target::Entry {
+            mark: mark_idx,
+            series: 0,
+            index: point_idx,
+        });
     }
     let id = xy.feature_id_at(point_idx)?.clone();
     Some(crate::target::Target::Feature { mark: mark_idx, id })
@@ -2505,7 +2451,10 @@ where
                     >();
                     let choropleth_tag = tree::Tag::of::<plot_area::choropleth::State>();
 
-                    if let Some(target) = find_geo_feature_click(local, plot_area_tree, self.scene.plot_area()) {
+                    if cursor.is_over(*viewport)
+                        && let Some(target) =
+                            find_geo_click(local, plot_area_tree, self.scene.plot_area(), &state.hidden_series)
+                    {
                         publish(shell, on_action(Action::Clicked(target)));
                         return;
                     }
@@ -4339,17 +4288,12 @@ fn draw_geo_tooltip_overlay<Message, Renderer>(
         return;
     }
     let xy_state = child.state.downcast_ref::<plot_area::xy::State>();
-    let Some(pixel) = xy_state.pixel_points.get(point_idx).copied() else {
+    let Some((pixel, diameter)) = xy.marker(xy_state, point_idx) else {
         return;
     };
     let Some(point) = xy.data.points.get(point_idx).copied() else {
         return;
     };
-    let diameter = xy_state
-        .resolved_sizes
-        .get(point_idx)
-        .copied()
-        .unwrap_or(xy.data.marker.size);
     let radius = diameter / 2.0;
 
     let background = design.background_color();
@@ -6137,6 +6081,83 @@ mod tests {
     }
 
     #[test]
+    fn geo_entries_share_overlap_ranking_and_ignore_hidden_categories() {
+        use crate::core::renderer::{Headless, Settings};
+        use crate::core::{Theme, shell};
+        use iced::futures::executor;
+
+        let renderer =
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
+        let group = |name, points| {
+            crate::bubble_map(points)
+                .with_name(name)
+                .entry_targets(true)
+                .size_by(crate::encoding::size_by(|_, d| d.x).domain(0.0..=2.0).range(6.0..=36.0))
+        };
+        let point = |lon| crate::map_point(0., lon, 4.).label("Same");
+        let data = crate::Data::from(vec![
+            group("Large", vec![point(2.).id("land")])
+                .size_legend(crate::legend::Config::right())
+                .size_legend_title("Longitude")
+                .into(),
+            group("Small", vec![point(-70.), point(0.)]).into(),
+        ])
+        .geo_data(crate::geo::GeoData::new(vec![]))
+        .legend(crate::legend::Config::below().interactive(true))
+        .animate(false);
+        let mut chart = chart::<_, Theme, Renderer>(&data)
+            .on_point_hover(|entry| (entry, None))
+            .on_action(|action| (None, Some(action)));
+        let mut tree = Tree::new(&chart);
+        chart.diff(&mut tree);
+        let viewport = Rectangle::with_size(Size::new(460., 240.));
+        chart.layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, viewport.size()));
+        let layout = Layout::new(tree.size);
+        let (scene, scene_tree) = layout.iter(&tree.children).next().expect("scene");
+        let (plot, plot_tree) = scene.iter(&scene_tree.children).nth(6).expect("plot");
+        let target = crate::Target::Entry {
+            mark: 1,
+            series: 0,
+            index: 1,
+        };
+        let entry = point::Entry::from_target(target.clone()).expect("entry");
+        let ring = |hidden| entry.ring(plot_tree, chart.scene.plot_area(), &hidden);
+        let center = ring(HashSet::new()).expect("small marker").center();
+        let hidden = HashSet::from(["Small".to_owned()]);
+        assert_eq!(ring(hidden.clone()), None);
+        assert_eq!(
+            find_geo_click(center, plot_tree, chart.scene.plot_area(), &hidden),
+            Some(crate::Target::Feature {
+                mark: 0,
+                id: "land".into()
+            })
+        );
+        let position = center + (plot.bounds().position() - Point::ORIGIN);
+        let mut bus = shell::Bus::new();
+        for event in [
+            mouse::Event::CursorMoved { position },
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
+            chart.update(
+                &mut tree,
+                &Event::Mouse(event),
+                layout,
+                mouse::Cursor::Available(position),
+                &renderer,
+                &mut shell,
+                &viewport,
+            );
+        }
+        let messages: Vec<_> = bus.drain().map(|(message, _)| message).collect();
+        assert_eq!(messages, [
+            (Some(target.clone()), None),
+            (None, Some(Action::Clicked(target)))
+        ]);
+    }
+
+    #[test]
     fn geo_point_feature_target_requires_geo_xy_with_id() {
         let bubbles = crate::bubble_map([
             crate::map_point(42.0, -72.0, 10.0).id("REG-NE"),
@@ -6144,20 +6165,20 @@ mod tests {
         ]);
 
         assert_eq!(
-            geo_feature_target_for_point(&bubbles, 1, 0),
+            geo_target_for_point(&bubbles, 1, 0),
             Some(crate::target::Target::Feature {
                 mark: 1,
                 id: "REG-NE".into(),
             }),
         );
         assert!(
-            geo_feature_target_for_point(&bubbles, 1, 1).is_none(),
+            geo_target_for_point(&bubbles, 1, 1).is_none(),
             "geo bubbles without ids remain click-silent",
         );
 
         let cartesian = crate::xy([(0.0, 0.0)]);
         assert!(
-            geo_feature_target_for_point(&cartesian, 1, 0).is_none(),
+            geo_target_for_point(&cartesian, 1, 0).is_none(),
             "cartesian xy marks do not emit geo feature targets",
         );
     }

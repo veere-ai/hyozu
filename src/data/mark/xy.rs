@@ -76,6 +76,7 @@ pub struct Xy {
     /// `MapPoint::id` so map clicks can emit the same
     /// [`crate::target::Target::Feature`] shape as choropleths.
     pub(crate) feature_ids: Vec<Option<feature::Id>>,
+    pub(crate) entry_targets: bool,
     /// Size-key legend placement for [`Self::size_by`]. `None` (the
     /// default) draws no size key.
     pub(crate) size_legend: Option<legend::Config>,
@@ -112,6 +113,7 @@ pub fn xy(data: impl IntoDatums) -> Xy {
         tooltip_values: Vec::new(),
         details: Vec::new(),
         feature_ids: Vec::new(),
+        entry_targets: false,
         size_legend: None,
         size_legend_title: None,
     }
@@ -315,6 +317,19 @@ impl Xy {
         self.strip = None;
         self.coord_kind = CoordKind::Geo;
         self
+    }
+
+    /// Enable [entry](crate::Target::Entry) clicks and linked point hover
+    /// on geographic markers without a [feature id](crate::MapPoint::id).
+    /// The index is the original position in this mark, even for repeated
+    /// names or coordinates. Cartesian markers always use entry targets.
+    pub fn entry_targets(mut self, enabled: bool) -> Self {
+        self.entry_targets = enabled;
+        self
+    }
+
+    pub(crate) fn targets_entry(&self, index: usize) -> bool {
+        self.coord_kind == CoordKind::Cartesian || (self.entry_targets && self.feature_id_at(index).is_none())
     }
 
     /// Sets the marker fill opacity (a multiplier on the resolved fill
