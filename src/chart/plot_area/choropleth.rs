@@ -268,6 +268,7 @@ pub(super) fn compute_feature_states(
     lo: f64,
     hi: f64,
     transform: crate::scale::Transform,
+    quantiles: Option<&crate::mark::choropleth::Quantiles>,
 ) -> Vec<FeatureState> {
     // Entry lookup: id → value (or None to mean "available, no value").
     // NaN/Inf-valued entries get downgraded to Available so the gradient
@@ -283,7 +284,10 @@ pub(super) fn compute_feature_states(
     filtered_ids
         .iter()
         .map(|id| match entry_map.get(id.as_str()) {
-            Some(Some(v)) => FeatureState::Value(normalize(*v, lo, hi, transform)),
+            Some(Some(v)) => FeatureState::Value(match quantiles {
+                Some(ranks) => ranks.position(*v),
+                None => normalize(*v, lo, hi, transform),
+            }),
             Some(None) => FeatureState::Available,
             None => FeatureState::Missing,
         })
@@ -359,7 +363,14 @@ where
             Some(plane) => &plane.filtered_ids,
             None => &[],
         };
-        state.feature_state = compute_feature_states(entries, filtered_ids, lo, hi, self.data.color.transform);
+        state.feature_state = compute_feature_states(
+            entries,
+            filtered_ids,
+            lo,
+            hi,
+            self.data.color.transform,
+            self.data.quantiles.as_ref(),
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -514,7 +525,26 @@ where
                 });
 
                 frame.fill(&path, fill);
-                frame.stroke(&path, Stroke::default().with_color(border_color).with_width(0.5));
+                if plane.tiles.is_none() {
+                    frame.stroke(&path, Stroke::default().with_color(border_color).with_width(0.5));
+                }
+            }
+            if plane.tiles.is_some() && progress >= 1.0 {
+                let code = plane.filtered_ids[feat_idx].as_str();
+                let (x, y, right, bottom) = plane.feature_bboxes[feat_idx];
+                let size = (right - x) * 0.84 / code.chars().count().max(1) as f32;
+                if size >= 7. {
+                    frame.fill_text(crate::widget::canvas::Text {
+                        content: code.to_owned(),
+                        position: crate::core::Point::new((x + right) / 2., (y + bottom) / 2.),
+                        color: text_pair.resolve(fill, Some(background)),
+                        font: theme.data_label_text().resolved_font(theme.font()),
+                        size: crate::core::Pixels(size.min(theme.data_label_text().size.map_or(12., |s| s.0))),
+                        align_x: crate::core::text::Alignment::Center,
+                        align_y: crate::core::alignment::Vertical::Center,
+                        ..Default::default()
+                    });
+                }
             }
         }
 
@@ -553,7 +583,7 @@ mod tests {
         let entries = vec![choropleth_entry("CA", 4_500_000.0), choropleth_entry_available("TX")];
         let filtered_ids = vec![id("CA"), id("TX"), id("NM")];
 
-        let states = compute_feature_states(&entries, &filtered_ids, 0.0, 4_500_000.0, Transform::Linear);
+        let states = compute_feature_states(&entries, &filtered_ids, 0.0, 4_500_000.0, Transform::Linear, None);
 
         assert_eq!(states.len(), 3);
         assert!(matches!(states[0], FeatureState::Value(_)), "CA should be Value");
@@ -571,7 +601,7 @@ mod tests {
         let entries = vec![choropleth_entry("CA", f64::NAN), choropleth_entry("TX", f64::INFINITY)];
         let filtered_ids = vec![id("CA"), id("TX")];
 
-        let states = compute_feature_states(&entries, &filtered_ids, 0.0, 1.0, Transform::Linear);
+        let states = compute_feature_states(&entries, &filtered_ids, 0.0, 1.0, Transform::Linear, None);
 
         assert_eq!(states[0], FeatureState::Available);
         assert_eq!(states[1], FeatureState::Available);
@@ -586,7 +616,7 @@ mod tests {
         ];
         let filtered_ids = vec![id("LO"), id("MID"), id("HI")];
 
-        let states = compute_feature_states(&entries, &filtered_ids, 0.0, 100.0, Transform::Linear);
+        let states = compute_feature_states(&entries, &filtered_ids, 0.0, 100.0, Transform::Linear, None);
 
         let unwrap_t = |s: FeatureState| match s {
             FeatureState::Value(t) => t,

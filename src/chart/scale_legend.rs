@@ -232,13 +232,28 @@ impl Legend {
             |format: Option<&crate::scale::Format<f64>>| Label::new(config.value_format_ref().or(format).cloned());
         let plan = match mark {
             Mark::Choropleth(c) => {
-                let (lo, hi) = choropleth::color_domain(c);
-                Plan::Gradient {
-                    ramp: Ramp::Palette {
-                        palette: choropleth::resolved_palette(&c.color),
-                        reverse: c.color.reverse,
-                    },
-                    ticks: ticks::along(lo, hi, c.color.transform, &label(c.color.format.as_ref()), orientation),
+                let ramp = Ramp::Palette {
+                    palette: choropleth::resolved_palette(&c.color),
+                    reverse: c.color.reverse,
+                };
+                let labels = label(c.color.format.as_ref());
+                if let Some(ranks) = &c.quantiles {
+                    Plan::Steps {
+                        ramp,
+                        bins: (0..ranks.ranges.len())
+                            .map(|index| Bin {
+                                unit: f64::from(ranks.unit(index)),
+                                color: None,
+                            })
+                            .collect(),
+                        ticks: ticks::thresholds(&ranks.ranges, &labels),
+                    }
+                } else {
+                    let (lo, hi) = choropleth::color_domain(c);
+                    Plan::Gradient {
+                        ramp,
+                        ticks: ticks::along(lo, hi, c.color.transform, &labels, orientation),
+                    }
                 }
             }
             Mark::Heatmap(h) => {
@@ -304,10 +319,11 @@ impl Legend {
         let title = self.title.as_deref();
         let plot = Rectangle::with_size(plot);
         let strip = strip.map(Rectangle::with_size);
+        let stepped = matches!(self.plan, Plan::Steps { .. });
         match &mut self.plan {
             Plan::Gradient { ticks, .. } | Plan::Steps { ticks, .. } => {
                 let layout = match strip {
-                    Some(strip) => panel_for_strip(&self.config, title, strip),
+                    Some(strip) => panel_for_strip(&self.config, title, strip, stepped),
                     None => panel_for_overlay(&self.config, title, plot),
                 };
                 let nominal = match orientation {
@@ -315,7 +331,7 @@ impl Legend {
                     Orientation::Vertical => ticks::VERTICAL_FIT_LENGTH,
                 };
                 let length = bar_length(&layout, orientation);
-                if length < nominal {
+                if stepped || length < nominal {
                     *ticks = ticks::fit(std::mem::take(ticks), orientation, length);
                 }
             }
@@ -394,7 +410,7 @@ impl Legend {
                     // The scene already gave an inset legend its strip, so
                     // it draws whenever a readable bar fits there.
                     Some(strip) => {
-                        let layout = panel_for_strip(legend, title, strip);
+                        let layout = panel_for_strip(legend, title, strip, matches!(self.plan, Plan::Steps { .. }));
                         if bar_length(&layout, orientation) < MIN_BAR_LENGTH {
                             return None;
                         }
@@ -733,7 +749,7 @@ fn panel_for_overlay(legend: &Config, title: Option<&str>, plot_bounds: Rectangl
 /// Used for [`Placement::Inset`]: the strip has a fixed thickness decided
 /// by [`reservation`], and the bar stretches along the flow axis up to the
 /// configured maximum.
-fn panel_for_strip(legend: &Config, title: Option<&str>, strip: Rectangle) -> PanelLayout {
+fn panel_for_strip(legend: &Config, title: Option<&str>, strip: Rectangle, stepped: bool) -> PanelLayout {
     let orientation = legend.orientation_value();
     let title_line_height = title_height(title);
 
@@ -743,7 +759,8 @@ fn panel_for_strip(legend: &Config, title: Option<&str>, strip: Rectangle) -> Pa
             // maximum so a very wide map doesn't produce an unreadably
             // long gradient.
             let strip_bar_budget = (strip.width - PANEL_PADDING * 2.0).max(0.0);
-            let bar_length = strip_bar_budget.min(HORIZONTAL_BAR_LENGTH);
+            // Leave room for the actual boundaries of each color band.
+            let bar_length = strip_bar_budget.min(if stepped { 480. } else { HORIZONTAL_BAR_LENGTH });
             let panel_w = bar_length + PANEL_PADDING * 2.0;
             let panel_h = strip.height;
             let bar_offset_y = PANEL_PADDING + title_line_height;
@@ -1125,6 +1142,23 @@ mod tests {
             .orientation(Orientation::Vertical);
         let (edge, _) = gradient(&l, None).unwrap();
         assert_eq!(edge, Edge::Right);
+    }
+
+    #[test]
+    fn ranked_maps_keep_value_thresholds_when_selection_changes() {
+        let map = crate::choropleth([("AZ", 43.), ("HI", 12.), ("NY", 57.), ("CA", 11.)])
+            .scale_legend(Config::below().value_format(|v| format!("${v}")))
+            .quantiles(2)
+            .selected(["NY"]);
+        let Plan::Steps { bins, ticks, .. } = plan(map) else {
+            panic!("quantiles request a stepped key");
+        };
+        assert_eq!(bins.iter().map(|b| b.unit).collect::<Vec<_>>(), [0., 1.]);
+        assert_eq!(ticks.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), [
+            "$11", "$12", "$57"
+        ]);
+        let missing: Mark = crate::choropleth([("NY", f64::NAN)]).quantiles(5).into();
+        assert!(missing.scale_legend_config().is_none());
     }
 
     #[test]

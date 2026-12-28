@@ -390,3 +390,29 @@ fn clips_are_recorded_in_the_order_they_are_pushed() {
         "the clipped draft keeps its whole outline under its clip: {last:?}"
     );
 }
+
+#[test]
+fn ranked_tiles_record_feature_codes_and_measured_limits() {
+    use crate::geo::{GeoData, GeoFeature, Tiles};
+    let features = ["RI", "AK", "CA", "HI"]
+        .map(|id| GeoFeature {
+            id: id.into(),
+            name: id.to_owned(),
+            polygons: Vec::new(),
+            properties: Default::default(),
+        })
+        .into();
+    let map = crate::choropleth([("CA", 55.), ("RI", 88.), ("HI", 24.), ("AK", 99.)])
+        .quantiles(2)
+        .selected(["CA", "HI"])
+        .scale_legend(crate::legend::Config::below());
+    let data = crate::data(map)
+        .geo_data(GeoData::new(features))
+        .geo_tiles(Tiles::us_states());
+    let recording = record(&data);
+    let labels: Vec<_> = runs(&recording).into_iter().map(Run::text).collect();
+    for label in ["RI", "AK", "CA", "HI", "24", "55", "99"] {
+        assert!(labels.contains(&label), "{label} absent from {labels:?}");
+    }
+    assert_eq!(recording.unrecorded().count(), 0);
+}

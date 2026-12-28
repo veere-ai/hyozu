@@ -239,6 +239,7 @@ pub struct GeoConfig {
     pub scope: crate::geo::MapScope,
     pub projection: crate::geo::ProjectionKind,
     pub basemap: bool,
+    pub tiles: Option<crate::geo::Tiles>,
 }
 
 impl Default for GeoConfig {
@@ -248,6 +249,7 @@ impl Default for GeoConfig {
             scope: crate::geo::MapScope::World,
             projection: crate::geo::ProjectionKind::default(),
             basemap: true,
+            tiles: None,
         }
     }
 }
@@ -1036,23 +1038,27 @@ where
         // geo-aware mark is in the series list. The plane's bounds are
         // the full plot-area limits-max with origin (0, 0); per-mark
         // renderers translate by `layout_bounds.{x, y}` when drawing.
-        let needs_geo_plane = self.series.iter().any(|s| {
-            matches!(s, Series::Choropleth(_))
-                || matches!(s, Series::Xy(xy) if xy.data.coord_kind == crate::mark::xy::CoordKind::Geo)
+        let coordinates = self.series.iter().any(|s| {
+            matches!(s, Series::Xy(xy) if xy.data.coord_kind == crate::mark::xy::CoordKind::Geo)
                 || matches!(s, Series::Text(t) if t.data.coord_kind == crate::mark::xy::CoordKind::Geo)
         });
-        if needs_geo_plane {
+        if coordinates || self.series.iter().any(|s| matches!(s, Series::Choropleth(_))) {
             let geo_bounds = Rectangle {
                 x: 0.0,
                 y: 0.0,
                 width: size.width,
                 height: size.height,
             };
-            state.geo_plane.get_or_insert_with(geo::Plane::new).ensure(
+            let tiles = geo_config
+                .tiles
+                .as_ref()
+                .filter(|_| !coordinates && !matches!(geo_config.scope, crate::geo::MapScope::Custom(_)));
+            state.geo_plane.get_or_insert_with(geo::Plane::new).ensure_layout(
                 geo_bounds,
                 &geo_config.geo,
                 geo_config.scope,
                 geo_config.projection,
+                tiles,
             );
         } else {
             state.geo_plane = None;

@@ -7,6 +7,10 @@
 #[cfg(feature = "simple-features")]
 pub mod features;
 
+mod tiles;
+
+pub use tiles::Tiles;
+
 use std::collections::HashMap;
 
 // ── Core types ─────────────────────────────────────────────────────

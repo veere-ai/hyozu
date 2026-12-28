@@ -251,9 +251,14 @@ impl Mark {
     pub fn scale_legend_config(&self) -> Option<crate::data::legend::Scale<'_>> {
         use crate::data::legend::{Key, Scale};
         match self {
-            Mark::Choropleth(c) => c
-                .legend_config()
-                .map(|l| Scale::new(l, c.legend_title_value(), Key::Gradient)),
+            Mark::Choropleth(c) => {
+                let key = match &c.quantiles {
+                    Some(ranks) if ranks.ranges.is_empty() => return None,
+                    Some(_) => Key::Steps,
+                    None => Key::Gradient,
+                };
+                c.legend_config().map(|l| Scale::new(l, c.legend_title_value(), key))
+            }
             Mark::Heatmap(h) => h
                 .legend_config()
                 .map(|l| Scale::new(l, h.legend_title_value(), Key::Gradient)),

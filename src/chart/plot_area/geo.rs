@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::core::{Point, Rectangle};
 use crate::feature;
-use crate::geo::{GeoData, MapScope, Projection, ProjectionKind};
+use crate::geo::{GeoData, MapScope, Projection, ProjectionKind, Tiles};
 
 /// Caches the per-frame projection state for geo-aware marks. One
 /// instance lives on [`super::State::geo_plane`] when a geo mark is
@@ -36,6 +36,7 @@ pub struct Plane {
     /// Cached fitted projection used by [`Self::project_point`]. `None`
     /// when [`Self::geo`] is `None`.
     fitted: Option<Projection>,
+    pub(super) tiles: Option<Tiles>,
     prev_size: (f32, f32),
     prev_geo: Option<Arc<GeoData>>,
     prev_scope: MapScope,
@@ -60,6 +61,7 @@ impl Plane {
             filtered_ids: Vec::new(),
             feature_bboxes: Vec::new(),
             fitted: None,
+            tiles: None,
             prev_size: (0.0, 0.0),
             prev_geo: None,
             prev_scope: MapScope::World,
@@ -78,6 +80,17 @@ impl Plane {
         scope: MapScope,
         projection: ProjectionKind,
     ) {
+        self.ensure_layout(bounds, geo, scope, projection, None);
+    }
+
+    pub(super) fn ensure_layout(
+        &mut self,
+        bounds: Rectangle,
+        geo: &Option<Arc<GeoData>>,
+        scope: MapScope,
+        projection: ProjectionKind,
+        tiles: Option<&Tiles>,
+    ) {
         let current_size = (bounds.width, bounds.height);
         let geo_same = match (&self.prev_geo, geo) {
             (Some(prev), Some(cur)) => Arc::ptr_eq(prev, cur),
@@ -85,6 +98,7 @@ impl Plane {
             (Some(_), None) | (None, Some(_)) => false,
         };
         let clean = geo_same
+            && self.tiles.as_ref() == tiles
             && self.prev_size == current_size
             && self.prev_scope == scope
             && self.prev_projection == projection;
@@ -93,6 +107,7 @@ impl Plane {
             return;
         }
 
+        self.tiles = tiles.cloned();
         self.prev_size = current_size;
         self.prev_geo = geo.clone();
         self.prev_scope = scope;
@@ -103,54 +118,62 @@ impl Plane {
         self.scope = scope;
         self.projection = projection;
 
-        match geo {
-            None => {
-                self.projected_polygons.clear();
-                self.filtered_ids.clear();
-                self.feature_bboxes.clear();
-                self.fitted = None;
-            }
-            Some(data) => {
-                let fitted = Projection::new(projection).fit_scope(bounds.width, bounds.height, scope);
-                let filtered = data.filter_by_scope(scope);
+        let Some(data) = geo else {
+            self.projected_polygons.clear();
+            self.filtered_ids.clear();
+            self.feature_bboxes.clear();
+            self.fitted = None;
+            return;
+        };
+        if let Some(grid) = tiles {
+            self.fitted = None;
+            (self.filtered_ids, self.projected_polygons) = grid
+                .layout(data, bounds.size())
+                .map(|(id, cell)| {
+                    let (x, y) = (cell.x, cell.y);
+                    let (right, bottom) = (x + cell.width, y + cell.height);
+                    (id, vec![vec![(x, y), (right, y), (right, bottom), (x, bottom)]])
+                })
+                .unzip();
+        } else {
+            let fitted = Projection::new(projection).fit_scope(bounds.width, bounds.height, scope);
+            let filtered = data.filter_by_scope(scope);
 
-                self.projected_polygons = filtered
-                    .features
-                    .iter()
-                    .map(|feature| {
-                        feature
-                            .polygons
-                            .iter()
-                            .map(|ring| ring.iter().map(|&(lon, lat)| fitted.project(lon, lat)).collect())
-                            .collect()
-                    })
-                    .collect();
+            self.projected_polygons = filtered
+                .features
+                .iter()
+                .map(|feature| {
+                    feature
+                        .polygons
+                        .iter()
+                        .map(|ring| ring.iter().map(|&(lon, lat)| fitted.project(lon, lat)).collect())
+                        .collect()
+                })
+                .collect();
 
-                self.filtered_ids = filtered.features.iter().map(|f| f.id.clone()).collect();
+            self.filtered_ids = filtered.features.iter().map(|f| f.id.clone()).collect();
 
-                self.feature_bboxes = self
-                    .projected_polygons
-                    .iter()
-                    .map(|rings| {
-                        let mut min_x = f32::INFINITY;
-                        let mut min_y = f32::INFINITY;
-                        let mut max_x = f32::NEG_INFINITY;
-                        let mut max_y = f32::NEG_INFINITY;
-                        for ring in rings {
-                            for &(x, y) in ring {
-                                min_x = min_x.min(x);
-                                min_y = min_y.min(y);
-                                max_x = max_x.max(x);
-                                max_y = max_y.max(y);
-                            }
-                        }
-                        (min_x, min_y, max_x, max_y)
-                    })
-                    .collect();
-
-                self.fitted = Some(fitted);
-            }
+            self.fitted = Some(fitted);
         }
+        self.feature_bboxes = self
+            .projected_polygons
+            .iter()
+            .map(|rings| {
+                let mut min_x = f32::INFINITY;
+                let mut min_y = f32::INFINITY;
+                let mut max_x = f32::NEG_INFINITY;
+                let mut max_y = f32::NEG_INFINITY;
+                for ring in rings {
+                    for &(x, y) in ring {
+                        min_x = min_x.min(x);
+                        min_y = min_y.min(y);
+                        max_x = max_x.max(x);
+                        max_y = max_y.max(y);
+                    }
+                }
+                (min_x, min_y, max_x, max_y)
+            })
+            .collect();
     }
 
     /// Returns the projected rings for `feat_idx`, or `None` when the
@@ -290,6 +313,38 @@ mod tests {
                 assert_eq!(plane.filtered_ids.len(), 1);
                 assert_eq!(plane.project_point(-118.24, 34.05), mainland);
             }
+        }
+    }
+
+    #[test]
+    fn tiles_resize_and_hit_by_original_id_then_return_to_geography() {
+        let data = Some(Arc::new(GeoData::new(
+            ["AK", "RI", "CA"]
+                .map(|id| crate::geo::GeoFeature {
+                    id: id.into(),
+                    name: id.to_owned(),
+                    polygons: vec![vec![(-120., 35.), (-119., 35.), (-120., 34.)]],
+                    properties: Default::default(),
+                })
+                .into(),
+        )));
+        let mut plane = Plane::new();
+        let scope = MapScope::UnitedStates;
+        let kind = ProjectionKind::Mercator;
+        for view in [rect(240., 300.), rect(600., 200.)] {
+            plane.ensure_layout(view, &data, scope, kind, Some(&Tiles::us_states()));
+            assert_eq!(plane.filtered_ids.len(), 3);
+            let pitch = (view.width / 11.).min(view.height / 8.);
+            let left = (view.width - 11. * pitch) / 2.;
+            let top = (view.height - 8. * pitch) / 2.;
+            for (id, x, y) in [("AK", 0., 0.), ("RI", 10., 2.), ("CA", 0., 4.)] {
+                let point = Point::new(left + (x + 0.5) * pitch, top + (y + 0.5) * pitch);
+                let index = hit_test(&plane, point).expect("tile");
+                assert_eq!(plane.filtered_ids[index].as_str(), id);
+            }
+            assert_eq!(hit_test(&plane, Point::new(left + pitch, top + pitch / 2.)), None);
+            plane.ensure(view, &data, scope, kind);
+            assert_eq!(plane.projected_polygons[0][0].len(), 3);
         }
     }
 

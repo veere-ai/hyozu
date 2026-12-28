@@ -486,6 +486,7 @@ where
                 scope: data.geo_scope,
                 projection: data.geo_projection,
                 basemap: data.geo_basemap,
+                tiles: data.geo_tiles.clone(),
             },
             zoomed: false,
         }

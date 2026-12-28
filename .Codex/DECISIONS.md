@@ -276,3 +276,34 @@ An inset preserves mainland detail in narrow charts. Hit tests use the same ring
 ### Followups
 
 None.
+
+## D10 — Share geographic targets and observed color bands across tile and polygon maps
+
+**Date** 2026-12-27 · **Context** US income by state · **Status** decided
+
+### Issue
+
+Small states are hard to inspect in a narrow geographic map. The same data also needs a view in which five equally populated income bands are easy to compare, while readers can still inspect original values.
+
+### Investigation
+
+At `421000c`, `src/chart/plot_area/geo.rs:114–160` builds rings, IDs and bounding boxes shared by hover and drawing. `src/chart/plot_area/choropleth.rs:265–290` derives fill positions from raw values. `src/chart/scale_legend.rs:234–243` always requests a gradient for choropleths even though its stepped key already supports equal-width bands.
+
+### Options
+
+| | A — Heatmap | **B — Tile geometry on the shared map plane** | C — Dedicated chart |
+|---|---|---|---|
+| Interaction | Requires mapping row and column back to the feature | **Retains feature names, values, selection and hits** | Rebuild matching and hover |
+| Classification | Grid-specific mapping | **One set of observed bounds for polygons, tiles and key** | Another scale and legend |
+
+### Decision
+
+**Use B.** Allow callers to assign unique IDs to equal squares and offer a US postal grid. Preserve geography for coordinate overlays and custom geographic crops. Rank finite measurements before applying selection, assigning ties to the same band. Show the observed minimum and inclusive upper limits in the original units.
+
+### Why
+
+A feature has the same meaning in either layout. Color bands describe the whole measured series even when a selection mutes the rest. Neither absent entries nor unavailable values affect the limits.
+
+### Followups
+
+None.

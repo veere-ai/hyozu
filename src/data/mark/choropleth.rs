@@ -1,3 +1,7 @@
+mod quantiles;
+
+pub(crate) use quantiles::Quantiles;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -82,6 +86,7 @@ pub struct Choropleth {
     /// formatter. Default is [`ColorScale::default().sqrt()`] to preserve
     /// the historical "square-root normalization" choropleth behavior.
     pub(crate) color: ColorScale<f64>,
+    pub(crate) quantiles: Option<Quantiles>,
     /// Optional title for the color-scale legend.
     pub(crate) legend_title: Option<String>,
     /// Color-scale legend configuration. `None` suppresses the legend
@@ -231,18 +236,7 @@ pub trait IntoChoropleth {
 
 impl<const N: usize> IntoChoropleth for [ChoroplethEntry; N] {
     fn into_choropleth(self) -> Choropleth {
-        Choropleth {
-            entries: self.into(),
-            color: ColorScale::default().sqrt(),
-            legend_title: None,
-            legend: default_legend(),
-            selected: None,
-            land_color: None,
-            available_color: None,
-            missing_color: None,
-            ocean_color: None,
-            hover_style: None,
-        }
+        Vec::from(self).into_choropleth()
     }
 }
 
@@ -253,6 +247,7 @@ impl IntoChoropleth for Vec<ChoroplethEntry> {
         Choropleth {
             entries: self,
             color: ColorScale::default().sqrt(),
+            quantiles: None,
             legend_title: None,
             legend: default_legend(),
             selected: None,
@@ -273,21 +268,7 @@ where
     V: Into<f64>,
 {
     fn into_choropleth(self) -> Choropleth {
-        Choropleth {
-            entries: self
-                .into_iter()
-                .map(|(id, value)| choropleth_entry(id, value))
-                .collect(),
-            color: ColorScale::default().sqrt(),
-            legend_title: None,
-            legend: default_legend(),
-            selected: None,
-            land_color: None,
-            available_color: None,
-            missing_color: None,
-            ocean_color: None,
-            hover_style: None,
-        }
+        Vec::from(self).into_choropleth()
     }
 }
 
@@ -299,27 +280,25 @@ where
     V: Into<f64>,
 {
     fn into_choropleth(self) -> Choropleth {
-        Choropleth {
-            entries: self
-                .into_iter()
-                .map(|(id, value)| choropleth_entry(id, value))
-                .collect(),
-            color: ColorScale::default().sqrt(),
-            legend_title: None,
-            legend: default_legend(),
-            selected: None,
-            land_color: None,
-            available_color: None,
-            missing_color: None,
-            ocean_color: None,
-            hover_style: None,
-        }
+        self.into_iter()
+            .map(|(id, value)| choropleth_entry(id, value))
+            .collect::<Vec<_>>()
+            .into_choropleth()
     }
 }
 
 // ── Builder methods ──────────────────────────────────────────────
 
 impl Choropleth {
+    /// Color by rank in up to `count` bands of roughly equal population.
+    /// Equal values stay together. Missing values do not participate.
+    /// This replaces continuous normalization, leaving the original numbers
+    /// available to hover, selection and legend labels. Zero resets the scale.
+    pub fn quantiles(mut self, count: u8) -> Self {
+        self.quantiles = (count > 0).then(|| Quantiles::of(&self.entries, count));
+        self
+    }
+
     /// Sets a named or custom color scheme.
     ///
     /// Use `-scheme` to reverse: `.scheme(-palette::Scheme::GreenRed)`.

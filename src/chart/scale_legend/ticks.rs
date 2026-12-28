@@ -108,6 +108,21 @@ pub(crate) fn along(lo: f64, hi: f64, transform: Transform, label: &Label, orien
     fit(label.ticks(marks), orientation, nominal(orientation))
 }
 
+/// Observed minimum and inclusive upper limits. Leave thinning until
+/// layout so a wide strip can label every band, even with currency units.
+pub(super) fn thresholds(ranges: &[(f64, f64)], label: &Label) -> Vec<Tick> {
+    let Some(&(low, _)) = ranges.first() else {
+        return Vec::new();
+    };
+    let mut marks = vec![(0., low)];
+    for (i, &(_, high)) in ranges.iter().enumerate() {
+        if high > low {
+            marks.push(((i + 1) as f32 / ranges.len() as f32, high));
+        }
+    }
+    label.ticks(marks)
+}
+
 /// Ticks at a banded field's bin edges, evenly spaced: edge `i` of `n`
 /// bins sits at `i / n`, so every band gets the same share of the key.
 pub(crate) fn edges(edges: &[f64], label: &Label, orientation: Orientation) -> Vec<Tick> {

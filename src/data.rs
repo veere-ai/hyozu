@@ -113,6 +113,7 @@ pub struct Data {
     /// Whether the geographic basemap (land polygons under bubbles) draws.
     /// Default `true`. Has no effect when no geo-aware mark is present.
     pub(crate) geo_basemap: bool,
+    pub(crate) geo_tiles: Option<crate::geo::Tiles>,
 }
 
 impl Default for Data {
@@ -138,6 +139,7 @@ impl Default for Data {
             geo_scope: crate::geo::MapScope::World,
             geo_projection: crate::geo::ProjectionKind::Mercator,
             geo_basemap: true,
+            geo_tiles: None,
         }
     }
 }
@@ -561,6 +563,15 @@ impl Data {
     /// to pixels.
     pub fn geo_projection(mut self, projection: crate::geo::ProjectionKind) -> Self {
         self.geo_projection = projection;
+        self
+    }
+
+    /// Lay out choropleths as labeled squares in a geographic grid.
+    /// Use [`crate::geo::Tiles::us_states`] for a US state atlas keyed by
+    /// postal code. A custom geographic crop or a longitude/latitude layer
+    /// keeps the original projection so overlays stay aligned.
+    pub fn geo_tiles(mut self, tiles: crate::geo::Tiles) -> Self {
+        self.geo_tiles = Some(tiles);
         self
     }
 
