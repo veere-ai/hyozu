@@ -203,6 +203,7 @@ pub fn bubble_map(points: impl IntoIterator<Item = MapPoint>) -> Xy {
     // is the direct path. Field defaults mirror `mark::xy::xy(...)`.
     Xy {
         points: datums,
+        strip: None,
         color: None,
         marker: marker::Marker::default(),
         label: None,

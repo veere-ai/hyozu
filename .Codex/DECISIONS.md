@@ -687,3 +687,35 @@ This keeps quartile interpolation in one place and preserves the distinct endpoi
 ### Followups
 
 Revisit if precomputed entries need an explicit author-supplied count.
+
+## D23 — Separate strip observations at layout time
+
+**Date** 2026-12-28 · **Context** Categorical scatter · **Status** decided
+
+### Issue
+
+Repeated or nearby observations overlap when plotted at a category's center. A reader should be able to identify each point and recover its category and measured value.
+
+### Investigation
+
+At `e8a43b5`, `src/stats/fit.rs:108` applies seeded jitter to coordinates and skips incomplete pairs. Scatter painting and hit testing already share projected marker centers in `src/chart/plot_area/xy.rs:228`. The distribution axis in `src/data/axis.rs:275` retains category positions even when an entry has no observations.
+
+### Options
+
+| | A — Jitter data coordinates | **B — Offset projected XY markers** | C — Add a new mark |
+|---|---|---|---|
+| Accuracy | Alters coordinates before scaling | **Leaves both data coordinates intact** | Needs separate projection |
+| Overlap | Moves isolated points too | **Uses actual marker sizes at the current width** | Requires its own layout |
+| Interaction | Filtered indices can shift | **Reuses existing marker targets** | Requires separate targeting |
+
+### Decision
+
+**Use B.** Opt into named categories with `Xy::strip`. Group overlapping vertical spans within each category, including across series. Place their centers in horizontal lanes, preserving source order for ties. Keep the original point indices for keyboard, pointer and annotation targets.
+
+### Why
+
+The measured value remains on its exact scale. Blank rows retain their slots and disconnected observations stay centered. At very high density the available category width limits the separation, so markers can still partially overlap.
+
+### Followups
+
+Revisit packing if variable marker sizes routinely crowd a category.

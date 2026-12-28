@@ -820,8 +820,12 @@ where
                         }
                     }
                     crate::Mark::Xy(xy) => {
-                        for point in &xy.points {
-                            values.insert(OrderedFloat(point.x));
+                        if let Some(names) = xy.strip_categories() {
+                            values.extend((0..names.len()).map(|i| OrderedFloat(i as f64)));
+                        } else {
+                            for point in &xy.points {
+                                values.insert(OrderedFloat(point.x));
+                            }
                         }
                     }
                     crate::Mark::Heatmap(hm) => {
@@ -1166,7 +1170,7 @@ where
                     }
                 }
                 crate::Mark::Xy(xy) => {
-                    for point in &xy.points {
+                    for point in xy.extent() {
                         let val = if is_x_axis { point.x } else { point.y };
                         extent.include(val);
                     }

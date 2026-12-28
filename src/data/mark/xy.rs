@@ -31,6 +31,7 @@ pub enum CoordKind {
 #[derive(Debug, Clone)]
 pub struct Xy {
     pub(crate) points: Vec<Datum>,
+    pub(super) strip: Option<Vec<String>>,
     pub(crate) color: Option<Color>,
     pub(crate) marker: marker::Marker,
     /// Visible Cartesian y-value labels, independent of geographic tooltip text.
@@ -92,6 +93,7 @@ pub struct Xy {
 pub fn xy(data: impl IntoDatums) -> Xy {
     Xy {
         points: data.into_datums(),
+        strip: None,
         color: None,
         marker: marker::Marker::default(),
         label: None,
@@ -110,6 +112,54 @@ pub fn xy(data: impl IntoDatums) -> Xy {
 }
 
 impl Xy {
+    /// Plot observations in named strips. Each x is a zero-based category
+    /// index. Close observations spread sideways at layout time, leaving the
+    /// original y values and point indices intact. Use the same category
+    /// list on every strip series sharing an axis.
+    ///
+    /// ```
+    /// let samples = hyozu::xy([(0., 3.), (0., 3.), (1., 5.)]).strip(["East", "West"]);
+    /// ```
+    pub fn strip(mut self, categories: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.strip = Some(categories.into_iter().map(Into::into).collect());
+        self.coord_kind = CoordKind::Cartesian;
+        self
+    }
+
+    /// Names in category order for a strip plot.
+    pub fn strip_categories(&self) -> Option<&[String]> {
+        self.strip.as_deref()
+    }
+
+    pub(crate) fn horizontal_axis(&self) -> Axis {
+        match self.strip_categories() {
+            Some(names) => Axis::groups(Orientation::Bottom, names.iter().map(|name| Some(name.as_str()))),
+            None => Self::x_axis(),
+        }
+    }
+
+    /// Out-of-range indices leave a gap at their source row.
+    pub(crate) fn observations(&self) -> impl Iterator<Item = Datum> {
+        let categories = self.strip_categories();
+        self.points.iter().copied().map(move |point| {
+            if categories.is_some_and(|names| point.x.fract() != 0. || point.x < 0. || point.x >= names.len() as f64) {
+                Datum::new(f64::NAN, f64::NAN)
+            } else {
+                point
+            }
+        })
+    }
+
+    /// Include empty edge categories in x bounds without adding observations.
+    pub(crate) fn extent(&self) -> impl Iterator<Item = Datum> {
+        let edges = self.strip_categories().and_then(|names| names.len().checked_sub(1));
+        self.observations().chain(
+            edges
+                .into_iter()
+                .flat_map(|last| [Datum::new(0., f64::NAN), Datum::new(last as f64, f64::NAN)]),
+        )
+    }
+
     /// Shade circular points as spheres. Data coordinates and encoded diameter
     /// use the same scales as a flat bubble chart.
     pub fn spherical(mut self, enabled: bool) -> Self {
@@ -222,6 +272,7 @@ impl Xy {
     ///
     /// Pairs with [`Xy::size_by`] for bubble-sized geographic scatter.
     pub fn on_geo(mut self) -> Self {
+        self.strip = None;
         self.coord_kind = CoordKind::Geo;
         self
     }

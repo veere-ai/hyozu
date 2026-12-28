@@ -161,7 +161,7 @@ fn axes_for_mark(mark: &Mark) -> (Option<Axis>, Option<Axis>) {
         Mark::Diagram(_) => (None, None),
         Mark::Treemap(_) => (Treemap::x_axis(), Treemap::y_axis()),
         Mark::Waterfall(_) => (Some(Waterfall::x_axis()), Some(Waterfall::y_axis())),
-        Mark::Xy(_) => (Some(Xy::x_axis()), Some(Xy::y_axis())),
+        Mark::Xy(xy) => (Some(xy.horizontal_axis()), Some(Xy::y_axis())),
         Mark::Violin(v) => (Some(v.x_axis()), Some(v.y_axis())),
         Mark::Rule(_) => (Rule::x_axis(), Rule::y_axis()),
         Mark::Band(_) => (mark::band::Band::x_axis(), mark::band::Band::y_axis()),

@@ -280,7 +280,7 @@ impl Area {
                     }
                 }
                 Mark::Xy(xy) => {
-                    for point in &xy.points {
+                    for point in xy.extent() {
                         x_min = x_min.min(point.x);
                         x_max = x_max.max(point.x);
                         y_min = y_min.min(point.y);

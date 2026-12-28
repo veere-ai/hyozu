@@ -21,6 +21,7 @@ pub mod pie;
 mod placement;
 pub mod rule;
 pub mod sector;
+mod strip;
 pub mod text;
 pub mod tick;
 pub mod treemap;
@@ -752,7 +753,7 @@ where
                     }
                 }
                 Series::Xy(xy) => {
-                    for point in &xy.data.points {
+                    for point in xy.data.extent() {
                         x_min = x_min.min(point.x);
                         x_max = x_max.max(point.x);
                         y_min = y_min.min(point.y);
@@ -1086,8 +1087,8 @@ where
         // `state.domain` and `state.secondary_domain` reacquire the mutable
         // borrow once this scope ends.
         let geo_plane_ref: Option<&geo::Plane> = state.geo_plane.as_ref();
-        for (i, series) in self.series.iter().enumerate() {
-            let series_tree = &mut tree.children[i];
+        let mut strips = strip::Layout::default();
+        for (i, (series, series_tree)) in self.series.iter().zip(&mut tree.children).enumerate() {
             let use_domain = domains.for_side(self.axis_side[i]);
             match series {
                 Series::Area(a) => {
@@ -1123,7 +1124,9 @@ where
                     wf.project(series_tree.state.downcast_mut(), use_domain, plot_rect, design);
                 }
                 Series::Xy(xy) => {
-                    xy.project(series_tree.state.downcast_mut(), use_domain, plot_rect, geo_plane_ref);
+                    let state = series_tree.state.downcast_mut();
+                    xy.project(state, use_domain, plot_rect, geo_plane_ref);
+                    strips.collect(xy.data, state, use_domain, plot_rect);
                 }
                 Series::Rule(rule) => {
                     rule.project(series_tree, renderer, use_domain, plot_rect, design);
@@ -1166,6 +1169,8 @@ where
                 Series::Annotation(a) => a.layout(series_tree, renderer, design),
             }
         }
+
+        strips.place();
 
         // Store the domains for draw(); cache the shared inset data-mapping
         // rect for the no-Layout hover path.

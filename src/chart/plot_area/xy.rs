@@ -178,7 +178,11 @@ where
         geo_plane: Option<&geo::Plane>,
     ) {
         self.shape_labels(tree, renderer, None);
-        self.project(tree.state.downcast_mut(), domain, rect, geo_plane);
+        let state = tree.state.downcast_mut();
+        self.project(state, domain, rect, geo_plane);
+        let mut strips = super::strip::Layout::default();
+        strips.collect(self.data, state, domain, rect);
+        strips.place();
         if self.data.data_label().is_some() {
             let bounds = Rectangle::with_size(limits.bounds());
             let mut field = Field::new(rect, bounds, vec![bounds], &[]);
@@ -189,7 +193,7 @@ where
 
     pub(super) fn project(&self, state: &mut State, domain: &Domain, rect: Rectangle, geo_plane: Option<&geo::Plane>) {
         state.pixel_points = match self.data.coord_kind {
-            CoordKind::Cartesian => self.data.points.iter().map(|p| to_pixel(domain, rect, *p)).collect(),
+            CoordKind::Cartesian => self.data.observations().map(|p| to_pixel(domain, rect, p)).collect(),
             CoordKind::Geo => match geo_plane {
                 Some(plane) => self
                     .data

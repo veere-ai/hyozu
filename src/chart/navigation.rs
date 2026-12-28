@@ -38,7 +38,14 @@ where
             }
             plot_area::Series::Xy(mark) if mark.data.coord_kind != CoordKind::Geo => {
                 let state = child.state.downcast_ref::<xy::State>();
-                append(&mark.data.points, &state.pixel_points);
+                if mark.data.strip_categories().is_some() {
+                    if !mark.data.name().is_some_and(|name| hidden.contains(name)) {
+                        let bounds = tree.state.downcast_ref::<plot_area::State>().content_rect.expand(0.01);
+                        discrete.extend(state.pixel_points.iter().copied().filter(|p| bounds.contains(*p)));
+                    }
+                } else {
+                    append(&mark.data.points, &state.pixel_points);
+                }
             }
             plot_area::Series::Bars(mark) => {
                 let state = child.state.downcast_ref::<bars::State<Renderer::Paragraph>>();

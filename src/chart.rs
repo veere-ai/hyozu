@@ -626,15 +626,30 @@ where
                 continue;
             }
             let s = child.state.downcast_ref::<plot_area::xy::State>();
-            for pt in &s.pixel_points {
+            let strip = match &plot_area.series[mark_idx] {
+                plot_area::Series::Xy(mark) if mark.data.strip_categories().is_some() => Some(mark.data),
+                _ => None,
+            };
+            for (index, pt) in s.pixel_points.iter().enumerate() {
                 if !pt.x.is_finite() || !pt.y.is_finite() {
                     continue;
+                }
+                // Keyboard focus visits each strip observation, even when
+                // multiple points share a category or occupy the same lane.
+                let category = strip.and_then(|mark| mark.points.get(index)).map(|p| p.x);
+                if let Some(data_x) = category
+                    && *pt == local
+                {
+                    return Some(hover::Geometry::Cartesian {
+                        data_x,
+                        entries: vec![(mark_idx, 0, index)],
+                    });
                 }
                 let d = (pt.x - cursor_primary).abs();
                 if d < best_dist {
                     best_dist = d;
                     best_primary = pt.x;
-                    best_category = None;
+                    best_category = category;
                 }
             }
         } else if child.tag == bars_tag {
@@ -3774,9 +3789,6 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
     let seed = design.seed();
     let text_color = design.text_color().resolve(background, text_pair, &seed, None);
 
-    // Compute the tracking pixel x from data_x
-    let tracking_pixel_x = plot_area::to_pixel(domain, content_rect, crate::data::Datum::x(data_x)).x;
-
     let entries = cartesian_rows(
         design,
         scene,
@@ -3790,6 +3802,23 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
     if entries.is_empty() {
         return;
     }
+
+    let first = &entries[0];
+    let strip = scene
+        .plot_area()
+        .series
+        .get(first.tooltip.mark_index)
+        .and_then(|series| {
+            let plot_area::Series::Xy(mark) = series else {
+                return None;
+            };
+            mark.data.strip_categories()?.get(first.tooltip.x as usize)
+        });
+    let tracking_pixel_x = if strip.is_some() {
+        first.anchor.x
+    } else {
+        plot_area::to_pixel(domain, content_rect, crate::data::Datum::x(data_x)).x
+    };
 
     // Canvas geometry and renderer quads are bucketed separately inside
     // a layer. Keep focus chrome and the tooltip box in distinct layers
@@ -3811,7 +3840,7 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
         plot_bounds.x + tracking_pixel_x - content_rect.x
     };
     let anchor_y = plot_bounds.y + mean_y - content_rect.y;
-    let draw_tracking_line = tooltip_config.tracking_line && has_continuous && !has_discrete;
+    let draw_tracking_line = tooltip_config.tracking_line && has_continuous && !has_discrete && strip.is_none();
     if draw_tracking_line || tooltip_config.markers {
         renderer.with_layer(*viewport, |renderer| {
             // --- Draw tracking line and markers via canvas Frame ---
@@ -3867,6 +3896,21 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
     }
 
     if draw_box {
+        let named;
+        let tooltip_config = if let Some(category) = strip
+            && tooltip_config.format_is_default()
+        {
+            let category = category.clone();
+            named = tooltip_config
+                .clone()
+                .format(move |entry| match entry.series_name.as_deref() {
+                    Some(name) if name != category => format!("{category} · {name}: {}", entry.y),
+                    _ => format!("{category}: {}", entry.y),
+                });
+            &named
+        } else {
+            tooltip_config
+        };
         // Flip the box inward only when it would run past the plot's right
         // edge, so a bar tip with room to its right keeps the tooltip outside.
         let right_limit_x = plot_bounds.x + content_rect.width;
@@ -4810,6 +4854,76 @@ mod tests {
                     })),
                 "waterfall entry {index}"
             );
+        }
+    }
+
+    #[test]
+    fn strip_hits_keep_the_original_observations_and_named_categories() {
+        use crate::core::Theme;
+        use crate::core::renderer::{Headless, Settings};
+        use iced::futures::executor;
+
+        let labels = ["North", "South", "East"];
+        let data = crate::Data::from(vec![
+            crate::xy([(0., 2.), (0., f64::NAN), (0., 2.), (0., 8.), (1., 2.)])
+                .strip(labels)
+                .into(),
+            crate::xy([(0., 2.01)]).strip(labels).into(),
+        ])
+        .animate(false);
+        let mut chart = chart::<(), Theme, Renderer>(&data).width(500).height(280);
+        let mut tree = Tree::new(&chart);
+        chart.diff(&mut tree);
+        let renderer =
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
+        chart.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(500., 280.)),
+        );
+        let plot = chart.scene.plot_area();
+        let tree = &tree.children[0].children[6];
+        let state = tree.state.downcast_ref::<plot_area::State>();
+        let domain = state.domain.as_ref().expect("strip domain");
+        let rect = state.content_rect;
+        assert_eq!((domain.x.min, domain.x.max), (-0.5, 2.5));
+        assert_eq!(chart.scene.category_label(0.), "North");
+        assert_eq!(chart.scene.category_label(2.), "East");
+        let points = |i: usize| {
+            &tree.children[i]
+                .state
+                .downcast_ref::<plot_area::xy::State>()
+                .pixel_points
+        };
+        let first = points(0);
+        assert!(!first[1].y.is_finite());
+        assert_ne!(first[0].x, first[2].x);
+        assert_ne!(points(1)[0].x, first[0].x);
+        assert_ne!(points(1)[0].x, first[2].x);
+        let hidden = HashSet::new();
+        let targets = navigation::targets(plot, tree, &hidden);
+        assert_eq!(targets.len(), 5);
+        for (mark, index) in [(0, 0), (0, 2), (0, 3), (0, 4), (1, 0)] {
+            let crate::Mark::Xy(series) = &data.marks()[mark] else {
+                panic!("strip")
+            };
+            let datum = series.points()[index];
+            let raw = plot_area::to_pixel(domain, rect, datum);
+            let center = points(mark)[index];
+            assert_eq!(center.y, raw.y);
+            if index >= 3 {
+                assert_eq!(center.x, raw.x);
+            }
+            assert!(targets.contains(&center));
+            let pointer = point::pick(center, tree, plot, &hidden).expect("dot").hover(plot, true);
+            let keyboard = find_nearest_cartesian_hover(center, tree, plot, domain, rect, true).expect("focus");
+            for hit in [pointer, keyboard] {
+                let hover::Geometry::Cartesian { data_x, entries } = hit else {
+                    panic!("xy")
+                };
+                assert_eq!(data_x, datum.x);
+                assert_eq!(entries, [(mark, 0, index)]);
+            }
         }
     }
 
