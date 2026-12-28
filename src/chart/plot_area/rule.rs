@@ -304,10 +304,18 @@ fn segment(orientation: RuleOrientation, position: f32, rect: Rectangle) -> Opti
 /// Slide the caption along the stroke before trying its opposite side.
 /// Only use intact pieces of a broken axis, in order from the default end.
 fn caption(field: &Field, orientation: RuleOrientation, position: f32, width: f32, size: Size) -> Option<Rectangle> {
-    let gap = 4_f32.max(width / 2. + 1.);
+    // Search both sides with the usual padding first. A second rule can
+    // leave room for the measured caption but not all four pixels of air.
+    let clearance = width / 2. + 1.;
+    let preferred = 4_f32.max(clearance);
+    let compact = (clearance < preferred).then_some(clearance);
     let horizontal = orientation == RuleOrientation::Horizontal;
     let mut fallback = None;
-    for opposite in [false, true] {
+    for (gap, opposite) in [preferred]
+        .into_iter()
+        .chain(compact)
+        .flat_map(|gap| [(gap, false), (gap, true)])
+    {
         for i in 0..field.clips.len() {
             let clip = field.clips[if horizontal { field.clips.len() - 1 - i } else { i }];
             let Some(data) = field.data.intersection(&clip) else {
@@ -361,6 +369,25 @@ fn caption(field: &Field, orientation: RuleOrientation, position: f32, width: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_parallel_rules_leave_the_caption_clear_of_both_strokes() {
+        let data = Rectangle::with_size(Size::new(316., 186.));
+        let mut field = Field::new(data, data, vec![data], &[]);
+        let horizontal = RuleOrientation::Horizontal;
+        let size = Size::new(61., 11. * 1.375);
+        // A series blocks the upper side. The lower side has less
+        // than the usual caption padding before the zero reference.
+        for (y, width) in [(50., 2.), (56., 1.5), (74.6, 1.)] {
+            let (start, end) = segment(horizontal, y, data).expect("visible stroke");
+            field.stroke(start, end, width);
+        }
+        let label = caption(&field, horizontal, 56., 1.5, size).expect("fits between rules");
+        assert!(label.y >= 56. + 0.75 + 1.);
+        assert!(label.y + label.height < 74.6 - 0.5);
+        assert!(field.available(label, data));
+        assert!(caption(&field, horizontal, 56., 1.5, Size::new(61., 18.)).is_none());
+    }
 
     #[test]
     fn crossing_rules_and_competing_captions_share_the_clear_side() {
