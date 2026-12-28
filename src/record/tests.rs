@@ -109,6 +109,30 @@ fn recorded_label_bounds_follow_the_placed_values_only() {
 }
 
 #[test]
+fn waterfall_width_sets_the_step_edges_and_connector_span() {
+    use crate::waterfall::{self, EntryKind};
+
+    let steps = waterfall::waterfall([
+        waterfall::entry(3, EntryKind::Total).color(MARKS[0]),
+        waterfall::entry(2, EntryKind::Increase).color(MARKS[1]),
+    ]);
+    for (bridge, fraction) in [(steps.clone(), 0.75), (steps.with_size(0.55), 0.55)] {
+        let recording = record(&crate::data(bridge).animate(false).y_axis_bounds(0., 6.));
+        let bars = marks(&recording);
+        let [(_, left), (_, right)] = bars.as_slice() else {
+            panic!("expected two waterfall steps");
+        };
+        let band = right.center_x() - left.center_x();
+        assert!((left.width - band * fraction).abs() < 0.01);
+        assert!(recording.primitives().iter().any(|primitive| {
+            let Primitive::Path(path) = primitive else { return false };
+            matches!(path.segments(), [Segment::Move(a), Segment::Line(b)]
+                if a.y == b.y && (a.x - left.x - left.width).abs() < 0.01 && (b.x - right.x).abs() < 0.01)
+        }));
+    }
+}
+
+#[test]
 fn compact_waterfall_labels_clear_the_high_and_low_bars() {
     use crate::waterfall::{self, EntryKind};
 

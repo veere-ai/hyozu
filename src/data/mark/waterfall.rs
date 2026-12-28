@@ -1,5 +1,6 @@
 use crate::color::Color;
 use crate::data::axis::{self, Axis, Kind, Orientation, Placement};
+use crate::mark::bar;
 
 pub mod label;
 
@@ -72,6 +73,7 @@ impl Entry {
 #[derive(Debug, Clone)]
 pub struct Waterfall {
     pub(crate) entries: Vec<Entry>,
+    size: bar::Size,
     /// Whether to draw connector lines between bars
     pub(crate) connector: bool,
     /// Chart-wide data label configuration.
@@ -104,11 +106,7 @@ pub trait IntoWaterfall {
 // From array of entries
 impl<const N: usize> IntoWaterfall for [Entry; N] {
     fn into_waterfall(self) -> Waterfall {
-        Waterfall {
-            entries: self.into(),
-            connector: true,
-            label: None,
-        }
+        Vec::from(self).into_waterfall()
     }
 }
 
@@ -117,6 +115,7 @@ impl IntoWaterfall for Vec<Entry> {
     fn into_waterfall(self) -> Waterfall {
         Waterfall {
             entries: self,
+            size: bar::Size::default(),
             connector: true,
             label: None,
         }
@@ -124,6 +123,18 @@ impl IntoWaterfall for Vec<Entry> {
 }
 
 impl Waterfall {
+    /// Sets the fraction of each category band occupied by its step.
+    /// Defaults to 0.75 and clamps to 0.1 through 1.0, as for bars.
+    pub fn with_size(mut self, size: impl Into<bar::Size>) -> Self {
+        self.size = size.into();
+        self
+    }
+
+    /// Returns the fraction of the category band occupied by each step.
+    pub fn size(&self) -> f32 {
+        self.size.get()
+    }
+
     /// Sets whether to draw connector lines between bars.
     pub fn connector(mut self, show: bool) -> Self {
         self.connector = show;

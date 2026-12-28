@@ -182,7 +182,7 @@ where
         let num_entries = self.data.entries.len();
         let total_width = rect.width;
         let bin_width = total_width / num_entries as f32;
-        let bar_width = bin_width * 0.75;
+        let bar_width = bin_width * self.data.size();
 
         let mut running_total: f64 = 0.0;
         state.rects.clear();
