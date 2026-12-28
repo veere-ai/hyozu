@@ -804,6 +804,46 @@ fn clips_are_recorded_in_the_order_they_are_pushed() {
 }
 
 #[test]
+fn a_backdrop_joins_date_line_parts_in_one_unstroked_path() {
+    use crate::geo::{GeoBounds, GeoData, GeoFeature, MapScope, ProjectionKind};
+    let coast = GeoData::new(vec![GeoFeature {
+        id: "land".into(),
+        name: String::new(),
+        polygons: vec![vec![(178., -17.), (180., -17.), (180., -16.), (178., -16.)], vec![
+            (-180., -17.),
+            (-179., -17.),
+            (-179., -16.),
+            (-180., -16.),
+        ]],
+        properties: Default::default(),
+    }]);
+    let map = crate::choropleth([crate::choropleth_entry_available("land")])
+        .available_color(MARKS[0])
+        .scale_legend(None)
+        .backdrop();
+    let scope = MapScope::Custom(GeoBounds::new(165., -22., 190., -10.));
+    let rendered = record(&crate::data(map).geo(coast, scope, ProjectionKind::NaturalEarth));
+    let mut paths = rendered.primitives().iter().filter_map(|p| match p {
+        Primitive::Path(path)
+            if matches!(path.paint(), Paint::Fill(fill)
+            if fill.style() == &Style::Solid(MARKS[0]) && fill.rule() == canvas::fill::Rule::EvenOdd) =>
+        {
+            Some(path)
+        }
+        _ => None,
+    });
+    let land = paths.next().expect("one land feature");
+    assert!(paths.next().is_none());
+    assert_eq!(
+        land.segments().iter().filter(|s| matches!(s, Segment::Close)).count(),
+        2
+    );
+    assert!(land.bounds().width < 65.);
+    assert!(!rendered.primitives().iter().any(|p| matches!(p, Primitive::Path(path)
+        if matches!(path.paint(), Paint::Stroke(_)) && path.bounds().intersects(&land.bounds()))));
+}
+
+#[test]
 fn ranked_tiles_record_feature_codes_and_measured_limits() {
     use crate::geo::{GeoData, GeoFeature, Tiles};
     let features = ["RI", "AK", "CA", "HI"]

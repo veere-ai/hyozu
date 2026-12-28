@@ -1287,7 +1287,8 @@ where
         let plot_area::Series::Choropleth(c) = series else {
             continue;
         };
-        if let Some(feature_idx) = plot_area::geo::hit_test(geo_plane, local)
+        if !c.data.backdrop
+            && let Some(feature_idx) = plot_area::geo::hit_test(geo_plane, local)
             && let Some(feature_id) = geo_plane.filtered_ids.get(feature_idx)
             && choropleth_feature_has_hover_value(c.data, feature_id)
         {
@@ -2553,6 +2554,9 @@ where
                                 }
                             }
                         } else if mark_tree.tag == choropleth_tag
+                            && let Some(plot_area::Series::Choropleth(map)) =
+                                self.scene.plot_area().series.get(mark_idx)
+                            && !map.data.backdrop
                             && let Some(geo_plane) = plot_area_state.geo_plane.as_ref()
                         {
                             // Bbox pre-filter then ray-cast point-in-polygon.

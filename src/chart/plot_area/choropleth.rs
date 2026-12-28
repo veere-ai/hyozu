@@ -43,6 +43,9 @@ pub struct State {
     /// Per-filtered-feature display state, in
     /// `geo::Plane::filtered_ids` order.
     pub feature_state: Vec<FeatureState>,
+    /// One compound path per feature for decorative maps. Build at layout
+    /// so hovering a point never retraces the coast.
+    silhouettes: Vec<Path>,
     /// The color domain from [`color_domain`]. Cached so `draw` doesn't
     /// need to re-walk entries.
     pub value_range: (f64, f64),
@@ -318,6 +321,7 @@ where
             tag: tree::Tag::of::<State>(),
             state: tree::State::new(State {
                 feature_state: Vec::new(),
+                silhouettes: Vec::new(),
                 value_range: (0.0, 1.0),
                 fill_colors: RefCell::new(Vec::new()),
                 previous_fill_colors: Vec::new(),
@@ -363,6 +367,14 @@ where
             Some(plane) => &plane.filtered_ids,
             None => &[],
         };
+        state.silhouettes.clear();
+        if self.data.backdrop
+            && let Some(plane) = geo_plane
+        {
+            state
+                .silhouettes
+                .extend(plane.projected_polygons.iter().map(|rings| contour(rings)));
+        }
         state.feature_state = compute_feature_states(
             entries,
             filtered_ids,
@@ -512,20 +524,17 @@ where
                 }
             };
 
+            if let Some(path) = state.silhouettes.get(feat_idx) {
+                let mut paint = crate::widget::canvas::Fill::from(fill);
+                paint.rule = crate::widget::canvas::fill::Rule::EvenOdd;
+                frame.fill(path, paint);
+                continue;
+            }
             for ring in feature_rings {
                 if ring.len() < 3 {
                     continue;
                 }
-
-                let path = Path::new(|builder| {
-                    let (x, y) = ring[0];
-                    builder.move_to(crate::core::Point::new(x, y));
-                    for &(x, y) in &ring[1..] {
-                        builder.line_to(crate::core::Point::new(x, y));
-                    }
-                    builder.close();
-                });
-
+                let path = contour(std::slice::from_ref(ring));
                 frame.fill(&path, fill);
                 if plane.tiles.is_none() {
                     frame.stroke(&path, Stroke::default().with_color(border_color).with_width(0.5));
@@ -562,6 +571,19 @@ where
             renderer.draw_geometry(frame.into_geometry());
         });
     }
+}
+
+fn contour(rings: &[Vec<(f32, f32)>]) -> Path {
+    Path::new(|builder| {
+        for ring in rings.iter().filter(|ring| ring.len() >= 3) {
+            let (x, y) = ring[0];
+            builder.move_to(crate::core::Point::new(x, y));
+            for &(x, y) in &ring[1..] {
+                builder.line_to(crate::core::Point::new(x, y));
+            }
+            builder.close();
+        }
+    })
 }
 
 #[cfg(test)]

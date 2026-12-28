@@ -99,6 +99,8 @@ pub struct Choropleth {
     /// while remaining clickable. When `None`, every value-bearing
     /// feature renders at full saturation (no selection mode).
     pub(crate) selected: Option<HashSet<feature::Id>>,
+    /// Decorative geometry has no political outlines or region interaction.
+    pub(crate) backdrop: bool,
     /// Optional override for decorative land features with no entry in
     /// the data. When `None`, the renderer derives a muted neutral from
     /// the chart background.
@@ -186,6 +188,7 @@ impl std::fmt::Debug for Choropleth {
             .field("legend_title", &self.legend_title)
             .field("legend", &self.legend)
             .field("selected", &self.selected)
+            .field("backdrop", &self.backdrop)
             .field("land_color", &self.land_color)
             .field("available_color", &self.available_color)
             .field("missing_color", &self.missing_color)
@@ -251,6 +254,7 @@ impl IntoChoropleth for Vec<ChoroplethEntry> {
             legend_title: None,
             legend: default_legend(),
             selected: None,
+            backdrop: false,
             land_color: None,
             available_color: None,
             missing_color: None,
@@ -404,6 +408,14 @@ impl Choropleth {
     /// Returns the active selection set, if any.
     pub fn selected_ids(&self) -> Option<&HashSet<feature::Id>> {
         self.selected.as_ref()
+    }
+
+    /// Paint a decorative backdrop for geographic marks. Fill each feature
+    /// as a single unstroked path, preserving holes and joins between parts.
+    /// Regions do not receive hover or click actions. Point marks keep theirs.
+    pub fn backdrop(mut self) -> Self {
+        self.backdrop = true;
+        self
     }
 
     /// Sets the fill color used for decorative land features that do
