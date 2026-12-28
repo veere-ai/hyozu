@@ -1,5 +1,6 @@
 use super::{Domain, Insets, to_pixel};
 use crate::animation;
+use crate::chart::labels;
 use crate::core::layout::Limits;
 use crate::core::text::{self, paragraph};
 use crate::core::widget::{Tree, tree};
@@ -911,14 +912,7 @@ where
 
         // Single frame for all bar series
         let mut bar_frame = Frame::new(renderer, layout_bounds.size());
-        // Single frame for label background fills (the text itself is drawn
-        // directly via `fill_paragraph`, not into this frame).
-
-        // Data-label render list: `(series, bar, anchor, color)`. The anchor is
-        // layout-local (matching the bar rects); it is offset by `layout_bounds`
-        // at render time. Collected during the series loop and drawn after the
-        // background frame so glyphs sit on top of their fills.
-        let mut label_draws: Vec<(usize, usize, Point, crate::core::Color)> = Vec::new();
+        let mut label_draws = Vec::new();
 
         // Resolve all bar colors via the full priority chain:
         // point_colors > color_by encoding > series.color > palette fallback.
@@ -1073,7 +1067,7 @@ where
             // Resolve per-bar colors following the priority chain:
             // point_colors > color_by > series.color > palette fallback.
             let fallback = palette.get(color_offset + series_idx);
-            let bar_colors: Vec<crate::core::Color> = rects
+            let mut bar_colors: Vec<crate::core::Color> = rects
                 .iter()
                 .enumerate()
                 .map(|(i, _)| {
@@ -1094,12 +1088,15 @@ where
             if let Some(pattern) = &series.pattern {
                 // A hatch derives its colors from each bar's resolved color,
                 // so overrides and encodings still show through it.
-                for (rect, &color) in rects.iter().zip(bar_colors.iter()) {
+                for (rect, color) in rects.iter().zip(&mut bar_colors) {
                     let path = Path::new(|builder| {
                         push_bar_path(builder, rect, corners, is_horizontal, round_this_series, round_baseline);
                     });
-                    let ink = crate::pattern::Ink::resolve(pattern, color, background, text_pair, &seed);
+                    let ink = crate::pattern::Ink::resolve(pattern, *color, background, text_pair, &seed);
                     pattern.fill(&mut bar_frame, &path, ink);
+                    // The series color paints the strokes. The surface under a
+                    // label is the pattern background over the chart instead.
+                    *color = labels::over(ink.background, background);
                 }
             } else if series.has_point_colors() || series.color_by.is_some() {
                 for (rect, &color) in rects.iter().zip(bar_colors.iter()) {
@@ -1165,48 +1162,41 @@ where
 
                     let effective_fill = point_label.and_then(|l| l.fill().copied()).or(label_config.fill);
 
-                    // Draw fill background if specified
-                    if let Some(fill_color_spec) = effective_fill
-                        && let Some(Some(lr)) = state.label_rects.get(series_idx).and_then(|rects| rects.get(bar_idx))
-                    {
-                        let fill_resolved = fill_color_spec.resolve(background, text_pair, &seed, None);
-                        labels.background(
-                            *lr + crate::core::Vector::new(layout_bounds.x, layout_bounds.y),
-                            fill_resolved,
-                        );
-                    }
-
                     // Resolve label color based on position
                     let label_color_spec = point_label
                         .and_then(|l| l.color().copied())
                         .or(label_config.color)
                         .unwrap_or(crate::color::Color::CONTRAST);
 
-                    // Use per-bar resolved color for contrast
-                    let this_bar_color = all_bar_colors[series_idx][bar_idx];
-
-                    let label_color = match effective_position {
+                    let bar = match effective_position {
                         Position::Above => {
                             let label_point = crate::core::Point::new(label_x, label_y);
 
-                            let containing_bar = all_bar_colors.iter().zip(animated_series_rects.iter()).find_map(
-                                |(colors, other_rects)| {
+                            all_bar_colors
+                                .iter()
+                                .zip(animated_series_rects.iter())
+                                .enumerate()
+                                .find_map(|(index, (colors, other_rects))| {
                                     other_rects
                                         .iter()
                                         .zip(colors.iter())
                                         .find(|(other_rect, _)| other_rect.contains(label_point))
-                                        .map(|(_, color)| *color)
-                                },
-                            );
-
-                            if let Some(other_color) = containing_bar {
-                                label_color_spec.resolve(other_color, text_pair, &seed, Some(background))
-                            } else {
-                                label_color_spec.resolve(background, text_pair, &seed, None)
-                            }
+                                        .map(|(_, color)| (index, *color))
+                                })
                         }
-                        _ => label_color_spec.resolve(this_bar_color, text_pair, &seed, Some(background)),
+                        _ => Some((series_idx, all_bar_colors[series_idx][bar_idx])),
                     };
+                    let surface = bar.map_or(background, |(_, color)| color);
+                    // Clear hatch strokes only under the text. Keep explicit
+                    // label fills and move the backing with the shaped label.
+                    let fill = effective_fill
+                        .map(|color| color.resolve(background, text_pair, &seed, None))
+                        .or_else(|| {
+                            bar.filter(|(i, _)| self.data.series[*i].pattern.is_some())
+                                .map(|(_, color)| color)
+                        });
+                    let under = fill.map_or(surface, |color| labels::over(color, surface));
+                    let label_color = label_color_spec.resolve(under, text_pair, &seed, bar.map(|_| background));
 
                     // Anchor the cached paragraph so its top-left lands where
                     // `fill_text` would have placed the glyph box. `fill_text`
@@ -1229,7 +1219,7 @@ where
                         crate::core::alignment::Vertical::Center => label_y - bounds.height / 2.0,
                         crate::core::alignment::Vertical::Bottom => label_y - bounds.height,
                     };
-                    label_draws.push((series_idx, bar_idx, Point::new(anchor_x, anchor_y), label_color));
+                    label_draws.push((series_idx, bar_idx, Point::new(anchor_x, anchor_y), label_color, fill));
                 }
             }
         }
@@ -1325,10 +1315,10 @@ where
         });
 
         // Data labels share the chart draw pass and use absolute anchors.
-        for (series_idx, bar_idx, anchor, color) in label_draws {
+        for (series_idx, bar_idx, anchor, color, fill) in label_draws {
             if let Some(paragraph) = state.labels.get(series_idx).and_then(|s| s.get(bar_idx)) {
                 let anchor = anchor + translation;
-                labels.push(paragraph.raw(), anchor, color);
+                labels.push_backed(paragraph.raw(), anchor, color, fill.map(|color| (color, 0.)));
             }
         }
 

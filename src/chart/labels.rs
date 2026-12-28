@@ -35,7 +35,7 @@ pub fn point_ink(series: Color, background: Color, fill: Option<Color>, text: cr
     }
 }
 
-fn over(color: Color, surface: Color) -> Color {
+pub(super) fn over(color: Color, surface: Color) -> Color {
     if color.a == 1.0 {
         color
     } else {
