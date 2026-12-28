@@ -80,9 +80,9 @@ where
     Renderer: text::Renderer + geometry::Renderer,
 {
     entries: Vec<LegendEntry>,
-    /// Explicit bar fills use semantic roles. A square swatch alone
+    /// Explicit bar, line and area colors use display roles. A square swatch alone
     /// cannot distinguish a bar from a pie slice or a map marker.
-    pub(super) bar_fills: Vec<bool>,
+    pub(super) role_colors: Vec<bool>,
     anchor: Anchor,
     orientation: Orientation,
     text: crate::text::Style,
@@ -123,7 +123,7 @@ where
         debug_assert_eq!(entries.len(), entry_value_format.len());
         Self {
             entries,
-            bar_fills: Vec::new(),
+            role_colors: Vec::new(),
             anchor,
             orientation,
             text,
@@ -490,7 +490,7 @@ where
 
                 // Resolve swatch color
                 let raw_swatch = if let Some(entry_color) = entry.color {
-                    let colors = if self.bar_fills.get(entry_idx) == Some(&true) {
+                    let colors = if self.role_colors.get(entry_idx) == Some(&true) {
                         &roles
                     } else {
                         &seed
@@ -547,7 +547,7 @@ where
                             swatch_color,
                             background,
                             text_pair,
-                            &seed,
+                            &roles,
                             &dim,
                         );
                     }

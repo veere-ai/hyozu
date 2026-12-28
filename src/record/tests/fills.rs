@@ -1,4 +1,4 @@
-use super::{MARKS, Recorder, Recording, Size, Theme, marks, plate};
+use super::{MARKS, Recorder, Recording, Size, Theme, marks, plate, stroke_bounds};
 use crate::palette::Seed;
 use crate::widget::Widget as _;
 use crate::{Color, Design, Pair, core};
@@ -75,8 +75,17 @@ fn waterfall_and_series_roles_match_the_display_and_legend() {
     let line = |fill: Color| {
         crate::data(crate::line([3., 4.]).color(fill).with_name("Gain")).legend(crate::legend::Config::above())
     };
-    assert_eq!(
-        line(Color::Success).legend_key(&Roles),
-        line(Roles.seed().success.into()).legend_key(&Roles)
-    );
+    let area = |fill: Color| {
+        crate::data(crate::areas(
+            crate::area([3., 4.]).stroke(2.).color(fill).with_name("Loss"),
+        ))
+        .legend(crate::legend::Config::above())
+    };
+    for (named, fixed, expected) in [
+        (line(Color::Success), line(MARKS[1].into()), MARKS[1]),
+        (area(Color::Danger), area(MARKS[0].into()), MARKS[0]),
+    ] {
+        assert!(stroke_bounds(&draw(&named), expected).width > 100.);
+        assert_eq!(named.legend_key(&Roles), fixed.legend_key(&Roles));
+    }
 }

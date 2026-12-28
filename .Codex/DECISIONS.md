@@ -498,3 +498,34 @@ The plot, hover and shared legend agree without changing automatic series colors
 ### Followups
 
 None.
+
+## D17 — Resolve named line and area colors with the display design
+
+**Date** 2026-12-28 · **Context** D16, explicit series colors · **Status** decided
+
+### Issue
+
+A line using the danger role could disagree with a bar using the same role.
+
+### Investigation
+
+Line and area drawing used a categorical palette slot for an explicit color. Hover and legend keys repeated that lookup. A design can assign different colors to the role and the slot.
+
+### Options
+
+| | A — Reorder the palette | **B — Extend D16 to lines and areas** |
+|---|---|---|
+| Automatic series | Changes their colors | **Keeps their order and colors** |
+| Explicit roles | Couples names to slot order | **Uses the display design** |
+
+### Decision
+
+**Use B.** Resolve named line and area colors at display time, including markers, label ink and backgrounds, hover swatches and legend keys. Keep automatic colors on the existing palette.
+
+### Why
+
+The same role now follows appearance changes across these marks. Explicit literal colors and the default design preserve their existing behavior.
+
+### Followups
+
+None.

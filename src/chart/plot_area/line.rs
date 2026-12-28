@@ -390,13 +390,14 @@ where
         let background = theme.background_color();
         let text_pair = theme.text_pair();
         let seed = theme.seed();
+        let roles = theme.semantic_seed(seed);
 
         // Get the layout bounds to offset the line to its actual screen position
         let layout_bounds = layout.bounds();
 
         // Determine color for this line
         let color = if let Some(data_color) = self.data.color {
-            data_color.resolve(background, text_pair, &seed, None)
+            data_color.resolve(background, text_pair, &roles, None)
         } else {
             palette.get(color_offset).resolve(background, text_pair, &seed, None)
         };
@@ -510,7 +511,7 @@ where
                 color,
                 background,
                 text_pair,
-                &seed,
+                &roles,
             );
             let marker_geometry = marker_frame.into_geometry();
             renderer.with_translation(crate::core::Vector::new(layout_bounds.x, layout_bounds.y), |renderer| {
@@ -525,9 +526,9 @@ where
         {
             let label_fill_color = label_config
                 .fill
-                .map(|spec| spec.resolve(background, text_pair, &seed, None));
+                .map(|spec| spec.resolve(background, text_pair, &roles, None));
             let label_color = if let Some(label_color_spec) = label_config.color {
-                label_color_spec.resolve(background, text_pair, &seed, None)
+                label_color_spec.resolve(background, text_pair, &roles, None)
             } else {
                 crate::chart::labels::point_ink(color, background, label_fill_color, text_pair)
             };

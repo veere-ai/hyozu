@@ -430,6 +430,13 @@ where
         let background = theme.background_color();
         let text_pair = theme.text_pair();
         let seed = theme.seed();
+        let roles = theme.semantic_seed(seed);
+        let series_color = |index: usize, color: Option<crate::Color>| match color {
+            Some(color) => color.resolve(background, text_pair, &roles, None),
+            None => palette
+                .get(color_offset + index)
+                .resolve(background, text_pair, &seed, None),
+        };
         let layout_bounds = layout.bounds();
 
         let mut fill_frame = Frame::new(renderer, layout_bounds.size());
@@ -490,13 +497,7 @@ where
                 continue;
             }
 
-            let base_color = if let Some(c) = series.color {
-                c.resolve(background, text_pair, &seed, None)
-            } else {
-                palette
-                    .get(color_offset + series_idx)
-                    .resolve(background, text_pair, &seed, None)
-            };
+            let base_color = series_color(series_idx, series.color);
 
             let fill_color = crate::core::Color {
                 a: base_color.a * series.opacity,
@@ -596,13 +597,7 @@ where
                 if upper.is_empty() {
                     continue;
                 }
-                let base_color = if let Some(c) = series.color {
-                    c.resolve(background, text_pair, &seed, None)
-                } else {
-                    palette
-                        .get(color_offset + series_idx)
-                        .resolve(background, text_pair, &seed, None)
-                };
+                let base_color = series_color(series_idx, series.color);
                 draw_markers(
                     &mut marker_frame,
                     upper,
@@ -611,7 +606,7 @@ where
                     base_color,
                     background,
                     text_pair,
-                    &seed,
+                    &roles,
                 );
             }
             let marker_geometry = marker_frame.into_geometry();
@@ -634,19 +629,13 @@ where
                     continue;
                 };
 
-                let base_color = if let Some(c) = series.color {
-                    c.resolve(background, text_pair, &seed, None)
-                } else {
-                    palette
-                        .get(color_offset + series_idx)
-                        .resolve(background, text_pair, &seed, None)
-                };
+                let base_color = series_color(series_idx, series.color);
 
                 let label_fill_color = label_config
                     .fill
-                    .map(|spec| spec.resolve(background, text_pair, &seed, None));
+                    .map(|spec| spec.resolve(background, text_pair, &roles, None));
                 let label_color = if let Some(label_color_spec) = label_config.color {
-                    label_color_spec.resolve(background, text_pair, &seed, None)
+                    label_color_spec.resolve(background, text_pair, &roles, None)
                 } else {
                     crate::chart::labels::point_ink(base_color, background, label_fill_color, text_pair)
                 };

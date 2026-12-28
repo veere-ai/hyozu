@@ -3706,7 +3706,7 @@ where
         let series_color = if let Some(c) = bars_resolved_color {
             c
         } else if let Some(c) = explicit_color {
-            c.resolve(background, text_pair, &seed, None)
+            c.resolve(background, text_pair, &roles, None)
         } else {
             let color_idx = plot_area.color_offset_for(mark_idx, series_idx);
             palette.get(color_idx).resolve(background, text_pair, &seed, None)

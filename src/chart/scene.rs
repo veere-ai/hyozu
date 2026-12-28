@@ -42,7 +42,7 @@ fn mark_value_format(mark: &Mark) -> Option<crate::scale::Format<f64>> {
 pub(super) struct Entries {
     pub entries: Vec<crate::data::mark::LegendEntry>,
     formats: Vec<Option<crate::scale::Format<f64>>>,
-    pub bar_fills: Vec<bool>,
+    pub role_colors: Vec<bool>,
 }
 
 pub(super) fn legend_entries_for(data: &crate::Data) -> Entries {
@@ -51,8 +51,8 @@ pub(super) fn legend_entries_for(data: &crate::Data) -> Entries {
         let mark_format = mark_value_format(mark).or_else(|| data.value_scale().format.clone());
         for entry in mark.legend_entries() {
             result
-                .bar_fills
-                .push(matches!(mark, Mark::Bars(_)) && entry.color.is_some());
+                .role_colors
+                .push(matches!(mark, Mark::Bars(_) | Mark::Line(_) | Mark::Area(_)) && entry.color.is_some());
             result.entries.push(entry);
             result.formats.push(mark_format.clone());
         }
@@ -328,7 +328,7 @@ where
             let Entries {
                 entries,
                 formats,
-                bar_fills,
+                role_colors,
             } = legend_entries_for(data);
             if entries.is_empty() {
                 return None;
@@ -343,7 +343,7 @@ where
                 config.value_format_ref().cloned(),
                 formats,
             );
-            legend.bar_fills = bar_fills;
+            legend.role_colors = role_colors;
             Some(legend)
         });
         let legend_edge = match data.legend.as_ref() {

@@ -67,7 +67,9 @@ impl Data {
         if config.interactive {
             return None;
         }
-        let scene::Entries { entries, bar_fills, .. } = scene::legend_entries_for(self);
+        let scene::Entries {
+            entries, role_colors, ..
+        } = scene::legend_entries_for(self);
         if entries.is_empty()
             || entries
                 .iter()
@@ -86,7 +88,7 @@ impl Data {
         let palette = palette::Resolved::resolve(&strategy, &seed, slots);
         let mut samples = Vec::with_capacity(entries.len());
         for (index, entry) in entries.into_iter().enumerate() {
-            let colors = if bar_fills[index] { &roles } else { &seed };
+            let colors = if role_colors[index] { &roles } else { &seed };
             let color = entry
                 .color
                 .unwrap_or_else(|| palette.get(index))
@@ -99,7 +101,7 @@ impl Data {
                     round: matches!(style, crate::LineStyle::Dotted),
                     marker: marker
                         .as_ref()
-                        .map(|m| Marker::resolve(m, size, color, background, text, &seed)),
+                        .map(|m| Marker::resolve(m, size, color, background, text, &roles)),
                 },
                 LegendSwatch::Pattern(pattern) => {
                     let ink = pattern::Ink::resolve(&pattern, color, background, text, &seed);
