@@ -606,6 +606,21 @@ where
         design: Option<&dyn crate::design::Design>,
         hidden: &std::collections::HashSet<String>,
     ) {
+        let mut gutters = (0.0, 0.0);
+        while let Some(wider) = self.layout_with_gutters(tree, renderer, limits, design, hidden, gutters) {
+            gutters = wider;
+        }
+    }
+
+    fn layout_with_gutters(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &crate::core::layout::Limits,
+        design: Option<&dyn crate::design::Design>,
+        hidden: &std::collections::HashSet<String>,
+        gutters: (f32, f32),
+    ) -> Option<(f32, f32)> {
         use crate::core::{Point, Size, Vector};
         use crate::data::legend::Edge;
 
@@ -652,6 +667,8 @@ where
             (0.0, None)
         };
 
+        let axis_width = (available.width - legend_side_width - scale_left - scale_right).max(0.0);
+
         // --- Phase 3a: Measure secondary axes (top and right) ---
         let (top_height, right_width) = {
             let remaining_h = available.height - title_height;
@@ -675,7 +692,7 @@ where
                 guide.layout(
                     right_tree,
                     renderer,
-                    &lim(available.width, vertical),
+                    &lim(axis_width, vertical),
                     (0.0, 0.0),
                     (0.0, 0.0),
                     design,
@@ -695,9 +712,8 @@ where
 
             let remaining_h = available.height - title_height;
             // Phase 3 is a measurement pass; sibling axis sizes aren't known
-            // yet, so we pass (0, 0) overflow and (0, 0) min_inset. Insets
-            // don't affect the returned width/height, so the measurement
-            // remains correct. Data bounds are written to state.
+            // yet, so we pass (0, 0) overflow and (0, 0) min_inset.
+            // The final pass checks the row height for wrapped categories.
             let bottom_height = if let Some(guide) = &self.bottom_axis {
                 guide.layout(
                     bottom_tree,
@@ -717,7 +733,7 @@ where
                 guide.layout(
                     left_tree,
                     renderer,
-                    &lim(available.width, vertical),
+                    &lim(axis_width, vertical),
                     (0.0, 0.0),
                     (0.0, 0.0),
                     design,
@@ -731,6 +747,8 @@ where
         };
 
         // --- Phase 4: Compute plot_width (horizontal space) ---
+        let left_width = left_width.max(gutters.0);
+        let right_width = right_width.max(gutters.1);
         let plot_width = available.width - left_width - right_width - legend_side_width - scale_left - scale_right;
 
         // --- Phase 5: Above/Below legend measurement (needs plot_width for wrapping) ---
@@ -800,7 +818,7 @@ where
             guide.layout(
                 &mut second_children[0],
                 renderer,
-                &lim(available.width, plot_height),
+                &lim(axis_width, plot_height),
                 left_overflow,
                 left_min_inset,
                 design,
@@ -834,11 +852,31 @@ where
             guide.layout(
                 &mut first_children[3],
                 renderer,
-                &lim(available.width, plot_height),
+                &lim(axis_width, plot_height),
                 left_overflow,
                 left_min_inset,
                 design,
             );
+        }
+
+        // A horizontal legend or data-label inset can shorten the rows enough
+        // to restore single-line categories. Reserve that full gutter before
+        // positioning the plot. Each side can grow only once.
+        let mut wider = gutters;
+        if gutters.0 == 0.0
+            && second_children[0].size.width > left_width
+            && self.left_axis.as_ref().is_some_and(Guide::wraps_categories)
+        {
+            wider.0 = second_children[0].size.width;
+        }
+        if gutters.1 == 0.0
+            && first_children[3].size.width > right_width
+            && self.right_axis.as_ref().is_some_and(Guide::wraps_categories)
+        {
+            wider.1 = first_children[3].size.width;
+        }
+        if wider != gutters {
+            return Some(wider);
         }
 
         // The final guide insets include both tick overhang and data labels.
@@ -1064,6 +1102,7 @@ where
         self.plot_area
             .place_labels(&mut tree.children[6], &axis_obstacles, hidden, self.zoomed);
         tree.size = available;
+        None
     }
 
     pub(crate) fn label_at(

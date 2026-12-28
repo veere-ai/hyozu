@@ -1465,6 +1465,7 @@ where
                 max_value,
                 overflow,
                 min_inset,
+                self.wraps_categories(),
                 design,
             ),
             Orientation::Bottom | Orientation::Top => self.layout_horizontal(
@@ -1551,6 +1552,40 @@ where
         }
     }
 
+    fn label_alignment(&self) -> TextAlign {
+        self.axis.labels.align.unwrap_or(match self.axis.orientation() {
+            Orientation::Bottom | Orientation::Top => TextAlign::Center,
+            Orientation::Left => TextAlign::Right,
+            Orientation::Right => TextAlign::Left,
+        })
+    }
+
+    /// Smallest distance between consecutive label centers in the mapped plot.
+    fn label_spacing(&self, label_data: &[(f64, String)], min_value: f64, max_value: f64, extent: f32) -> f32 {
+        if max_value > min_value && label_data.len() >= 2 {
+            let stride = label_data
+                .windows(2)
+                .map(|pair| {
+                    (self.mapping.map_to_unit(pair[1].0, min_value, max_value)
+                        - self.mapping.map_to_unit(pair[0].0, min_value, max_value))
+                    .abs()
+                })
+                .filter(|stride| *stride > 0.0)
+                .fold(f64::INFINITY, f64::min);
+            if stride.is_finite() {
+                (extent as f64 * stride) as f32
+            } else {
+                extent
+            }
+        } else {
+            extent
+        }
+    }
+
+    pub(super) fn wraps_categories(&self) -> bool {
+        self.axis.is_categorical() && self.axis.labels.overflow == crate::axis::label::Overflow::Wrap
+    }
+
     /// Layout a vertical axis (left/right)
     #[allow(clippy::too_many_arguments)]
     fn layout_vertical(
@@ -1564,6 +1599,7 @@ where
         max_value: f64,
         overflow: (f32, f32),
         min_inset: (f32, f32),
+        wrap: bool,
         design: Option<&dyn crate::design::Design>,
     ) -> (Size, Vec<Rectangle>) {
         // Use cached label info from state
@@ -1589,20 +1625,37 @@ where
         let label_size_px: crate::core::Pixels = axis_text.resolved_size(base_size).into();
         state.label_font = label_font;
         state.label_size = label_size_px;
+        // Give each categorical gutter a quarter of the free width as a soft
+        // target. A word that cannot break still gets its full measured width.
+        let (bounds, wrapping, align_x) = if wrap {
+            let free = max_size.width - state.title_band() - state.tick_space - label_offset;
+            let alignment = match self.label_alignment() {
+                TextAlign::Left => text::Alignment::Left,
+                TextAlign::Center => text::Alignment::Center,
+                TextAlign::Right => text::Alignment::Right,
+            };
+            (
+                Size::new((free / 4.0).max(1.0), f32::INFINITY),
+                text::Wrapping::Word,
+                alignment,
+            )
+        } else {
+            (Size::INFINITE, text::Wrapping::None, text::Alignment::Left)
+        };
         for (i, (_pos, label)) in label_data.iter().enumerate() {
             let paragraph = &mut state.labels[i];
 
             use crate::core::alignment;
             let _ = paragraph.update(text::Text {
                 content: label,
-                bounds: Size::INFINITE,
+                bounds,
                 size: label_size_px,
                 line_height: text::LineHeight::default(),
                 font: label_font,
-                align_x: text::Alignment::Left,
+                align_x,
                 align_y: alignment::Vertical::Top,
                 shaping: text::Shaping::Basic,
-                wrapping: text::Wrapping::None,
+                wrapping,
                 ellipsis: text::Ellipsis::default(),
                 hint_factor: renderer.hint_factor(),
                 font_features: Vec::new(),
@@ -1657,6 +1710,28 @@ where
         let top_inset = (top_half - natural_top - overflow.0).max(0.0).max(min_inset.0);
         let bottom_inset = (bottom_half - natural_bottom - overflow.1).max(0.0).max(min_inset.1);
         let usable_height = (max_size.height - top_inset - bottom_inset).max(0.0);
+
+        // Check the actual row height after edge and data-label insets.
+        // A taller block would overlap its neighbors. Restore the single-line
+        // gutter in one pass, keeping each category fully readable.
+        if wrap {
+            let band = self.label_spacing(label_data, min_value, max_value, usable_height);
+            if state.labels[..n].iter().any(|label| label.min_bounds().height > band) {
+                return self.layout_vertical(
+                    state,
+                    renderer,
+                    max_size,
+                    tick_length,
+                    label_offset,
+                    min_value,
+                    max_value,
+                    overflow,
+                    min_inset,
+                    false,
+                    design,
+                );
+            }
+        }
 
         state.label_insets = (top_inset, bottom_inset);
 
@@ -1730,24 +1805,7 @@ where
         // Using `max_size.width` (not post-inset `usable_width`) is a slight
         // over-allocation when insets end up non-zero, but it lets us avoid a
         // fixed-point iteration between label widths and inset sizes.
-        let column_width: f32 = if value_range > 0.0 && n >= 2 {
-            let stride = label_data
-                .windows(2)
-                .map(|pair| {
-                    (self.mapping.map_to_unit(pair[1].0, min_value, max_value)
-                        - self.mapping.map_to_unit(pair[0].0, min_value, max_value))
-                    .abs()
-                })
-                .filter(|stride| *stride > 0.0)
-                .fold(f64::INFINITY, f64::min);
-            if stride.is_finite() {
-                (max_size.width as f64 * stride) as f32
-            } else {
-                max_size.width
-            }
-        } else {
-            max_size.width
-        };
+        let column_width = self.label_spacing(label_data, min_value, max_value, max_size.width);
 
         // Pick wrapping + ellipsis from the overflow strategy. Rotated labels
         // turn to fit instead, so they keep their full single-line text.
@@ -2046,11 +2104,7 @@ where
                 let label_offset = state.label_offset;
 
                 let orientation = self.axis.orientation();
-                let text_align = self.axis.labels.align.unwrap_or(match orientation {
-                    Orientation::Bottom | Orientation::Top => TextAlign::Center,
-                    Orientation::Left => TextAlign::Right,
-                    Orientation::Right => TextAlign::Left,
-                });
+                let text_align = self.label_alignment();
 
                 let w = paragraph_bounds.width;
 

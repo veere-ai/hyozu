@@ -18,23 +18,18 @@ pub enum Placement {
     BetweenTicks,
 }
 
-/// What to do when a label's intrinsic width exceeds its allotted column
-/// (the pixel distance to its nearest neighbor tick).
-///
-/// Applies to horizontal (bottom/top) axis labels. Vertical axis labels are
-/// stacked by row and don't currently collide horizontally — they keep
-/// intrinsic widths regardless of this setting.
+/// How to fit labels on horizontal axes and vertical category axes.
+/// Vertical numeric and time axes keep their intrinsic label widths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Overflow {
-    /// Truncate the last visual line with an ellipsis (`…`) when the label
-    /// exceeds its column width. Axis height is unchanged. This is the
-    /// default: the least surprising behavior for dense dashboards.
+    /// Truncate horizontal labels with an ellipsis (`…`) at the next column.
+    /// Vertical labels retain their full single-line widths.
     #[default]
     Ellipsize,
-    /// Wrap at word boundaries. The axis grows vertically to fit the tallest
-    /// wrapped label. No information loss, but asymmetric wrapping can look
-    /// uneven across columns.
+    /// Wrap at word boundaries. Horizontal axes grow to fit the tallest label.
+    /// Vertical category axes target a quarter of the available width and
+    /// keep single lines if the rows are too short for the wrapped text.
     Wrap,
 }
 

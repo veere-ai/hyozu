@@ -213,3 +213,34 @@ A separate passive widget needs no plot layout or chart interaction state. A hos
 ### Followups
 
 None.
+
+## D8 — Wrap category labels in vertical axes
+
+**Date** 2026-12-27 · **Context** Horizontal bars on narrow dashboards · **Status** decided
+
+### Issue
+
+A long category name can take a third of the width of a narrow chart even when each bar has room for two lines of text.
+
+### Investigation
+
+At `d429161`, `src/chart/guide.rs:1593` gives vertical labels infinite width, while `src/chart/scene.rs:733` subtracts that measured width from the plot before measuring its legend. The final row height also depends on the legend and data-label insets.
+
+### Options
+
+| | A — Break strings in the caller | **B — Fit paragraphs in the guide** |
+|---|---|---|
+| Resizing | Breaks stay fixed across widths and fonts | **Use measured glyphs and tick spacing** |
+| Short rows | Caller must predict final bar height | **Restore the full single-line gutter if the rows get too short** |
+
+### Decision
+
+**Use B.** On vertical category axes with `Overflow::Wrap`, target a quarter of the available width for each label column. Reserve the measured width, allow unbreakable words to exceed the target and check the wrapped height against the smallest mapped row. Keep the default and vertical numeric and time axes unchanged.
+
+### Why
+
+When both category axes fit their targets, the plot and its other decorations retain at least half the chart width. The same aligned paragraphs supply both display and export, and the chart can reclaim its full label gutter when a legend reduces the space for rows.
+
+### Followups
+
+None.

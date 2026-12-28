@@ -453,9 +453,8 @@ impl Axis {
 
     /// Set the overflow strategy for labels that exceed their column width.
     /// Defaults to [`label::Overflow::Ellipsize`]. Pass [`label::Overflow::Wrap`]
-    /// to let labels wrap at word boundaries instead (axis height grows).
-    ///
-    /// Applies to horizontal (bottom/top) axes; vertical axes ignore this.
+    /// to wrap at word boundaries on horizontal axes and on vertical category
+    /// axes with enough height per row.
     pub fn label_overflow(mut self, overflow: label::Overflow) -> Self {
         self.labels.overflow = overflow;
         self
