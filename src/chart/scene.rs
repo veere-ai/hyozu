@@ -813,9 +813,13 @@ where
         );
         let plot_tree = &mut tree.children[6];
         self.plot_area.shape_labels(plot_tree, renderer, design);
-        let series_insets =
-            self.plot_area
-                .mapped_insets(plot_tree, Size::new(plot_width, plot_height), domains, hidden);
+        let series_insets = self.plot_area.mapped_insets(
+            plot_tree,
+            Size::new(plot_width, plot_height),
+            domains,
+            hidden,
+            self.zoomed,
+        );
 
         // --- Phase 7: Final layout pass ---
         let (first_children, second_children) = tree.children.split_at_mut(5);

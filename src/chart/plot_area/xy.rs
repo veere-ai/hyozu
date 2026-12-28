@@ -1,5 +1,5 @@
 use super::obstacles::Field;
-use super::{Domain, Insets, geo, line, to_pixel};
+use super::{Domain, Insets, geo, line, required, to_pixel};
 use crate::animation;
 use crate::chart::labels;
 use crate::core::layout::Limits;
@@ -139,6 +139,28 @@ where
             domain,
             |i| self.clearance(state, i),
         )
+    }
+
+    /// Keep the whole marker inside the frame while its center stays on
+    /// the tick. Geographic points and zoom windows have their own clips.
+    pub(super) fn marker_insets(&self, state: &State, size: Size, domain: &Domain) -> Insets {
+        let mut insets = Insets::default();
+        if self.data.coord_kind != CoordKind::Cartesian {
+            return insets;
+        }
+        let unit = Rectangle::with_size(Size::new(1., 1.));
+        for (datum, &diameter) in self.data.observations().zip(&state.resolved_sizes) {
+            let point = to_pixel(domain, unit, datum);
+            if !(0.0..=1.0).contains(&point.x) || !(0.0..=1.0).contains(&point.y) {
+                continue;
+            }
+            let radius = self.hit_radius(diameter);
+            insets.left = insets.left.max(required(size.width, 1. - point.x, radius));
+            insets.right = insets.right.max(required(size.width, point.x, radius));
+            insets.top = insets.top.max(required(size.height, 1. - point.y, radius));
+            insets.bottom = insets.bottom.max(required(size.height, point.y, radius));
+        }
+        insets
     }
 
     pub(super) fn reserve(&self, state: &State, field: &mut Field) {

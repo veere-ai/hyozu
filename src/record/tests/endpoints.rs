@@ -19,6 +19,42 @@ const BASELINE: [i32; 13] = [
 const SIZES: [Size; 2] = [Size::new(480., 250.), Size::new(940., 320.)];
 
 #[test]
+fn zero_points_fit_the_frame_and_stay_on_their_ticks() {
+    let dots = crate::xy([(0., 0.), (1., 9.)]).markers(Marker::new().size(10.));
+    for (series, strip) in [(dots.clone(), false), (dots.strip(["East", "West"]).horizontal(), true)] {
+        let mut data = crate::data(series.color(MARKS[0])).animate(false);
+        if strip {
+            data = data.x_axis_bounds(0., 9.);
+        }
+        let recording = record(&data);
+        let plot = recording.plot_bounds()[0];
+        assert!(runs(&recording).iter().any(|run| run.text() == "0"));
+        let mut clip = None;
+        let mut points = Vec::new();
+        for primitive in recording.primitives() {
+            match primitive {
+                Primitive::Clip(Clip::Push(bounds)) => clip = Some(*bounds),
+                Primitive::Clip(Clip::Pop) => clip = None,
+                Primitive::Path(path) if matches!(path.paint(), Paint::Fill(fill) if fill.style() == &Style::Solid(MARKS[0])) =>
+                {
+                    let bounds = path.bounds();
+                    assert!(bounds.is_within(&clip.unwrap().expand(0.01)), "{bounds:?} in {clip:?}");
+                    points.push(bounds.center());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(points.len(), 2);
+        assert!((points[0].x - plot.x).abs() < 0.01);
+        if strip {
+            assert!((points[1].x - (plot.x + plot.width)).abs() < 0.01);
+        } else {
+            assert!((points[0].y - (plot.y + plot.height)).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
 fn sparse_xy_labels_the_selected_point_below_its_marker() {
     let dots: Vec<_> = (0..=40)
         .map(|i| (i as f64, if i == 10 { 30000. } else { f64::NAN }))

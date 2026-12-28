@@ -1030,3 +1030,34 @@ Readers can compare counts without digit shapes deciding which values appear. Th
 ### Followups
 
 Revisit this threshold if narrow charts require a separate reading of the values.
+
+## D34 — Keep point centers aligned with edge ticks
+
+**Date** 2026-12-28 · **Context** e22bd9e · **Status** decided
+
+### Issue
+
+Scatter and strip charts cropped points centered on a domain endpoint.
+
+### Investigation
+
+Without a fixed label, `chart/plot_area/xy.rs` requested no inset. A recorded 10 px marker at the origin extended 5 px beyond the frame on both axes.
+
+### Options
+
+| | A — Extend the domain | **B — Measure marker insets** | C — Expand the clip |
+|---|---|---|---|
+| Axis behavior | Changes authored bounds | **Ticks and centers share the inset** | Marks can overlap labels |
+| Space | Depends on scale | **Only on edges reached by a marker** | Draws outside the frame |
+
+### Decision
+
+**Use B.** Feed each visible Cartesian marker's radius including stroke into the existing per-edge inset calculation. Preserve the geographic projection and zoom window clips.
+
+### Why
+
+The guide, projected centers and hit targets continue to use the same coordinates. The zero tick retains its meaning.
+
+### Followups
+
+Revisit if another mark needs a different clearance than its hit radius.

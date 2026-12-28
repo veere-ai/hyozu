@@ -903,7 +903,7 @@ where
     ) -> Insets {
         let bounds = (x_bounds.0, x_bounds.1, y_bounds.0, y_bounds.1);
         let domains = self.domains(Some(bounds), None, Mappings::default(), Mappings::default());
-        self.mapped_insets(tree, plot_size, domains, &Default::default())
+        self.mapped_insets(tree, plot_size, domains, &Default::default(), false)
     }
 
     pub(super) fn mapped_insets(
@@ -912,6 +912,7 @@ where
         plot_size: crate::core::Size,
         domains: Domains,
         hidden: &std::collections::HashSet<String>,
+        zoomed: bool,
     ) -> Insets {
         let mut insets = Insets::default();
         let mut fixed = Insets::default();
@@ -929,6 +930,9 @@ where
                 Series::Xy(xy) if !xy.data.name().is_some_and(|name| hidden.contains(name)) => {
                     let domain = domains.for_side(self.axis_side[i]);
                     fixed.include(xy.min_insets(&tree.children[i], plot_size, domain));
+                    if !zoomed {
+                        fixed.include(xy.marker_insets(state.downcast_ref(), plot_size, domain));
+                    }
                 }
                 Series::Waterfall(wf) => {
                     let domain = domains.for_side(self.axis_side[i]);
