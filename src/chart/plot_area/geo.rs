@@ -35,7 +35,7 @@ pub struct Plane {
     pub feature_bboxes: Vec<(f32, f32, f32, f32)>,
     /// Cached fitted projection used by [`Self::project_point`]. `None`
     /// when [`Self::geo`] is `None`.
-    fitted: Option<Projection>,
+    pub(super) fitted: Option<Projection>,
     pub(super) tiles: Option<Tiles>,
     prev_size: (f32, f32),
     prev_geo: Option<Arc<GeoData>>,

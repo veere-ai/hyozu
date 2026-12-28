@@ -8,7 +8,7 @@
 //! and its clips, all in the order the screen paints them.
 //!
 //! Whatever the screen draws that a recording can't hold as vectors, such
-//! as an image or a blurred shadow, becomes an [`Unrecorded`] region
+//! as an encoded file or a blurred shadow, becomes an [`Unrecorded`] region
 //! rather than disappearing.
 mod face;
 mod frame;
@@ -27,6 +27,8 @@ mod tests;
 pub use face::Face;
 pub use path::{Fill, Paint, Path, Segment, Stroke};
 pub use plot::Hit;
+#[cfg(feature = "raster")]
+pub use primitive::Image;
 pub use primitive::{Clip, Primitive};
 pub use quad::Quad;
 pub use recorder::Recorder;

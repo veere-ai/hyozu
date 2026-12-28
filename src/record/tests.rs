@@ -843,6 +843,61 @@ fn a_backdrop_joins_date_line_parts_in_one_unstroked_path() {
         if matches!(path.paint(), Paint::Stroke(_)) && path.bounds().intersects(&land.bounds()))));
 }
 
+#[cfg(feature = "raster")]
+#[test]
+fn relief_wraps_through_the_date_line_below_vector_points() {
+    use crate::geo::{GeoBounds, GeoData, MapScope, Place, ProjectionKind, Relief};
+    use std::sync::Arc;
+
+    // The last and first cells meet at 180°. The projection spans the
+    // seam and the raster must interpolate without moving the mark.
+    let shade = Relief::new(4, 1, vec![210, 128, 128, 46]).expect("valid shade");
+    let map = crate::choropleth(Vec::<(String, f64)>::new())
+        .land_color(Color::from_rgb8(128, 128, 128))
+        .scale_legend(None)
+        .backdrop()
+        .relief(Arc::new(shade))
+        .graticule(true)
+        .places(Arc::from([
+            Place::new(165., 0., "West"),
+            Place::new(165., 0., "Hidden"),
+        ]));
+    let point = crate::bubble_map([crate::map_point(0., -180., 1.)])
+        .color(MARKS[0])
+        .opacity(1.);
+    let scope = MapScope::Custom(GeoBounds::new(150., -20., 210., 20.));
+    let data = crate::Data::from(vec![map.into(), point.into()])
+        .geo(GeoData::new(Vec::new()), scope, ProjectionKind::NaturalEarth)
+        .animate(false);
+    let recording = record(&data);
+    assert_eq!(recording.unrecorded().count(), 0);
+    let (index, image) = recording
+        .primitives()
+        .iter()
+        .enumerate()
+        .find_map(|(i, p)| {
+            if let Primitive::Image(image) = p {
+                Some((i, image))
+            } else {
+                None
+            }
+        })
+        .expect("embedded terrain");
+    let width = image.width() as usize;
+    let mid = (image.height() as usize / 2) * width;
+    let red = |x: usize| image.rgba()[4 * (mid + x)];
+    assert!(red(width / 4) < red(width / 2) && red(width / 2) < red(width * 3 / 4));
+    assert!(
+        recording.primitives()[index + 1..]
+            .iter()
+            .any(|p| matches!(p,Primitive::Path(path)
+        if matches!(path.paint(),Paint::Fill(fill) if fill.style()==&Style::Solid(MARKS[0]))
+        && path.bounds().contains(image.bounds().center())))
+    );
+    let names = runs(&recording).into_iter().map(Run::text).collect::<Vec<_>>();
+    assert!(names.contains(&"West") && !names.contains(&"Hidden"));
+}
+
 #[test]
 fn ranked_tiles_record_feature_codes_and_measured_limits() {
     use crate::geo::{GeoData, GeoFeature, Tiles};

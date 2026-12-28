@@ -1619,6 +1619,17 @@ where
         let plot_state = tree.state.downcast_ref::<State>();
         let geo_plane_ref: Option<&geo::Plane> = plot_state.geo_plane.as_ref();
 
+        // iced batches meshes before images inside a layer. Resolve the
+        // backdrop first, then give all vectors their own layer above it.
+        #[cfg(feature = "raster")]
+        let relief = self.series.iter().zip(&tree.children).any(|(series, child)| {
+            matches!(series, Series::Choropleth(c) if c.draw_relief(child, renderer, design, layout.bounds()))
+        });
+        #[cfg(feature = "raster")]
+        if relief {
+            renderer.start_layer(layout.bounds().intersection(viewport).unwrap_or_default());
+        }
+
         // Draw each series
         for (i, series) in self.series.iter().enumerate() {
             let series_tree = &tree.children[i];
@@ -1841,6 +1852,10 @@ where
                 // Drawn by `draw_annotations`, above every mark and label.
                 Series::Annotation(_) => {}
             }
+        }
+        #[cfg(feature = "raster")]
+        if relief {
+            renderer.end_layer();
         }
     }
 

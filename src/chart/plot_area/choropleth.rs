@@ -11,6 +11,8 @@ use crate::widget::renderer::geometry;
 
 use super::{Domain, geo};
 
+mod context;
+
 /// Per-feature display state, derived from the entries map and the
 /// feature's value (or absence thereof). Drives the 3-way color decision
 /// in `draw`: gradient sample / muted neutral / decorative land fill.
@@ -46,6 +48,7 @@ pub struct State {
     /// One compound path per feature for decorative maps. Build at layout
     /// so hovering a point never retraces the coast.
     silhouettes: Vec<Path>,
+    context: context::Context,
     /// The color domain from [`color_domain`]. Cached so `draw` doesn't
     /// need to re-walk entries.
     pub value_range: (f64, f64),
@@ -322,6 +325,7 @@ where
             state: tree::State::new(State {
                 feature_state: Vec::new(),
                 silhouettes: Vec::new(),
+                context: context::Context::default(),
                 value_range: (0.0, 1.0),
                 fill_colors: RefCell::new(Vec::new()),
                 previous_fill_colors: Vec::new(),
@@ -337,7 +341,7 @@ where
     pub fn layout(
         &self,
         tree: &mut Tree,
-        _renderer: &Renderer,
+        renderer: &Renderer,
         _limits: &Limits,
         _domain: &Domain,
         _rect: crate::core::Rectangle,
@@ -367,8 +371,14 @@ where
             Some(plane) => &plane.filtered_ids,
             None => &[],
         };
+        if let Some(plane) = geo_plane {
+            state.context.layout(renderer, self.data, plane);
+        } else {
+            state.context = context::Context::default();
+        }
         state.silhouettes.clear();
         if self.data.backdrop
+            && (!state.context.has_relief() || self.data.borders == Some(true))
             && let Some(plane) = geo_plane
         {
             state
@@ -383,6 +393,49 @@ where
             self.data.color.transform,
             self.data.quantiles.as_ref(),
         );
+    }
+
+    pub(super) fn place(&self, state: &mut State, field: &mut super::obstacles::Field) {
+        state.context.place(field);
+    }
+
+    fn land_ink(&self, theme: &(impl crate::design::Design + ?Sized)) -> crate::core::Color {
+        let background = theme.background_color();
+        let text_pair = theme.text_pair();
+        let seed = theme.seed();
+        let default_land_fill = crate::core::Color {
+            r: background.r * 0.92 + 0.08 * 0.7,
+            g: background.g * 0.92 + 0.08 * 0.72,
+            b: background.b * 0.92 + 0.08 * 0.74,
+            a: 1.0,
+        };
+        let resolve = |ink: crate::Color| ink.resolve(background, text_pair, &seed, None);
+        self.data.land_color.map(resolve).unwrap_or(default_land_fill)
+    }
+
+    #[cfg(feature = "raster")]
+    pub(super) fn draw_relief(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &(impl crate::design::Design + ?Sized),
+        bounds: crate::core::Rectangle,
+    ) -> bool {
+        let state = tree.state.downcast_ref::<State>();
+        let Some(raster) = &state.context.raster else {
+            return false;
+        };
+        let ocean = self.data.ocean_color.unwrap_or_else(|| theme.ocean_fill());
+        let surface = blend_colors(theme.background_color(), ocean, ocean.a);
+        let land = self.land_ink(theme);
+        let image = raster.image(blend_colors(surface, land, land.a), surface);
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.fill_rectangle(crate::core::Point::ORIGIN, bounds.size(), ocean);
+        frame.draw_image(crate::core::Rectangle::with_size(bounds.size()), &image);
+        renderer.with_translation(bounds.position() - crate::core::Point::ORIGIN, |renderer| {
+            renderer.draw_geometry(frame.into_geometry());
+        });
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -406,7 +459,7 @@ where
         let Some(plane) = geo_plane else {
             return;
         };
-        if plane.projected_polygons.is_empty() {
+        if plane.projected_polygons.is_empty() && state.context.empty() {
             return;
         }
 
@@ -423,14 +476,8 @@ where
         let color_stops = color_stops_for_scale(&self.data.color, &seed);
 
         // ── Derived colors ───────────────────────────────────────
-        let default_land_fill = crate::core::Color {
-            r: background.r * 0.92 + 0.08 * 0.7,
-            g: background.g * 0.92 + 0.08 * 0.72,
-            b: background.b * 0.92 + 0.08 * 0.74,
-            a: 1.0,
-        };
         let resolve = |ink: crate::Color| ink.resolve(background, text_pair, &seed, None);
-        let land_fill = self.data.land_color.map(resolve).unwrap_or(default_land_fill);
+        let land_fill = self.land_ink(theme);
         // "In scope, clickable, but no value to encode" tint — same neutral
         // hue family as `land_fill`, nudged one OKLch lightness pass toward
         // the foreground so the eye reads it as a distinct interactive
@@ -464,7 +511,9 @@ where
                 crate::core::Size::new(layout_bounds.width, layout_bounds.height),
             );
         });
-        frame.fill(&ocean, ocean_color);
+        if !state.context.has_relief() {
+            frame.fill(&ocean, ocean_color);
+        }
 
         // ── Resolve target fill per feature ──────────────────────
         // Target color resolution is theme-dependent (gradient seed,
@@ -512,7 +561,13 @@ where
         let has_prev = !state.previous_fill_colors.is_empty();
 
         // ── Draw features ────────────────────────────────────────
+        let borders = self.data.borders.unwrap_or(!self.data.backdrop) && plane.tiles.is_none();
         for (feat_idx, feature_rings) in plane.projected_polygons.iter().enumerate() {
+            let relief = state.context.has_relief()
+                && (self.data.backdrop || !matches!(state.feature_state.get(feat_idx), Some(FeatureState::Value(_))));
+            if relief && !borders {
+                continue;
+            }
             let target = target_fills[feat_idx];
             let fill = if has_prev {
                 let prev = state.previous_fill_colors.get(feat_idx).copied().unwrap_or(target);
@@ -527,7 +582,12 @@ where
             if let Some(path) = state.silhouettes.get(feat_idx) {
                 let mut paint = crate::widget::canvas::Fill::from(fill);
                 paint.rule = crate::widget::canvas::fill::Rule::EvenOdd;
-                frame.fill(path, paint);
+                if !relief {
+                    frame.fill(path, paint);
+                }
+                if borders {
+                    frame.stroke(path, Stroke::default().with_color(border_color).with_width(0.65));
+                }
                 continue;
             }
             for ring in feature_rings {
@@ -535,8 +595,10 @@ where
                     continue;
                 }
                 let path = contour(std::slice::from_ref(ring));
-                frame.fill(&path, fill);
-                if plane.tiles.is_none() {
+                if !relief {
+                    frame.fill(&path, fill);
+                }
+                if borders {
                     frame.stroke(&path, Stroke::default().with_color(border_color).with_width(0.5));
                 }
             }
@@ -558,6 +620,10 @@ where
                 }
             }
         }
+
+        state
+            .context
+            .draw(&mut frame, text_pair.resolve(background, None), renderer.font());
 
         // Snapshot the resolved targets for the next replant to seed
         // `previous_fill_colors` from. Always written, regardless of

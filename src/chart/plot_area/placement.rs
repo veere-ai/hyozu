@@ -30,6 +30,10 @@ where
             matches!(series, Series::Xy(xy)
             if xy.data.data_label().is_some() && !xy.data.name().is_some_and(|name| hidden.contains(name)))
         });
+        let geography = self
+            .series
+            .iter()
+            .any(|series| matches!(series, Series::Choropleth(c) if c.data.places.is_some() || c.data.scale_bar));
         let rules = self.series.iter().any(|series| matches!(series, Series::Rule(_)));
         let curves = self.series.iter().any(|series| match series {
             Series::Line(line) => !line.data.name().is_some_and(|name| hidden.contains(name)),
@@ -41,7 +45,8 @@ where
                 .series
                 .iter()
                 .any(|series| matches!(series, Series::Rule(rule) if rule.data.label.is_some()));
-        let needs_labels = labelled_xy
+        let needs_labels = geography
+            || labelled_xy
             || captions
             || self.series.iter().any(|series| match series {
                 Series::Line(line) => {
@@ -71,7 +76,9 @@ where
                 Series::Line(line) if !line.data.name().is_some_and(|name| hidden.contains(name)) => {
                     line.reserve(child.state.downcast_ref(), &mut field);
                 }
-                Series::Xy(xy) if labelled_xy && !xy.data.name().is_some_and(|name| hidden.contains(name)) => {
+                Series::Xy(xy)
+                    if (labelled_xy || geography) && !xy.data.name().is_some_and(|name| hidden.contains(name)) =>
+                {
                     xy.reserve(child.state.downcast_ref(), &mut field);
                 }
                 Series::Rule(rule) => {
@@ -174,6 +181,15 @@ where
                         }
                     }
                     _ => {}
+                }
+            }
+        }
+        // Context names have the lowest priority. Respect even later
+        // series' marks and authored labels before placing them.
+        if geography {
+            for (series, child) in self.series.iter().zip(&mut tree.children) {
+                if let Series::Choropleth(c) = series {
+                    c.place(child.state.downcast_mut(), &mut field);
                 }
             }
         }

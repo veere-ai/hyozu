@@ -8,7 +8,11 @@
 pub mod features;
 
 mod longitude;
+#[cfg(feature = "raster")]
+pub(crate) mod relief;
 mod tiles;
+#[cfg(feature = "raster")]
+pub use relief::Relief;
 
 pub use tiles::Tiles;
 
@@ -94,6 +98,25 @@ impl MapScope {
             Self::Asia => GeoBounds::new(25.0, -15.0, 180.0, 55.0),
             Self::Africa => GeoBounds::new(-20.0, -36.0, 55.0, 38.0),
             Self::Custom(bounds) => bounds,
+        }
+    }
+}
+
+/// A place on the map, for a decorative, priority-ordered name layer.
+#[derive(Debug, Clone)]
+pub struct Place {
+    pub(crate) lon: f32,
+    pub(crate) lat: f32,
+    pub(crate) name: String,
+}
+
+impl Place {
+    /// Anchor a name at a longitude and latitude in degrees.
+    pub fn new(longitude: f32, latitude: f32, name: impl Into<String>) -> Self {
+        Self {
+            lon: longitude,
+            lat: latitude,
+            name: name.into(),
         }
     }
 }
@@ -197,6 +220,31 @@ impl GeoData {
 
 // ── Projection ────────────────────────────────────────────────────
 
+pub(crate) struct Parallel {
+    pub latitude: f32,
+    pub pixels_per_degree: f32,
+    center: f32,
+    meridian: f32,
+}
+
+impl Parallel {
+    pub fn meridian(&self) -> f32 {
+        self.meridian
+    }
+
+    pub fn extent(&self, width: f32) -> (f32, f32) {
+        (
+            self.longitude(0.).unwrap_or(self.meridian - 180.),
+            self.longitude(width).unwrap_or(self.meridian + 180.),
+        )
+    }
+
+    pub fn longitude(&self, x: f32) -> Option<f32> {
+        let offset = (x - self.center) / self.pixels_per_degree;
+        (offset.abs() <= 180.).then_some(offset + self.meridian)
+    }
+}
+
 /// Projection algorithm for mapping geographic coordinates to 2D.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum ProjectionKind {
@@ -289,6 +337,35 @@ impl Projection {
         let x = raw_x * fit.scale + fit.translate_x;
         let y = raw_y * fit.scale + fit.translate_y;
         (x, y)
+    }
+
+    /// Invert one projected parallel. All supported projections are linear
+    /// in longitude at a fixed latitude. Invert just the monotone vertical
+    /// coordinate once per scanline using the very same forward transform.
+    pub(crate) fn parallel(&self, y: f32) -> Option<Parallel> {
+        if self.insets.is_some() || self.main.scale <= 0. {
+            return None;
+        }
+        let raw = (y - self.main.translate_y) / self.main.scale;
+        let (mut south, mut north) = (-90., 90.);
+        if !(self.project_raw(0., north).1..=self.project_raw(0., south).1).contains(&raw) {
+            return None;
+        }
+        for _ in 0..23 {
+            let mid = south.midpoint(north);
+            if self.project_raw(0., mid).1 > raw {
+                south = mid;
+            } else {
+                north = mid;
+            }
+        }
+        let latitude = south.midpoint(north);
+        Some(Parallel {
+            latitude,
+            pixels_per_degree: self.project_raw(1., latitude).0 * self.main.scale,
+            center: self.main.translate_x,
+            meridian: self.meridian,
+        })
     }
 
     /// Raw (unscaled, untranslated) projection.

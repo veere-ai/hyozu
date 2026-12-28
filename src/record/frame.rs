@@ -243,8 +243,13 @@ impl geometry::frame::Backend for Frame {
 
     fn draw_image(&mut self, bounds: Rectangle, _image: impl Into<Image>) {
         let bounds = transformed(&self.current, bounds);
-        let item = self.item(Primitive::Unrecorded(Unrecorded::new(Reason::Image, bounds)));
-        self.images.push(item);
+        #[cfg(feature = "raster")]
+        if let Some(image) = super::Image::capture(_image.into(), bounds, &self.current) {
+            self.images.push(self.item(Primitive::Image(image)));
+            return;
+        }
+        self.images
+            .push(self.item(Primitive::Unrecorded(Unrecorded::new(Reason::Image, bounds))));
     }
 
     fn draw_svg(&mut self, bounds: Rectangle, _svg: impl Into<Svg>) {

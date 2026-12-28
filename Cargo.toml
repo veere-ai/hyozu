@@ -13,6 +13,7 @@ thiserror = { version = "2", optional = true }
 
 rustfft = { version = "6.4", optional = true }
 iced_core = "0.15.0-dev"
+iced_graphics = { version = "0.15.0-dev", optional = true, features = ["image"] }
 iced_widget = { version = "0.15.0-dev", features = ["canvas"] }
 jiff = "0.2"
 serde = { version = "1", features = ["derive"], optional = true }
@@ -23,7 +24,7 @@ tatami = { git = "https://github.com/airstrike/tatami", branch = "master", optio
 native-proj = ["simple-features", "dep:proj"]
 simple-features = ["dep:georust", "dep:geojson", "dep:proj4rs", "dep:thiserror", "dep:serde_json"]
 
-raster = ["iced_widget/image"]
+raster = ["iced_widget/image", "dep:iced_graphics"]
 spectral = ["dep:rustfft"]
 advanced = []
 geojson = ["dep:serde", "dep:serde_json"]

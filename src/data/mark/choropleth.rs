@@ -101,6 +101,12 @@ pub struct Choropleth {
     pub(crate) selected: Option<HashSet<feature::Id>>,
     /// Decorative geometry has no political outlines or region interaction.
     pub(crate) backdrop: bool,
+    pub(crate) borders: Option<bool>,
+    pub(crate) graticule: bool,
+    pub(crate) scale_bar: bool,
+    pub(crate) places: Option<Arc<[crate::geo::Place]>>,
+    #[cfg(feature = "raster")]
+    pub(crate) relief: Option<Arc<crate::geo::Relief>>,
     /// Optional override for decorative land features with no entry in
     /// the data. When `None`, the renderer derives a muted neutral from
     /// the chart background.
@@ -255,6 +261,12 @@ impl IntoChoropleth for Vec<ChoroplethEntry> {
             legend: default_legend(),
             selected: None,
             backdrop: false,
+            borders: None,
+            graticule: false,
+            scale_bar: false,
+            places: None,
+            #[cfg(feature = "raster")]
+            relief: None,
             land_color: None,
             available_color: None,
             missing_color: None,
@@ -415,6 +427,40 @@ impl Choropleth {
     /// Regions do not receive hover or click actions. Point marks keep theirs.
     pub fn backdrop(mut self) -> Self {
         self.backdrop = true;
+        self
+    }
+
+    /// Draw outlines from the chart's actual feature geometry. Defaults
+    /// to on for regions and off for decorative backdrops.
+    pub fn borders(mut self, visible: bool) -> Self {
+        self.borders = Some(visible);
+        self
+    }
+
+    /// Draw a projected grid of meridians and parallels.
+    pub fn graticule(mut self, visible: bool) -> Self {
+        self.graticule = visible;
+        self
+    }
+
+    /// Show a horizontal scale at the local latitude of the ruler.
+    pub fn scale_bar(mut self, visible: bool) -> Self {
+        self.scale_bar = visible;
+        self
+    }
+
+    /// Place labels in descending priority. Earlier names win collisions.
+    pub fn places(mut self, places: Arc<[crate::geo::Place]>) -> Self {
+        self.places = Some(places);
+        self
+    }
+
+    /// Drape global shaded relief behind measured features in the fitted
+    /// projection. Combine with [Self::backdrop] for an unpickable basemap.
+    /// Tiled layouts and inset maps retain their usual vector rendering.
+    #[cfg(feature = "raster")]
+    pub fn relief(mut self, relief: Arc<crate::geo::Relief>) -> Self {
+        self.relief = Some(relief);
         self
     }
 

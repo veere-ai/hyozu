@@ -1977,6 +1977,7 @@ dependencies = [
  "geojson",
  "iced",
  "iced_core",
+ "iced_graphics",
  "iced_widget",
  "jiff",
  "proj",
