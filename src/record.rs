@@ -13,6 +13,7 @@
 mod face;
 mod frame;
 mod path;
+mod plot;
 mod primitive;
 mod quad;
 mod recorder;
@@ -25,6 +26,7 @@ mod tests;
 
 pub use face::Face;
 pub use path::{Fill, Paint, Path, Segment, Stroke};
+pub use plot::Hit;
 pub use primitive::{Clip, Primitive};
 pub use quad::Quad;
 pub use recorder::Recorder;

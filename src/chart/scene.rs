@@ -1360,6 +1360,14 @@ where
             .unwrap_or(false);
         let left_axis_line = self.left_axis.as_ref().map(|g| g.axis().shows_line()).unwrap_or(false);
 
+        crate::record::Recorder::plot(
+            renderer,
+            &self.plot_area,
+            plot_tree,
+            plot_layout,
+            viewport,
+            hidden_series,
+        );
         let draw_marks = |renderer: &mut Renderer| {
             let mut labels = crate::chart::labels::Layer::new(self.label_space(tree, layout));
             self.plot_area.draw_with_labels(

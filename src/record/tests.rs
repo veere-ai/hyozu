@@ -8,6 +8,7 @@ use crate::widget::{Widget as _, canvas};
 mod category;
 mod endpoints;
 mod fills;
+mod plot;
 
 const MARKS: [Color; 4] = [
     Color::from_rgb(1.0, 0.0, 0.0),

@@ -1,3 +1,6 @@
+/// Radius of the Cartesian hover marker in plot-local pixels.
+pub(crate) const POINT_RADIUS: f32 = 4.;
+
 /// Visual highlight drawn at a hovered data point.
 ///
 /// Each mark type produces a default variant when building tooltip

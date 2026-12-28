@@ -4,7 +4,8 @@ use crate::core::time::Instant;
 use crate::core::widget::Tree;
 use crate::core::{Element, Event, Layout, Rectangle, Shell, Size, Widget, layout, mouse, renderer, shell, window};
 
-use super::{Primitive, Recorder, Unrecorded};
+use super::plot::Plots;
+use super::{Hit, Primitive, Recorder, Unrecorded};
 
 /// What a widget draws at rest, as vector primitives in paint order.
 ///
@@ -15,6 +16,7 @@ pub struct Recording {
     size: Size,
     primitives: Vec<Primitive>,
     labels: Vec<Rectangle>,
+    plots: Plots,
 }
 
 impl Recording {
@@ -64,11 +66,12 @@ impl Recording {
             &viewport,
         );
 
-        let (primitives, labels) = recorder.finish();
+        let (primitives, labels, plots) = recorder.finish();
         Self {
             size,
             primitives,
             labels,
+            plots,
         }
     }
 
@@ -87,6 +90,18 @@ impl Recording {
     /// one box regardless of font runs. Axes, titles and legends are excluded.
     pub fn data_label_bounds(&self) -> &[Rectangle] {
         &self.labels
+    }
+
+    /// Visible data rectangles in recording coordinates, one per chart panel.
+    /// These exclude the axis gutters, legend and space reserved for labels.
+    pub fn plot_bounds(&self) -> &[Rectangle] {
+        &self.plots.bounds
+    }
+
+    /// Bar rectangles and line and area hover targets in recording coordinates.
+    /// A bar spanning an axis break contributes one hit per visible piece.
+    pub fn plot_hits(&self) -> &[Hit] {
+        &self.plots.hits
     }
 
     /// The regions drawn by means the recording can't hold.

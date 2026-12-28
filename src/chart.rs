@@ -3601,7 +3601,10 @@ where
                     crate::data::Datum { x: pt.x, y: pt.y },
                     line.data.name().map(|s| s.to_string()),
                     line.data.color,
-                    hover::Highlight::PointMarker { pixel, radius: 4.0 },
+                    hover::Highlight::PointMarker {
+                        pixel,
+                        radius: hover::POINT_RADIUS,
+                    },
                     pixel,
                 )
             } else {
@@ -3630,7 +3633,10 @@ where
                     crate::data::Datum { x: pt.x, y: pt.y },
                     ser.name().map(|s| s.to_string()),
                     ser.color,
-                    hover::Highlight::PointMarker { pixel, radius: 4.0 },
+                    hover::Highlight::PointMarker {
+                        pixel,
+                        radius: hover::POINT_RADIUS,
+                    },
                     pixel,
                 )
             } else {
@@ -3649,7 +3655,10 @@ where
                     crate::data::Datum { x: pt.x, y: pt.y },
                     xy.data.name.as_deref().map(|s| s.to_string()),
                     None,
-                    hover::Highlight::PointMarker { pixel, radius: 4.0 },
+                    hover::Highlight::PointMarker {
+                        pixel,
+                        radius: hover::POINT_RADIUS,
+                    },
                     pixel,
                 )
             } else {

@@ -9,6 +9,7 @@ use crate::widget::renderer::geometry;
 use crate::widget::renderer::geometry::path::lyon_path;
 
 use super::frame::{Frame, Geometry, Item};
+use super::plot::Plots;
 use super::{Affine, Clip, Primitive, Quad, Reason, Unrecorded};
 
 /// A renderer that records what a widget draws as vector primitives.
@@ -26,6 +27,7 @@ pub struct Recorder {
     transformations: Vec<Transformation>,
     descendants: Vec<Rectangle>,
     labels: Vec<Rectangle>,
+    plots: Plots,
 }
 
 /// One clip region of a [`Recorder`], with its primitives in the passes
@@ -76,6 +78,7 @@ impl Recorder {
             transformations: Vec::new(),
             descendants: Vec::new(),
             labels: Vec::new(),
+            plots: Plots::default(),
         }
     }
 
@@ -96,9 +99,27 @@ impl Recorder {
         }
     }
 
+    /// Capture one panel before a broken axis splits its draw into several clips.
+    pub(crate) fn plot<Message, R: text::Renderer + geometry::Renderer>(
+        renderer: &mut R,
+        area: &crate::chart::plot_area::PlotArea<'_, Message, R>,
+        tree: &crate::core::widget::Tree,
+        layout: crate::core::Layout,
+        viewport: &Rectangle,
+        hidden: &std::collections::HashSet<String>,
+    ) {
+        let Some(recorder) = (renderer as &mut dyn Any).downcast_mut::<Self>() else {
+            return;
+        };
+        let transform = recorder.transformation();
+        if let Some(clip) = recorder.layer().bounds.intersection(&(*viewport * transform)) {
+            recorder.plots.capture(area, tree, layout, hidden, transform, clip);
+        }
+    }
+
     /// The primitives recorded so far, in paint order. Each layer's
     /// primitives sit inside clips the layer bounds.
-    pub(super) fn finish(self) -> (Vec<Primitive>, Vec<Rectangle>) {
+    pub(super) fn finish(self) -> (Vec<Primitive>, Vec<Rectangle>, Plots) {
         let mut primitives = Vec::new();
         for layer in self.layers {
             let mut open = None;
@@ -122,7 +143,7 @@ impl Recorder {
                 primitives.push(Primitive::Clip(Clip::Pop));
             }
         }
-        (primitives, self.labels)
+        (primitives, self.labels, self.plots)
     }
 
     fn transformation(&self) -> Transformation {
