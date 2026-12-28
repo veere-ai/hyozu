@@ -58,6 +58,38 @@ impl Ticks {
         self.style = style;
         self
     }
+
+    /// Resolve a fixed interval once the visible bounds are known. The guide
+    /// and gauge both use the same aligned grid, without accumulating error.
+    pub(crate) fn interval(&self, min: f64, max: f64) -> Option<(Vec<f64>, usize)> {
+        let Frequency::Interval(step) = self.frequency else {
+            return None;
+        };
+        if !step.is_finite() || step <= 0.0 || !min.is_finite() || !max.is_finite() || min >= max {
+            return None;
+        }
+        let anchor = match self.alignment {
+            Alignment::Auto => 0.0,
+            Alignment::SnapToStart => min,
+            Alignment::SnapToEnd => max,
+        };
+        // Allow the rounding of an endpoint such as 0.3 / 0.1. Reject a
+        // dense grid or indistinguishable neighboring indices before allocating.
+        let first = ((min - anchor) / step).next_down().ceil();
+        let last = ((max - anchor) / step).next_up().floor();
+        if first > last || last - first >= 1024.0 || first.abs().max(last.abs()) >= f64::EPSILON.recip() {
+            return None;
+        }
+        let positions: Vec<_> = (first as i64..=last as i64)
+            .map(|index| (index as f64).mul_add(step, anchor).clamp(min, max))
+            .collect();
+        if positions.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return None;
+        }
+        // An authored step can be 0.25 or 2.5, outside the automatic 1/2/5 series.
+        let decimals = |n: f64| n.to_string().split_once('.').map_or(0, |(_, digits)| digits.len());
+        Some((positions, decimals(step).max(decimals(anchor))))
+    }
 }
 
 impl Default for Ticks {
@@ -162,6 +194,10 @@ pub enum Frequency {
     EveryNthItem(usize),
     /// Show ticks only at the first and last positions
     FirstAndLast,
+    /// Scalar ticks spaced in data units. Automatic alignment uses multiples
+    /// of the interval. If the interval is invalid or no distinct grid of
+    /// 1–1,024 ticks fits, axes use automatic spacing and gauges use both ends.
+    Interval(f64),
     /// Custom tick positions (for manual override)
     Custom(Vec<f64>),
 }

@@ -883,6 +883,9 @@ fn draw_gradient_arc<R: geometry::Renderer>(
 /// Compute tick positions as data values.
 fn compute_tick_values(data: &crate::mark::gauge::Gauge, ticks: &tick::Ticks, range: f64) -> Vec<f64> {
     match &ticks.frequency {
+        tick::Frequency::Interval(_) => ticks
+            .interval(data.min, data.max)
+            .map_or_else(|| vec![data.min, data.max], |(values, _)| values),
         tick::Frequency::Custom(vals) => vals.clone(),
         tick::Frequency::FirstAndLast => vec![data.min, data.max],
         tick::Frequency::EveryNthItem(n) => {

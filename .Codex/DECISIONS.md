@@ -370,3 +370,35 @@ All tiles share a side length and a layout cache. The existing ray tests already
 ### Followups
 
 None.
+
+## D13 — Space scalar ticks in data units
+
+**Date** 2026-12-27 · **Context** Numeric scatter axes on dev · **Status** decided
+
+### Issue
+
+A scatter chart needs a tick every 0.5 cm while its data range can change. Counting every second automatic tick produces different intervals as the plot changes size.
+
+### Investigation
+
+At `44b46cb`, `src/data/axis/tick.rs:158–167` offers item counts or a fixed vector of positions. The guide in `src/chart/guide.rs:774–914` knows the final bounds. Grid lines use its positions in `src/chart/scene.rs:1307–1335`, including after `src/facet.rs:490–493` pools the axes.
+
+### Options
+
+| | A — Supply custom positions | **B — Resolve a numeric interval in the guide** |
+|---|---|---|
+| Changing bounds | The caller must predict every domain | **Uses the visible domain** |
+| Grid and labels | Callers must also supply fractional formatting | **One position list with precision from the interval** |
+| Cost | Existing API, repeated conversion in each caller | **One additional frequency variant** |
+
+### Decision
+
+**Use B.** Place ticks at multiples of the interval by default and honor explicit start or end alignment. Keep the existing format, gap and grid paths. Fall back to automatic spacing for invalid or unrepresentable intervals and for grids larger than 1,024 ticks. Gauges use their endpoints on fallback.
+
+### Why
+
+An integer index times the interval keeps positions stable across viewport changes. Checking the index range before allocation bounds the work for a mistyped step.
+
+### Followups
+
+None.

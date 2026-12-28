@@ -787,6 +787,7 @@ where
             (count as f64 / kept).round() as usize
         };
 
+        let mut interval_precision = None;
         let (data_positions, nice_step) = if is_categorical {
             // Categorical: collect unique X positions from data
             use std::collections::BTreeSet;
@@ -866,6 +867,12 @@ where
                     },
                     None,
                 )
+            } else if matches!(self.axis.kind(), Kind::Scalar | Kind::ScalarAnchored)
+                && self.axis.labels.values.is_none()
+                && let Some((ticks, precision)) = self.axis.ticks.interval(axis_min, axis_max)
+            {
+                interval_precision = Some(precision);
+                (ticks, None)
             } else if matches!(self.mapping.transform, crate::scale::Transform::Log) {
                 // Log axes use decade-boundary ticks. The label format
                 // helper uses None precision so the value is rendered
@@ -886,7 +893,7 @@ where
         let data_positions = self.outside_gap(data_positions, axis_min, axis_max, axis_length);
 
         // Derive format precision from the tick step (D3-style)
-        let step_precision = nice_step.map(precision_for_step);
+        let step_precision = interval_precision.or_else(|| nice_step.map(precision_for_step));
 
         // For time axes, get the interval for smart formatting
         let time_interval = if self.axis.kind() == Kind::Time {
@@ -898,7 +905,7 @@ where
 
         // Apply frequency filter
         let filtered_positions: Vec<f64> = match &self.axis.ticks.frequency {
-            Frequency::EveryItem => data_positions,
+            Frequency::EveryItem | Frequency::Interval(_) => data_positions,
             Frequency::EveryNthItem(n) => data_positions
                 .into_iter()
                 .enumerate()
@@ -983,7 +990,7 @@ where
             && nice_step.is_some()
             && self.axis.labels.format.is_some()
             && self.axis.labels.values.is_none()
-            && matches!(self.axis.ticks.frequency, Frequency::EveryItem)
+            && matches!(self.axis.ticks.frequency, Frequency::EveryItem | Frequency::Interval(_))
             && repeats(&label_info)
         {
             for count in (2..target).rev() {
@@ -2413,6 +2420,89 @@ mod tests {
     }
 
     #[test]
+    fn numeric_intervals_use_the_visible_domain_and_keep_labels_on_grid_lines() {
+        use crate::axis::tick::{Frequency, Ticks};
+
+        let axis = Axis::new(Orientation::Left)
+            .with_ticks(Ticks {
+                frequency: Frequency::Interval(0.5),
+                ..Ticks::default()
+            })
+            .labels(|value: f64| format!("{value:.1}"));
+        let guide = Guide::<(), ()>::new(&axis, &[]);
+        for length in [None, Some(90.0), Some(800.0)] {
+            let (labels, ticks) = guide.ticks_and_labels(Bounds::exact(-0.6, 1.7), length);
+            assert_eq!(ticks, [-0.5, 0.0, 0.5, 1.0, 1.5]);
+            assert_eq!(
+                labels,
+                ticks.iter().map(|&v| (v, format!("{v:.1}"))).collect::<Vec<_>>()
+            );
+        }
+        let (_, ticks) = guide.ticks_and_labels(Bounds::exact(1.2, 2.5), None);
+        assert_eq!(ticks, [1.5, 2.0, 2.5]);
+    }
+
+    #[test]
+    fn shared_scatter_axes_keep_the_interval_when_the_domain_grows() {
+        use crate::axis::tick::Frequency;
+        use crate::facet::{Grid, Scales};
+
+        let panel = |max| {
+            let mut data = crate::data(crate::xy([(1.0, 0.1), (2.0, max)]));
+            data.y_axis_mut().expect("y axis").ticks_mut().frequency = Frequency::Interval(0.5);
+            data
+        };
+        let grid = Grid::new(vec![panel(1.0), panel(2.5)], 2, Scales::Fixed).expect("two panels");
+        for panel in grid.panels() {
+            let axis = panel.y_axis_ref().expect("y axis");
+            let guide = Guide::<(), ()>::new(axis, &[]);
+            let (_, ticks) = guide.ticks_and_labels(guide.compute_axis_bounds(), Some(90.0));
+            assert!(ticks.contains(&2.5));
+            assert!(ticks.windows(2).all(|pair| pair[1] - pair[0] == 0.5));
+        }
+    }
+
+    #[test]
+    fn interval_labels_keep_fractional_precision_and_explicit_alignment() {
+        use crate::axis::tick::{Frequency, Ticks};
+
+        let ticks = Ticks {
+            frequency: Frequency::Interval(0.25),
+            alignment: Alignment::SnapToEnd,
+            ..Ticks::default()
+        };
+        let axis = Axis::new(Orientation::Bottom).with_ticks(ticks);
+        let guide = Guide::<(), ()>::new(&axis, &[]);
+        let (labels, positions) = guide.ticks_and_labels(Bounds::exact(0.1, 0.875), None);
+        assert_eq!(positions, [0.125, 0.375, 0.625, 0.875]);
+        assert_eq!(labels[0].1, "0.125");
+        assert_eq!(labels[3].1, "0.875");
+    }
+
+    #[test]
+    fn invalid_or_unrepresentable_intervals_fall_back_to_the_automatic_grid() {
+        use crate::axis::tick::{Frequency, Ticks};
+
+        let axis = Axis::new(Orientation::Bottom);
+        let read = |axis: &Axis| Guide::<(), ()>::new(axis, &[]).ticks_and_labels(Bounds::exact(0.0, 1.0), None);
+        let expected = read(&axis);
+        for step in [f64::NAN, f64::INFINITY, -1.0, 0.0, f64::MIN_POSITIVE, 1.0 / 1024.0] {
+            let fixed = axis.clone().with_ticks(Ticks {
+                frequency: Frequency::Interval(step),
+                ..Ticks::default()
+            });
+            assert_eq!(read(&fixed), expected);
+        }
+        let ticks = Ticks {
+            frequency: Frequency::Interval(0.1),
+            ..Ticks::default()
+        };
+        assert!(ticks.interval(1e16, 1e16 + 8.0).is_none());
+        let (positions, _) = ticks.interval(0.1, 0.3).expect("third multiple");
+        assert_eq!(positions, [0.1, 0.2, 0.3]);
+    }
+
+    #[test]
     fn whole_millions_keep_labels_and_grid_on_the_same_step() {
         let axis = Axis::new(Orientation::Left).labels(|value: f64| format!("{:.0}", value / 1_000_000.0));
         let guide = Guide::<(), ()>::new(&axis, &[]);
@@ -2479,6 +2569,14 @@ mod tests {
             assert_eq!(b - a, d - c, "one step on both sides");
         }
         assert_eq!(labels.len(), ticks.len());
+
+        let mut fixed = axis;
+        fixed.ticks_mut().frequency = crate::axis::tick::Frequency::Interval(25.0);
+        let guide = Guide::<(), ()>::new(&fixed, &marks);
+        let (labels, ticks) = guide.ticks_and_labels(Bounds::exact(0.0, 1000.0), Some(400.0));
+        assert!(ticks.contains(&25.0) && ticks.contains(&975.0));
+        assert!(ticks.iter().all(|t| *t < 60.0 || *t > 940.0));
+        assert_eq!(labels.iter().map(|&(pos, _)| pos).collect::<Vec<_>>(), ticks);
     }
 
     #[test]
