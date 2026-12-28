@@ -200,12 +200,9 @@ where
         for row in 0..rows {
             for col in 0..cols {
                 let idx = row * cols + col;
-                let value = self.data.get(row, col);
-                if !value.is_finite() {
+                let Some(content) = self.data.label_at(row, col) else {
                     continue;
-                }
-
-                let content = (self.data.label_format)(value);
+                };
                 let paragraph = &mut state.labels[idx];
 
                 let _ = paragraph.update(text::Text {

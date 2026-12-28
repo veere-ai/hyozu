@@ -20,7 +20,7 @@ pub struct Heatmap {
     pub(crate) row_names: Vec<String>,
     pub(crate) col_names: Vec<String>,
     pub(crate) show_labels: bool,
-    pub(crate) label_format: Arc<dyn Fn(f64) -> String + Send + Sync>,
+    label_format: Arc<dyn Fn(usize, usize, f64) -> String + Send + Sync>,
     /// Color encoding scale: domain (auto-inferred when `None`), palette
     /// (mark default when `None`), transform, and optional legend tick
     /// formatter. Default is [`ColorScale::default()`] — linear, no
@@ -122,7 +122,7 @@ pub fn heatmap(values: impl Into<Vec<f64>>, rows: usize, cols: usize) -> Heatmap
         row_names: Vec::new(),
         col_names: Vec::new(),
         show_labels: false,
-        label_format: Arc::new(|v| format!("{v:.1}")),
+        label_format: Arc::new(|_, _, v| format!("{v:.1}")),
         color: ColorScale::default(),
         legend: None,
         legend_title: None,
@@ -165,9 +165,24 @@ impl Heatmap {
     }
 
     /// Set the format function for cell labels.
-    pub fn label_format(mut self, f: impl Fn(f64) -> String + Send + Sync + 'static) -> Self {
+    pub fn label_format(self, f: impl Fn(f64) -> String + Send + Sync + 'static) -> Self {
+        self.cell_label_format(move |_, _, value| f(value))
+    }
+
+    /// Format by zero-based row, column and value, for example when columns
+    /// carry different units. Missing observations have no label.
+    pub fn cell_label_format(mut self, f: impl Fn(usize, usize, f64) -> String + Send + Sync + 'static) -> Self {
         self.label_format = Arc::new(f);
         self
+    }
+
+    /// The formatted label of a visible observation, before fitting to the cell.
+    pub fn label_at(&self, row: usize, col: usize) -> Option<String> {
+        if !self.show_labels || row >= self.rows || col >= self.cols {
+            return None;
+        }
+        let value = *self.values.get(row * self.cols + col)?;
+        value.is_finite().then(|| (self.label_format)(row, col, value))
     }
 
     /// Use a divergent color scale (blue → white → red).
