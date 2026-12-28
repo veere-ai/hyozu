@@ -1,5 +1,5 @@
 use super::line::{
-    alignment_for_position, compute_label_rect, dash_segments, draw_drop_lines, draw_markers, place_label, stroke_runs,
+    alignment_for_position, compute_label_rect, draw_drop_lines, draw_markers, place_label, stroke, stroke_runs,
 };
 use super::{Domain, to_pixel};
 use crate::animation;
@@ -9,9 +9,9 @@ use crate::core::widget::{Tree, tree};
 use crate::core::{Point, Rectangle, Size};
 use crate::data::Datum;
 use crate::line::label::{Position, Show};
-use crate::line::{Interpolation, LineStyle, Nulls};
+use crate::line::{Interpolation, Nulls};
 use crate::widget::canvas::gradient::Linear;
-use crate::widget::canvas::{Fill, Frame, LineCap, LineDash, Path, Stroke};
+use crate::widget::canvas::{Fill, Frame, Path};
 use crate::widget::renderer::geometry;
 
 pub struct State<P>
@@ -541,12 +541,7 @@ where
             }
 
             if let Some(stroke_width) = series.stroke {
-                let segments = dash_segments(&series.style);
-                let mut stroke = Stroke::default().with_width(stroke_width).with_color(base_color);
-                stroke.line_dash = LineDash { segments, offset: 0 };
-                if matches!(series.style, LineStyle::Dotted) {
-                    stroke = stroke.with_line_cap(LineCap::Round);
-                }
+                let stroke = stroke(base_color, stroke_width, &series.style);
                 stroke_runs(&mut stroke_frame, series_strokes, stroke);
             }
         }

@@ -538,21 +538,10 @@ where
             }
         }
 
-        let dash_stack = dash_segments(&self.data.style);
-        let mut stroke = Stroke::default().with_width(self.data.width).with_color(color);
         // Dash overlays suppressed mid-sweep so dashes don't crawl
         // along a line that's still extending into place.
-        if !animating {
-            stroke.line_dash = LineDash {
-                segments: dash_stack,
-                offset: 0,
-            };
-            if matches!(self.data.style, LineStyle::Dotted) {
-                stroke = stroke.with_line_cap(LineCap::Round);
-            }
-        }
-
-        stroke_runs(&mut frame, runs, stroke);
+        let style = if animating { &LineStyle::Solid } else { &self.data.style };
+        stroke_runs(&mut frame, runs, stroke(color, self.data.width, style));
         if !animating {
             for &(point, edge) in &state.leaders {
                 frame.stroke(
@@ -598,11 +587,24 @@ where
     }
 }
 
+/// Lines, area edges and reference rules share the same dash lengths and caps.
+pub(super) fn stroke(color: crate::core::Color, width: f32, style: &LineStyle) -> Stroke<'_> {
+    let mut stroke = Stroke::default().with_width(width).with_color(color);
+    stroke.line_dash = LineDash {
+        segments: dash_segments(style),
+        offset: 0,
+    };
+    if matches!(style, LineStyle::Dotted) {
+        stroke = stroke.with_line_cap(LineCap::Round);
+    }
+    stroke
+}
+
 /// Returns the dash pattern segments for a [`LineStyle`].
 ///
 /// Borrows `Custom`'s segment vec; the returned slice is only valid for as
 /// long as the borrowed `style`.
-pub(super) fn dash_segments(style: &LineStyle) -> &[f32] {
+fn dash_segments(style: &LineStyle) -> &[f32] {
     match style {
         LineStyle::Solid => &[],
         LineStyle::Dashed => &[8.0, 4.0],

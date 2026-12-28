@@ -222,6 +222,30 @@ fn a_rule_over_solid_bars_backs_only_its_caption() {
 }
 
 #[test]
+fn rule_dash_patterns_use_the_same_caps_and_lengths_as_lines() {
+    use crate::LineStyle;
+    use crate::widget::canvas::LineCap;
+
+    let data = crate::Data::from(vec![
+        crate::bars([4., 5., 6.]).into(),
+        crate::rule(3.).color(MARKS[0]).into(),
+        crate::rule(2.).color(MARKS[1]).style(LineStyle::Dashed).into(),
+        crate::rule(1.)
+            .vertical()
+            .color(MARKS[2])
+            .style(LineStyle::Dotted)
+            .into(),
+    ])
+    .animate(false);
+    let recording = record(&data);
+    let rule = |color| reference(&recording, color).1;
+    assert!(rule(MARKS[0]).dash().is_empty());
+    assert_eq!(rule(MARKS[1]).dash(), &[8., 4.]);
+    assert_eq!(rule(MARKS[2]).dash(), &[1., 3.]);
+    assert!(matches!(rule(MARKS[2]).cap(), LineCap::Round));
+}
+
+#[test]
 fn unstyled_band_and_rule_labels_follow_the_chart_background() {
     let data = crate::Data::from(vec![
         crate::line([1., 2., 3., 2.]).into(),

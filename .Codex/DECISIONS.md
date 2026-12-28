@@ -623,3 +623,35 @@ The original scale, mark locations and value anchors stay intact. A gap in the s
 ### Followups
 
 Revisit gutters if dense plots routinely leave no safe position for a caption.
+
+## D21 — Give reference rules an explicit line style
+
+**Date** 2026-12-28 · **Context** Reference marks · **Status** decided
+
+### Issue
+
+A threshold and an observed series can both appear as solid strokes. Authors need a way to distinguish them even in monochrome.
+
+### Investigation
+
+At `3bda068`, `src/data/mark/rule.rs:17` exposes width and color but no dash pattern. Lines already accept `LineStyle` in `src/data/mark/line.rs:156`. Lines and area edges use the same dash lengths and round caps for dots.
+
+### Options
+
+| | **A — Explicit style** | B — Dash new data-bound rules | C — Keep rules solid |
+|---|---|---|---|
+| Appearance | **Solid unless styled** | Depends on value origin | Always solid |
+| Compatibility | **All defaults preserved** | Similar rules can differ | All defaults preserved |
+| Author control | **Same choices as lines** | Requires a default policy at each source | Width and color only |
+
+### Decision
+
+**Use A.** Add `Rule::style(LineStyle)` with a solid default. Share stroke construction with lines and area edges. The gaps protecting values in D20 apply to every style.
+
+### Why
+
+An author can distinguish targets by pattern without depending on color. The value's origin has no effect on its appearance.
+
+### Followups
+
+Revisit automatic styling only if a chart theme defines roles for specific kinds of reference lines.

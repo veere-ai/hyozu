@@ -1,4 +1,5 @@
 use crate::color::Color;
+use crate::line::LineStyle;
 
 /// Orientation of a rule line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub struct Rule {
     pub(crate) orientation: RuleOrientation,
     pub(crate) color: Option<Color>,
     pub(crate) width: f32,
+    pub(crate) style: LineStyle,
     pub(crate) label: Option<String>,
 }
 
@@ -27,9 +29,9 @@ pub struct Rule {
 /// # Examples
 ///
 /// ```
-/// use hyozu::rule;
+/// use hyozu::{LineStyle, rule};
 ///
-/// let target = rule(1500.0);
+/// let target = rule(1500.0).style(LineStyle::Dashed).label("Target");
 /// ```
 pub fn rule(value: impl Into<f64>) -> Rule {
     Rule {
@@ -37,6 +39,7 @@ pub fn rule(value: impl Into<f64>) -> Rule {
         orientation: RuleOrientation::Horizontal,
         color: None,
         width: 1.5,
+        style: LineStyle::Solid,
         label: None,
     }
 }
@@ -63,6 +66,12 @@ impl Rule {
     /// Sets the line width.
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    /// Sets the dash pattern for this rule. Defaults to [`LineStyle::Solid`].
+    pub fn style(mut self, style: LineStyle) -> Self {
+        self.style = style;
         self
     }
 

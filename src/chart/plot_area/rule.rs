@@ -1,11 +1,11 @@
 use super::obstacles::Field;
-use super::{Domain, to_pixel};
+use super::{Domain, line, to_pixel};
 use crate::core::layout::Limits;
 use crate::core::widget::{Tree, tree};
 use crate::core::{Point, Rectangle, Size};
 use crate::data::Datum;
 use crate::mark::rule::RuleOrientation;
-use crate::widget::canvas::{Frame, Path, Stroke};
+use crate::widget::canvas::{Frame, Path};
 
 use crate::core::text::{self, paragraph};
 use crate::widget::renderer::geometry;
@@ -252,10 +252,7 @@ where
             text_pair.resolve(background, None)
         };
 
-        frame.stroke(
-            path,
-            Stroke::default().with_width(self.data.width).with_color(line_color),
-        );
+        frame.stroke(path, line::stroke(line_color, self.data.width, &self.data.style));
 
         let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
         let geometry = frame.into_geometry();
