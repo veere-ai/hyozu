@@ -751,3 +751,34 @@ Source indices, measurement labels, keyboard selection and linked category curso
 ### Followups
 
 Revisit if a strip needs independent category axes within the same plot.
+
+## D25 — Resolve point and distribution colors with the display design
+
+**Date** 2026-12-28 · **Context** D16, D17 and D24 · **Status** decided
+
+### Issue
+
+An explicit success or danger color could change between a bar and a point, box or violin in the same chart.
+
+### Investigation
+
+At `783ad91`, `src/chart/plot_area/xy.rs:283`, `boxplot.rs:242` and `violin.rs:210` use the palette seed for explicit colors. The legend omits these marks from role resolution and `src/chart.rs:3657` drops the selected point color on hover.
+
+### Options
+
+| | A — Resolve at construction | **B — Extend D17 to points and distributions** |
+|---|---|---|
+| Different display designs | Rebuild chart data | **Resolve when drawing** |
+| Explicit marker overrides | Resolve separately for each design | **Apply the same precedence to plot, legend and hover** |
+
+### Decision
+
+**Use B.** Resolve explicit XY, box and violin colors with the display design, including strip markers, outlines and legend keys. Preserve the palette seed for automatic assignment.
+
+### Why
+
+Named colors can follow screen and print designs without changing literal colors or palette order.
+
+### Followups
+
+None.

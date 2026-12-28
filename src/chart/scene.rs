@@ -50,9 +50,18 @@ pub(super) fn legend_entries_for(data: &crate::Data) -> Entries {
     for mark in data.primary.marks().iter().chain(data.secondary.marks()) {
         let mark_format = mark_value_format(mark).or_else(|| data.value_scale().format.clone());
         for entry in mark.legend_entries() {
-            result
-                .role_colors
-                .push(matches!(mark, Mark::Bars(_) | Mark::Line(_) | Mark::Area(_)) && entry.color.is_some());
+            result.role_colors.push(
+                entry.color.is_some()
+                    && matches!(
+                        mark,
+                        Mark::Bars(_)
+                            | Mark::Line(_)
+                            | Mark::Area(_)
+                            | Mark::Xy(_)
+                            | Mark::BoxPlot(_)
+                            | Mark::Violin(_)
+                    ),
+            );
             result.entries.push(entry);
             result.formats.push(mark_format.clone());
         }

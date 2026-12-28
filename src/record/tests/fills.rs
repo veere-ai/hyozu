@@ -49,6 +49,52 @@ fn draw(data: &crate::Data) -> Recording {
 }
 
 #[test]
+fn point_and_distribution_roles_match_the_display_and_legend() {
+    use crate::line::marker::Marker;
+
+    let chart = |mark: crate::Mark| crate::data(mark).legend(crate::legend::Config::above());
+    let samples = [1., 2., 3., 4.];
+    let distributions = |fill: Color| {
+        let boxes = crate::boxplot([crate::entry_from_data(&samples).with_name("A").with_color(fill)]);
+        let violin = crate::violin([crate::violin_from_data(&samples).with_name("A").with_color(fill)]);
+        [
+            chart(boxes.clone().into()),
+            chart(boxes.horizontal().into()),
+            chart(violin.into()),
+        ]
+    };
+    for (named, fixed) in distributions(Color::Success)
+        .into_iter()
+        .zip(distributions(MARKS[1].into()))
+    {
+        assert!(stroke_bounds(&draw(&named), MARKS[1]).width > 1.);
+        assert_eq!(
+            named.legend_key(&Roles).expect("distribution"),
+            fixed.legend_key(&Roles).expect("literal")
+        );
+    }
+
+    let points = |fill: Color, stroke: Color| {
+        let series = crate::xy([(0., 2.), (1., 3.)]).with_name("A");
+        let marker = Marker::new().stroke(stroke);
+        let strip = series.clone().strip(["A", "B"]).markers(marker.clone().color(fill));
+        [chart(series.color(fill).markers(marker).into()), chart(strip.into())]
+    };
+    for (named, fixed) in points(Color::Danger, Color::Success)
+        .into_iter()
+        .zip(points(MARKS[0].into(), MARKS[1].into()))
+    {
+        let rendered = draw(&named);
+        assert!(marks(&rendered).iter().filter(|(color, _)| *color == MARKS[0]).count() >= 2);
+        assert!(stroke_bounds(&rendered, MARKS[1]).width > 1.);
+        assert_eq!(
+            named.legend_key(&Roles).expect("points"),
+            fixed.legend_key(&Roles).expect("literal")
+        );
+    }
+}
+
+#[test]
 fn waterfall_and_series_roles_match_the_display_and_legend() {
     use crate::waterfall::{EntryKind, entry};
 

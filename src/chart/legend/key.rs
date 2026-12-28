@@ -106,7 +106,7 @@ impl Data {
             let sample = match entry.swatch {
                 LegendSwatch::Square => Sample::Square(color),
                 LegendSwatch::Marker { marker, opacity } => {
-                    Sample::Marker(Marker::resolve(&marker, size, color, background, text, &seed).opacity(opacity))
+                    Sample::Marker(Marker::resolve(&marker, size, color, background, text, &roles).opacity(opacity))
                 }
                 LegendSwatch::Line { style, marker } => Sample::Line {
                     color,

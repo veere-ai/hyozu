@@ -281,29 +281,26 @@ where
         let background = theme.background_color();
         let text_pair = theme.text_pair();
         let seed = theme.seed();
+        let roles = theme.semantic_seed(seed);
 
         let layout_bounds = layout.bounds();
 
         let color = if let Some(data_color) = self.data.color {
-            data_color.resolve(background, text_pair, &seed, None)
+            data_color.resolve(background, text_pair, &roles, None)
         } else {
             palette.get(color_offset).resolve(background, text_pair, &seed, None)
         };
 
         let marker_config = &self.data.marker;
+        let resolve = |c: crate::Color| c.resolve(background, text_pair, &roles, None);
+        let marker_color = marker_config.color.map_or(color, resolve);
+        let stroke = marker_config.stroke.map(resolve);
         let mut frame = Frame::new(renderer, layout_bounds.size());
 
         for (_, center, size) in self.markers(state) {
             let half = size / 2.0;
 
             let path = line::build_marker_path(marker_config.shape, center, size);
-
-            // Fill (except X shape)
-            let marker_color = if let Some(color_spec) = marker_config.color {
-                color_spec.resolve(background, text_pair, &seed, None)
-            } else {
-                color
-            };
 
             // Apply the per-mark opacity multiplier on top of the resolved
             // fill alpha. Stroke keeps its full alpha so the outline reads
@@ -335,8 +332,7 @@ where
             }
 
             // Stroke
-            if let Some(stroke_color_spec) = marker_config.stroke {
-                let stroke_color = stroke_color_spec.resolve(background, text_pair, &seed, None);
+            if let Some(stroke_color) = stroke {
                 frame.stroke(
                     &path,
                     Stroke::default()

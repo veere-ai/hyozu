@@ -59,8 +59,8 @@ pub trait Design {
         }
     }
 
-    /// Resolve explicit bar, waterfall, line and area roles independently of the order
-    /// used to generate series colors. By default both use the same seed.
+    /// Resolve explicit bar, waterfall, line, area, XY, box and violin roles
+    /// independently of series order. By default both use the same seed.
     fn semantic_seed(&self, palette: Seed) -> Seed {
         palette
     }

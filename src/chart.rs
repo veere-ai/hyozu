@@ -3654,7 +3654,7 @@ where
                 (
                     crate::data::Datum { x: pt.x, y: pt.y },
                     xy.data.name.as_deref().map(|s| s.to_string()),
-                    None,
+                    xy.data.marker.color.or(xy.data.color),
                     hover::Highlight::PointMarker {
                         pixel,
                         radius: hover::POINT_RADIUS,
@@ -4168,8 +4168,8 @@ fn draw_geo_tooltip_overlay<Message, Renderer>(
     let text_color = design.text_color().resolve(background, text_pair, &seed, None);
     let palette = scene.resolve_palette(design);
 
-    let bubble_color = if let Some(c) = xy.data.color {
-        c.resolve(background, text_pair, &seed, None)
+    let bubble_color = if let Some(c) = xy.data.marker.color.or(xy.data.color) {
+        c.resolve(background, text_pair, &design.semantic_seed(seed), None)
     } else {
         let color_idx = plot_area.color_offset_for(mark_idx, 0);
         palette.get(color_idx).resolve(background, text_pair, &seed, None)

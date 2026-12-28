@@ -240,6 +240,13 @@ where
         let background = theme.background_color();
         let text_pair = theme.text_pair();
         let seed = theme.seed();
+        let roles = theme.semantic_seed(seed);
+        let resolve = |i: usize, fill: Option<crate::Color>| match fill {
+            Some(color) => color.resolve(background, text_pair, &roles, None),
+            None => palette
+                .get(color_offset + i)
+                .resolve(background, text_pair, &seed, None),
+        };
 
         let layout_bounds = layout.bounds();
         let mut frame = Frame::new(renderer, layout_bounds.size());
@@ -265,28 +272,8 @@ where
             .collect();
 
         match self.data.direction {
-            Direction::Vertical => {
-                self.draw_vertical(
-                    &animated,
-                    &mut frame,
-                    color_offset,
-                    palette,
-                    background,
-                    text_pair,
-                    &seed,
-                );
-            }
-            Direction::Horizontal => {
-                self.draw_horizontal(
-                    &animated,
-                    &mut frame,
-                    color_offset,
-                    palette,
-                    background,
-                    text_pair,
-                    &seed,
-                );
-            }
+            Direction::Vertical => self.draw_vertical(&animated, &mut frame, resolve),
+            Direction::Horizontal => self.draw_horizontal(&animated, &mut frame, resolve),
         }
 
         let geometry = frame.into_geometry();
@@ -295,16 +282,11 @@ where
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn draw_vertical(
         &self,
         animated: &[(EntryLayout, Vec<f32>)],
         frame: &mut Frame<Renderer>,
-        color_offset: usize,
-        palette: &crate::palette::Resolved,
-        background: crate::core::Color,
-        text_pair: crate::color::Pair,
-        seed: &crate::palette::Seed,
+        resolve: impl Fn(usize, Option<crate::Color>) -> crate::core::Color,
     ) {
         for (i, (entry, (el, outlier_radii))) in self.data.entries.iter().zip(animated.iter()).enumerate() {
             // Box quartiles are interrelated — if any is non-finite, drop
@@ -313,12 +295,7 @@ where
             if !entry_is_finite(el) {
                 continue;
             }
-            // Resolve color
-            let base_color = if let Some(entry_color) = entry.color {
-                entry_color.resolve(background, text_pair, seed, None)
-            } else {
-                palette.get(color_offset + i).resolve(background, text_pair, seed, None)
-            };
+            let base_color = resolve(i, entry.color);
 
             let fill_color = crate::core::Color {
                 a: base_color.a * 0.3,
@@ -393,27 +370,17 @@ where
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn draw_horizontal(
         &self,
         animated: &[(EntryLayout, Vec<f32>)],
         frame: &mut Frame<Renderer>,
-        color_offset: usize,
-        palette: &crate::palette::Resolved,
-        background: crate::core::Color,
-        text_pair: crate::color::Pair,
-        seed: &crate::palette::Seed,
+        resolve: impl Fn(usize, Option<crate::Color>) -> crate::core::Color,
     ) {
         for (i, (entry, (el, outlier_radii))) in self.data.entries.iter().zip(animated.iter()).enumerate() {
             if !entry_is_finite(el) {
                 continue;
             }
-            // Resolve color
-            let base_color = if let Some(entry_color) = entry.color {
-                entry_color.resolve(background, text_pair, seed, None)
-            } else {
-                palette.get(color_offset + i).resolve(background, text_pair, seed, None)
-            };
+            let base_color = resolve(i, entry.color);
 
             let fill_color = crate::core::Color {
                 a: base_color.a * 0.3,

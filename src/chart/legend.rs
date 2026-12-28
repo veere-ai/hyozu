@@ -535,7 +535,7 @@ where
                         );
                     }
                     LegendSwatch::Marker { marker, opacity } => {
-                        let point = key::Marker::resolve(marker, font_size, raw_swatch, background, text_pair, &seed);
+                        let point = key::Marker::resolve(marker, font_size, raw_swatch, background, text_pair, &roles);
                         draw_symbol(
                             renderer,
                             Point::new(x, row_y),
