@@ -998,6 +998,7 @@ where
         // categorical sub-palette sized to the distinct-key count. Theme is
         // invariant across series, so compute the seed once per draw.
         let seed = theme.seed();
+        let roles = theme.semantic_seed(seed);
 
         // Track rail: a faint full-extent pill behind every bar showing the
         // axis range the bar grows within (Recharts `<Bar background>`).
@@ -1071,20 +1072,14 @@ where
 
             // Resolve per-bar colors following the priority chain:
             // point_colors > color_by > series.color > palette fallback.
+            let fallback = palette.get(color_offset + series_idx);
             let bar_colors: Vec<crate::core::Color> = rects
                 .iter()
                 .enumerate()
                 .map(|(i, _)| {
-                    let resolved = if let Some(pc) = series.point_color(i) {
-                        *pc
-                    } else if let Some(c) = fill_colors.as_ref().and_then(|v| v[i]) {
-                        c
-                    } else if let Some(sc) = series.color {
-                        sc
-                    } else {
-                        palette.get(color_offset + series_idx)
-                    };
-                    resolved.resolve(background, text_pair, &seed, None)
+                    let encoded = fill_colors.as_ref().and_then(|v| v[i]);
+                    let (color, colors) = series.fill(i, encoded, fallback, &seed, &roles);
+                    color.resolve(background, text_pair, colors, None)
                 })
                 .collect();
 

@@ -869,6 +869,28 @@ mod tests {
     }
 
     #[test]
+    fn manual_roles_follow_the_display_without_recoloring_points_or_fallbacks() {
+        let palette = test_seed();
+        let roles = Seed {
+            success: crate::core::Color::from_rgb8(8, 135, 67),
+            ..palette
+        };
+        assert_ne!(palette.success, roles.success);
+        let mut bars = crate::bar([4., 5., 6.]);
+        bars.set_point_color(0, Color::Success);
+        let fills = key(|i, _| if i < 2 { "gain" } else { "other" })
+            .manual([("gain", Color::Success)])
+            .resolve_fill(&points(&[4., 5., 6.]), &palette, None);
+        let resolve = |i: usize| {
+            let (color, seed) = bars.fill(i, fills[i], Color::Success, &palette, &roles);
+            color.resolve_seed(seed)
+        };
+        assert_eq!(resolve(0), palette.success);
+        assert_eq!(resolve(1), roles.success);
+        assert_eq!(resolve(2), palette.success);
+    }
+
+    #[test]
     fn manual_miss_returns_none_for_unmatched_key() {
         // Key "c" has no mapping → resolve_fill returns None for that slot,
         // which the caller falls through on.

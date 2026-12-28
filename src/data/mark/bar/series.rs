@@ -115,6 +115,23 @@ impl Series {
         fallback
     }
 
+    /// Resolve a cached fill at draw or hover time. Only encoded roles
+    /// use the semantic palette. Point overrides still take precedence.
+    pub(crate) fn fill<'a>(
+        &self,
+        i: usize,
+        encoded: Option<Color>,
+        fallback: Color,
+        palette: &'a Seed,
+        roles: &'a Seed,
+    ) -> (Color, &'a Seed) {
+        match (self.point_color(i), encoded) {
+            (Some(&point), _) => (point, palette),
+            (_, Some(color)) => (color, roles),
+            _ => (self.color.unwrap_or(fallback), palette),
+        }
+    }
+
     /// Configure data labels for this series.
     pub fn with_labels(mut self, label: impl Into<Label>) -> Self {
         self.label = Some(label.into());

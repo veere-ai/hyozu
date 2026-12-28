@@ -59,6 +59,12 @@ pub trait Design {
         }
     }
 
+    /// Resolve named colors in data encodings independently of the order
+    /// used to generate series colors. By default both use the same seed.
+    fn semantic_seed(&self, palette: Seed) -> Seed {
+        palette
+    }
+
     /// Returns the color for dividers (grid lines, separators).
     fn divider_color(&self) -> Color;
 
@@ -251,6 +257,10 @@ impl<T: Design> Design for &T {
 
     fn seed(&self) -> Seed {
         (*self).seed()
+    }
+
+    fn semantic_seed(&self, palette: Seed) -> Seed {
+        (*self).semantic_seed(palette)
     }
 
     fn divider_color(&self) -> Color {

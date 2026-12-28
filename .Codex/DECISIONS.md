@@ -434,3 +434,35 @@ This keeps the original paint, placement and font selection intact. Each caller 
 ### Followups
 
 None.
+
+## D15 — Resolve encoded colors against the display design
+
+**Date** 2026-12-28 · **Context** Signed bar colors on dev · **Status** decided
+
+### Issue
+
+The order of a chart's series palette may differ from its named success and danger colors. Freezing those colors when building the data loses the choice of display design when a chart moves between screen and print.
+
+### Investigation
+
+At `762de58`, `src/design.rs:30–60` derives the palette seed from the first five series colors. Both the bar renderer in `src/chart/plot_area/bars.rs:1064–1088` and the tooltip in `src/chart.rs:3665–3683` use the same seed to paint the manually encoded fills.
+
+### Options
+
+| | A — Reorder the palette | B — Rebuild the chart per design | **C — Resolve encoded roles when painting** |
+|---|---|---|---|
+| Existing charts | Changes categorical colors | Retains colors | **Preserves series and point overrides** |
+| Cost | No new API | Repeats extraction | **One additional seed, reuses the cached fill plan** |
+| Screen and print | Forces both palettes into one order | Requires a separate data pass | **Uses the design already chosen by the renderer** |
+
+### Decision
+
+**Use C.** Add `Design::semantic_seed` with an identity default. Use this seed for bar fill encodings in both the plot and its tooltip. Keep the original palette for series assignment and point colors.
+
+### Why
+
+A design can choose its own role colors without changing other designs or repeating the work of mapping data to colors. The two render paths share a single precedence rule.
+
+### Followups
+
+None.

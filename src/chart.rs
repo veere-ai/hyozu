@@ -3542,6 +3542,7 @@ where
     let background = design.background_color();
     let text_pair = design.text_pair();
     let seed = design.seed();
+    let roles = design.semantic_seed(seed);
     let palette = scene.resolve_palette(design);
     // Build tooltip entries and collect pixel positions
     let line_tag = tree::Tag::of::<plot_area::line::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
@@ -3672,13 +3673,8 @@ where
                     .get(series_idx)
                     .and_then(|plan| plan.as_ref())
                     .and_then(|plan| plan.color_at(pt_idx, &seed, scene.user_palette()));
-                let resolved = bar_series
-                    .point_color(pt_idx)
-                    .copied()
-                    .or(encoded)
-                    .or(bar_series.color)
-                    .unwrap_or(fallback);
-                bars_resolved_color = Some(resolved.resolve(background, text_pair, &seed, None));
+                let (color, colors) = bar_series.fill(pt_idx, encoded, fallback, &seed, &roles);
+                bars_resolved_color = Some(color.resolve(background, text_pair, colors, None));
 
                 (
                     crate::data::Datum { x: pt.x, y: pt.y },
