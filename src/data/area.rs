@@ -336,11 +336,9 @@ impl Area {
                         for (i, e) in bp.entries.iter().enumerate() {
                             x_min = x_min.min(i as f64);
                             x_max = x_max.max(i as f64);
-                            y_min = y_min.min(e.min);
-                            y_max = y_max.max(e.max);
-                            for &o in &e.outliers {
-                                y_min = y_min.min(o);
-                                y_max = y_max.max(o);
+                            for value in e.extent() {
+                                y_min = y_min.min(value);
+                                y_max = y_max.max(value);
                             }
                         }
                     }
@@ -348,11 +346,9 @@ impl Area {
                         for (i, e) in bp.entries.iter().enumerate() {
                             y_min = y_min.min(i as f64);
                             y_max = y_max.max(i as f64);
-                            x_min = x_min.min(e.min);
-                            x_max = x_max.max(e.max);
-                            for &o in &e.outliers {
-                                x_min = x_min.min(o);
-                                x_max = x_max.max(o);
+                            for value in e.extent() {
+                                x_min = x_min.min(value);
+                                x_max = x_max.max(value);
                             }
                         }
                     }

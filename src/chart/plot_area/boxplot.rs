@@ -4,7 +4,7 @@ use crate::core::layout::Limits;
 use crate::core::widget::{Tree, tree};
 use crate::core::{Point, Rectangle, Size};
 use crate::data::Datum;
-use crate::mark::boxplot::Direction;
+use crate::mark::boxplot::{Direction, Stats};
 use crate::widget::canvas::{Frame, Path, Stroke};
 
 use crate::core::text;
@@ -121,14 +121,21 @@ where
                 for (i, entry) in self.data.entries.iter().enumerate() {
                     let center_x = to_pixel(domain, rect, Datum::x(i as f64)).x;
 
-                    let q1_y = to_pixel(domain, rect, Datum::new(i as f64, entry.q1)).y;
-                    let q3_y = to_pixel(domain, rect, Datum::new(i as f64, entry.q3)).y;
-                    let min_y = to_pixel(domain, rect, Datum::new(i as f64, entry.min)).y;
-                    let max_y = to_pixel(domain, rect, Datum::new(i as f64, entry.max)).y;
-                    let median_y = to_pixel(domain, rect, Datum::new(i as f64, entry.median)).y;
+                    // Keep an empty slot aligned with its category. Non-finite
+                    // coordinates are skipped by the draw pass.
+                    let y = |get: fn(&Stats) -> f64| {
+                        entry
+                            .stats()
+                            .map_or(f32::NAN, |s| to_pixel(domain, rect, Datum::new(i as f64, get(s))).y)
+                    };
+                    let q1_y = y(Stats::q1);
+                    let q3_y = y(Stats::q3);
+                    let min_y = y(Stats::min);
+                    let max_y = y(Stats::max);
+                    let median_y = y(Stats::median);
 
                     let outlier_ys: Vec<f32> = entry
-                        .outliers
+                        .outliers()
                         .iter()
                         .map(|&o| to_pixel(domain, rect, Datum::new(i as f64, o)).y)
                         .collect();
@@ -164,14 +171,19 @@ where
                 for (i, entry) in self.data.entries.iter().enumerate() {
                     let center_y = to_pixel(domain, rect, Datum::y(i as f64)).y;
 
-                    let q1_x = to_pixel(domain, rect, Datum::new(entry.q1, i as f64)).x;
-                    let q3_x = to_pixel(domain, rect, Datum::new(entry.q3, i as f64)).x;
-                    let min_x = to_pixel(domain, rect, Datum::new(entry.min, i as f64)).x;
-                    let max_x = to_pixel(domain, rect, Datum::new(entry.max, i as f64)).x;
-                    let median_x = to_pixel(domain, rect, Datum::new(entry.median, i as f64)).x;
+                    let x = |get: fn(&Stats) -> f64| {
+                        entry
+                            .stats()
+                            .map_or(f32::NAN, |s| to_pixel(domain, rect, Datum::new(get(s), i as f64)).x)
+                    };
+                    let q1_x = x(Stats::q1);
+                    let q3_x = x(Stats::q3);
+                    let min_x = x(Stats::min);
+                    let max_x = x(Stats::max);
+                    let median_x = x(Stats::median);
 
                     let outlier_xs: Vec<f32> = entry
-                        .outliers
+                        .outliers()
                         .iter()
                         .map(|&o| to_pixel(domain, rect, Datum::new(o, i as f64)).x)
                         .collect();
@@ -247,7 +259,7 @@ where
             .iter()
             .enumerate()
             .map(|(i, cur)| {
-                let prev = state.previous_entries.get(i);
+                let prev = state.previous_entries.get(i).filter(|entry| entry_is_finite(entry));
                 animate_entry(cur, prev, progress)
             })
             .collect();

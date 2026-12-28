@@ -69,6 +69,26 @@ fn runs(recording: &Recording) -> Vec<&Run> {
 }
 
 #[test]
+fn empty_boxplot_samples_leave_a_gap_and_keep_the_next_category() {
+    for horizontal in [false, true] {
+        let boxes = crate::boxplot([
+            crate::entry_from_data(&[]).with_color(MARKS[0]),
+            crate::entry_from_data(&[0.]).with_color(MARKS[1]),
+        ]);
+        let boxes = if horizontal { boxes.horizontal() } else { boxes };
+        let recording = record(&crate::data(boxes).animate(false));
+        let drawn = |color| {
+            recording.primitives().iter().any(|p| {
+                matches!(p, Primitive::Path(path)
+                if matches!(path.paint(), Paint::Stroke(stroke) if stroke.style() == &Style::Solid(color)))
+            })
+        };
+        assert!(!drawn(MARKS[0]));
+        assert!(drawn(MARKS[1]));
+    }
+}
+
+#[test]
 fn recorded_label_bounds_follow_the_placed_values_only() {
     let value = "123,456,789,000";
     let label = crate::bar::Label::new().with_format(move |_| value.to_owned());

@@ -1227,23 +1227,15 @@ where
                                 extent.include(i as f64);
                             }
                         } else {
-                            for e in &bp.entries {
-                                extent.include(e.min);
-                                extent.include(e.max);
-                                for &o in &e.outliers {
-                                    extent.include(o);
-                                }
+                            for value in bp.entries.iter().flat_map(|e| e.extent()) {
+                                extent.include(value);
                             }
                         }
                     }
                     crate::mark::boxplot::Direction::Horizontal => {
                         if is_x_axis {
-                            for e in &bp.entries {
-                                extent.include(e.min);
-                                extent.include(e.max);
-                                for &o in &e.outliers {
-                                    extent.include(o);
-                                }
+                            for value in bp.entries.iter().flat_map(|e| e.extent()) {
+                                extent.include(value);
                             }
                         } else {
                             for (i, _) in bp.entries.iter().enumerate() {

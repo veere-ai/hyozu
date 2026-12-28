@@ -655,3 +655,35 @@ An author can distinguish targets by pattern without depending on color. The val
 ### Followups
 
 Revisit automatic styling only if a chart theme defines roles for specific kinds of reference lines.
+
+## D22 — Read distribution summaries from the plotted entries
+
+**Date** 2026-12-28 · **Context** Box plots and violins · **Status** decided
+
+### Issue
+
+A reader who needs exact quartiles should get the same numbers as the chart. An empty category must remain distinguishable from a sample containing a single zero.
+
+### Investigation
+
+At `ef00c47`, `src/data/mark/boxplot.rs:34` creates five zeros for an empty sample. Its whiskers stop at observations inside the fences. The overlay in `src/data/mark/violin.rs:97` uses the full sample range. Neither entry exposes the number of observations.
+
+### Options
+
+| | A — Recompute in each client | **B — Read the stored summary** | C — Retain raw samples |
+|---|---|---|---|
+| Fidelity | Each client must match both whisker conventions | **Same values as the marks** | Requires a second calculation |
+| Storage | Clients retain observations | **One count alongside existing statistics** | Grows with sample size |
+| Precomputed data | Original samples unavailable | **Unknown count stays unknown** | Original samples unavailable |
+
+### Decision
+
+**Use B.** Expose a shared five-value summary and the sample count through read-only accessors. Keep box outliers separate. An empty sample has count zero and no summary, and retains its category without contributing to value bounds.
+
+### Why
+
+This keeps quartile interpolation in one place and preserves the distinct endpoints drawn by each mark. A precomputed density can carry a supplied overlay without implying a sample size.
+
+### Followups
+
+Revisit if precomputed entries need an explicit author-supplied count.

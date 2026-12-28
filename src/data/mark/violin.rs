@@ -2,31 +2,11 @@ use crate::color::Color;
 use crate::data::axis::{self, Axis, Kind, Orientation};
 
 pub use super::bar::Direction;
-
-/// Optional box plot statistics for overlay.
-#[derive(Debug, Clone)]
-pub struct BoxStats {
-    pub(crate) min: f64,
-    pub(crate) q1: f64,
-    pub(crate) median: f64,
-    pub(crate) q3: f64,
-    pub(crate) max: f64,
-}
-
-impl BoxStats {
-    pub fn new(min: f64, q1: f64, median: f64, q3: f64, max: f64) -> Self {
-        Self {
-            min,
-            q1,
-            median,
-            q3,
-            max,
-        }
-    }
-}
+pub use super::boxplot::Stats as BoxStats;
 
 #[derive(Debug, Clone)]
 pub struct Entry {
+    count: Option<usize>,
     /// Density curve points: (value, density) pairs, sorted by value
     pub(crate) density: Vec<(f64, f64)>,
     /// Optional box plot stats overlay
@@ -38,6 +18,7 @@ pub struct Entry {
 /// Creates a violin entry from pre-computed density points.
 pub fn violin_entry(density: impl Into<Vec<(f64, f64)>>) -> Entry {
     Entry {
+        count: None,
         density: density.into(),
         stats: None,
         name: None,
@@ -45,18 +26,18 @@ pub fn violin_entry(density: impl Into<Vec<(f64, f64)>>) -> Entry {
     }
 }
 
-/// Creates a violin entry by computing KDE from raw data.
+/// Creates a violin entry by computing KDE from finite observations.
 pub fn violin_from_data(values: &[f64]) -> Entry {
-    if values.is_empty() {
-        return violin_entry(vec![]);
-    }
-
-    let mut sorted: Vec<f64> = values.to_vec();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-
+    let sorted = super::boxplot::sample(values);
+    let Some(stats) = BoxStats::from_sorted(&sorted) else {
+        return Entry {
+            count: Some(0),
+            ..violin_entry(vec![])
+        };
+    };
     let n = sorted.len();
-    let min = sorted[0];
-    let max = sorted[n - 1];
+    let min = stats.min;
+    let max = stats.max;
 
     // Compute bandwidth using Silverman's rule of thumb
     let mean: f64 = sorted.iter().sum::<f64>() / n as f64;
@@ -87,14 +68,10 @@ pub fn violin_from_data(values: &[f64]) -> Entry {
         })
         .collect();
 
-    // Compute box stats
-    let median = percentile(&sorted, 50.0);
-    let q1 = percentile(&sorted, 25.0);
-    let q3 = percentile(&sorted, 75.0);
-
     Entry {
+        count: Some(n),
         density,
-        stats: Some(BoxStats::new(min, q1, median, q3, max)),
+        stats: Some(stats),
         name: None,
         color: None,
     }
@@ -104,23 +81,18 @@ fn gaussian_kernel(x: f64) -> f64 {
     (-(x * x) / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt()
 }
 
-fn percentile(sorted: &[f64], p: f64) -> f64 {
-    if sorted.is_empty() {
-        return 0.0;
-    }
-    if sorted.len() == 1 {
-        return sorted[0];
-    }
-
-    let k = (p / 100.0) * (sorted.len() - 1) as f64;
-    let f = k.floor() as usize;
-    let c = (f + 1).min(sorted.len() - 1);
-    let d = k - f as f64;
-
-    sorted[f] + d * (sorted[c] - sorted[f])
-}
-
 impl Entry {
+    /// Number of finite observations, unknown for pre-computed densities.
+    pub fn count(&self) -> Option<usize> {
+        self.count
+    }
+
+    /// The overlay's sample extrema and quartiles, absent for an empty sample
+    /// or a density without an explicit overlay.
+    pub fn stats(&self) -> Option<&BoxStats> {
+        self.stats.as_ref()
+    }
+
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
