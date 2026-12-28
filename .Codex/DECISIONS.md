@@ -844,3 +844,34 @@ The host retains control of identity and access while the renderer resolves the 
 ### Followups
 
 None.
+
+## D28 — Fit crossing map scopes on one longitude frame
+
+**Date** 2026-12-28 · **Context** Veere D745, Oracle unanimous B · **Status** decided
+
+### Issue
+
+The longitude range 165.67° to 188.13° spans 22.46°. Wrapping observations to signed longitude without moving the map seam separates neighboring observations and land.
+
+### Investigation
+
+At `a58bee0`, `src/geo.rs` split imported polygons at ±180° and fitted literal longitude bounds. The cached plane in `src/chart/plot_area/geo.rs` filtered features before projecting them. Changing only point positions left western islands outside the frame.
+
+### Options
+
+| | A — Normalize points | **B — Use the fitted scope's meridian** | C — Add an independent center |
+|---|---|---|---|
+| Regional fit | Splits date-line groups | **One continuous regional frame** | Requires a second input |
+| Integration | Keeps the old cut | **Existing custom bounds and cache key** | Another setting to coordinate |
+
+### Decision
+
+**Use B.** An ordered custom interval extending past ±180° centers the projection on its midpoint. Split land at the opposite meridian. Expose the same longitude and rings to label placement. Retain ordinary scopes, insets, and source coordinates.
+
+### Why
+
+A single cached plane keeps polygon drawing, labels, points, picking and recorded output aligned.
+
+### Followups
+
+None.

@@ -133,22 +133,20 @@ impl Plane {
                 .unzip();
         } else {
             let fitted = Projection::new(projection).fit_scope(bounds.width, bounds.height, scope);
-            let filtered = data.filter_by_scope(scope);
-
-            self.projected_polygons = filtered
+            (self.filtered_ids, self.projected_polygons) = data
                 .features
                 .iter()
-                .map(|feature| {
-                    feature
-                        .polygons
-                        .iter()
-                        .map(|ring| ring.iter().map(|&(lon, lat)| fitted.project(lon, lat)).collect())
-                        .collect()
+                .filter_map(|feature| {
+                    let mut rings = scope.rings(feature).into_owned();
+                    if rings.is_empty() {
+                        return None;
+                    }
+                    for (lon, lat) in rings.iter_mut().flatten() {
+                        (*lon, *lat) = fitted.project(*lon, *lat);
+                    }
+                    Some((feature.id.clone(), rings))
                 })
-                .collect();
-
-            self.filtered_ids = filtered.features.iter().map(|f| f.id.clone()).collect();
-
+                .unzip();
             self.fitted = Some(fitted);
         }
         self.feature_bboxes = self
@@ -269,6 +267,47 @@ mod tests {
             y: 0.0,
             width,
             height,
+        }
+    }
+
+    #[test]
+    fn date_line_crops_reproject_land_and_hits_on_the_same_seam_as_points() {
+        use crate::geo::{GeoBounds, GeoFeature};
+
+        let box_at = |id: &str, west, east| GeoFeature {
+            id: id.into(),
+            name: id.into(),
+            polygons: vec![vec![(west, -19.), (east, -19.), (east, -17.), (west, -17.)]],
+            properties: Default::default(),
+        };
+        let atlas = Arc::new(GeoData::new(vec![
+            box_at("island", -173., -171.),
+            box_at("strait", 179., -179.),
+            box_at("opposite", -5., 5.),
+        ]));
+        let data = Some(atlas.clone());
+        let mut plane = Plane::new();
+        let kind = ProjectionKind::NaturalEarth;
+        for view in [rect(300., 440.), rect(620., 250.)] {
+            for west in [164., -196.] {
+                let scope = MapScope::Custom(GeoBounds::new(west, -40., west + 26., -8.));
+                plane.ensure(view, &data, scope, kind);
+                assert_eq!(atlas.filter_by_scope(scope).len(), 2);
+                assert_eq!(plane.filtered_ids.len(), 2);
+                for (index, lon) in [188., 180.].into_iter().enumerate() {
+                    let point = plane.project_point(lon, -18.);
+                    assert!(view.contains(point));
+                    assert_eq!(point, plane.project_point(lon - 360., -18.));
+                    assert_eq!(hit_test(&plane, point), Some(index));
+                }
+            }
+            plane.ensure(view, &data, MapScope::World, kind);
+            assert_eq!(plane.projected_polygons[1].len(), 2);
+            assert_eq!(plane.project_point(188., -18.), plane.project_point(-172., -18.));
+            for lon in [179.5, -179.5] {
+                assert_eq!(hit_test(&plane, plane.project_point(lon, -18.)), Some(1));
+            }
+            assert_eq!(hit_test(&plane, plane.project_point(0., -18.)), Some(2));
         }
     }
 

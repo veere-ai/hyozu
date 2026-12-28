@@ -7,6 +7,7 @@
 #[cfg(feature = "simple-features")]
 pub mod features;
 
+mod longitude;
 mod tiles;
 
 pub use tiles::Tiles;
@@ -64,6 +65,8 @@ pub enum MapScope {
     LatinAmerica,
     Asia,
     Africa,
+    /// Use a continuous longitude interval. For a date-line crop, extend
+    /// one end past ±180° (e.g. 165° to 190°) to center the projection there.
     Custom(GeoBounds),
 }
 
@@ -167,24 +170,16 @@ impl GeoData {
         Some(bounds)
     }
 
-    /// Returns a new `GeoData` containing only features whose bounding
-    /// box intersects the primary view or whose vertices fall in a US inset.
+    /// Features intersecting the scope, preserving the source coordinates.
+    /// Use [MapScope::rings] for geometry in the view's frame.
     pub fn filter_by_scope(&self, scope: MapScope) -> GeoData {
-        let scope_bounds = scope.bounds();
-        let filtered: Vec<GeoFeature> = self
-            .features
-            .iter()
-            .filter(|f| {
-                f.bounds().is_some_and(|b| b.intersects(&scope_bounds))
-                    || (scope == MapScope::UnitedStates
-                        && f.polygons
-                            .iter()
-                            .flatten()
-                            .any(|&(lon, lat)| us_inset(lon, lat).is_some()))
-            })
-            .cloned()
-            .collect();
-        GeoData::new(filtered)
+        GeoData::new(
+            self.features
+                .iter()
+                .filter(|f| !scope.rings(f).is_empty())
+                .cloned()
+                .collect(),
+        )
     }
 
     /// Returns a new `GeoData` containing only features where the given
@@ -236,6 +231,7 @@ pub enum ProjectionKind {
 #[derive(Debug, Clone, Copy)]
 pub struct Projection {
     kind: ProjectionKind,
+    meridian: f32,
     main: Transform,
     insets: Option<[Transform; 2]>,
 }
@@ -253,6 +249,7 @@ impl Projection {
     pub fn new(kind: ProjectionKind) -> Self {
         Self {
             kind,
+            meridian: 0.,
             main: Transform {
                 scale: 1.0,
                 translate_x: 0.0,
@@ -283,6 +280,7 @@ impl Projection {
     /// Input: `(lon, lat)` in degrees — longitude first, latitude second.
     /// Output: `(x, y)` in pixels within the fitted viewport.
     pub fn project(&self, lon: f32, lat: f32) -> (f32, f32) {
+        let lon = longitude::around(self.meridian, lon) - self.meridian;
         let (fit, lon) = match &self.insets {
             Some(insets) => us_inset(lon, lat).map_or((&self.main, lon), |(index, lon)| (&insets[index], lon)),
             None => (&self.main, lon),
@@ -338,7 +336,7 @@ impl Projection {
             let (right, top) = fitted.project(area.max_lon, area.max_lat);
             let inset = |bounds, west: f32, width: f32, height: f32| {
                 let height = height * (bottom - top);
-                let mut fit = self.fit_size(width * (right - left), height, bounds).main;
+                let mut fit = self.fit_frame(width * (right - left), height, bounds).main;
                 fit.translate_x += left + west * (right - left);
                 fit.translate_y += bottom - height;
                 fit
@@ -353,7 +351,16 @@ impl Projection {
     ///
     /// Analogous to D3's `projection.fitSize([width, height], object)`.
     /// Preserves aspect ratio; blank bands appear on the shorter axis.
-    pub fn fit_size(mut self, width: f32, height: f32, bounds: GeoBounds) -> Self {
+    pub fn fit_size(mut self, width: f32, height: f32, mut bounds: GeoBounds) -> Self {
+        self.meridian = bounds.meridian();
+        bounds.min_lon -= self.meridian;
+        bounds.max_lon -= self.meridian;
+        self.fit_frame(width, height, bounds)
+    }
+
+    // The frame is already relative to the central meridian. In particular,
+    // Alaska's inset has its own unrolled interval within the US preset.
+    fn fit_frame(mut self, width: f32, height: f32, bounds: GeoBounds) -> Self {
         self.insets = None;
         // Project all four corners (non-linear projections produce different
         // extents at different latitudes).
@@ -362,8 +369,17 @@ impl Projection {
         let (x2, y2) = self.project_raw(bounds.min_lon, bounds.min_lat);
         let (x3, y3) = self.project_raw(bounds.max_lon, bounds.min_lat);
 
-        let px_min = x0.min(x1).min(x2).min(x3);
-        let px_max = x0.max(x1).max(x2).max(x3);
+        let mut px_min = x0.min(x1).min(x2).min(x3);
+        let mut px_max = x0.max(x1).max(x2).max(x3);
+        if self.meridian != 0.
+            && self.kind == ProjectionKind::NaturalEarth
+            && bounds.min_lat < 0.
+            && bounds.max_lat > 0.
+        {
+            // Natural Earth is widest at the equator.
+            px_min = px_min.min(self.project_raw(bounds.min_lon, 0.).0);
+            px_max = px_max.max(self.project_raw(bounds.max_lon, 0.).0);
+        }
         let py_min = y0.min(y1).min(y2).min(y3);
         let py_max = y0.max(y1).max(y2).max(y3);
 
@@ -529,72 +545,7 @@ mod geojson_parser {
             })
             .collect();
 
-        let split = split_antimeridian(ring);
-        split.into_iter().filter(|r| r.len() >= 3).collect()
-    }
-
-    /// Splits a polygon ring that crosses the antimeridian (±180 longitude)
-    /// into separate eastern and western halves.
-    ///
-    /// If no crossing is detected the original ring is returned as-is.
-    fn split_antimeridian(ring: Vec<(f32, f32)>) -> Vec<Vec<(f32, f32)>> {
-        if ring.len() < 2 {
-            return vec![ring];
-        }
-
-        // Detect whether any crossing occurs.
-        let has_crossing = ring.windows(2).any(|w| (w[1].0 - w[0].0).abs() > 180.0);
-
-        if !has_crossing {
-            return vec![ring];
-        }
-
-        let mut east: Vec<(f32, f32)> = Vec::new();
-        let mut west: Vec<(f32, f32)> = Vec::new();
-
-        for i in 0..ring.len() {
-            let (lon, lat) = ring[i];
-
-            // Check for crossing from previous point.
-            if i > 0 {
-                let (prev_lon, prev_lat) = ring[i - 1];
-                let delta = lon - prev_lon;
-
-                if delta.abs() > 180.0 {
-                    // Interpolate latitude at the ±180 boundary.
-                    let (effective_lon, effective_prev_lon) = if delta > 0.0 {
-                        // Crossed from east to west (prev was positive, current
-                        // jumped to negative via wrapping).
-                        (lon - 360.0, prev_lon)
-                    } else {
-                        // Crossed from west to east.
-                        (lon + 360.0, prev_lon)
-                    };
-
-                    let t = (180.0_f32 - effective_prev_lon.abs()) / (effective_lon - effective_prev_lon).abs();
-                    let interp_lat = prev_lat + t * (lat - prev_lat);
-
-                    // Add boundary points to both halves.
-                    east.push((180.0, interp_lat));
-                    west.push((-180.0, interp_lat));
-                }
-            }
-
-            if lon >= 0.0 {
-                east.push((lon, lat));
-            } else {
-                west.push((lon, lat));
-            }
-        }
-
-        let mut result = Vec::new();
-        if east.len() >= 3 {
-            result.push(east);
-        }
-        if west.len() >= 3 {
-            result.push(west);
-        }
-        result
+        longitude::split(0., ring).collect()
     }
 }
 

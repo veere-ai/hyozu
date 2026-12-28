@@ -11,7 +11,7 @@ use crate::encoding;
 pub struct MapPoint {
     /// Latitude in degrees (-90 to +90).
     pub(crate) lat: f64,
-    /// Longitude in degrees (-180 to +180).
+    /// Longitude in degrees (−180 to 180 or 0 to 360).
     pub(crate) lon: f64,
     /// Magnitude — drives bubble radius.
     pub(crate) value: f64,
@@ -31,6 +31,8 @@ pub struct MapPoint {
 }
 
 /// Creates a map point at the given latitude and longitude with a value.
+/// Signed and eastward longitudes share the fitted map's seam. The original
+/// longitude remains available through [MapPoint::get_lon].
 pub fn map_point(lat: impl Into<f64>, lon: impl Into<f64>, value: impl Into<f64>) -> MapPoint {
     MapPoint {
         lat: lat.into(),
