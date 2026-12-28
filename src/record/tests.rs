@@ -164,18 +164,18 @@ fn backed(recording: &Recording, label: Rectangle) -> bool {
     })
 }
 
+fn references(recording: &Recording, color: Color) -> impl Iterator<Item = (&Path, &Stroke)> {
+    recording.primitives().iter().filter_map(move |primitive| {
+        let Primitive::Path(path) = primitive else { return None };
+        let Paint::Stroke(stroke) = path.paint() else {
+            return None;
+        };
+        (stroke.style() == &Style::Solid(color)).then_some((path, stroke))
+    })
+}
+
 fn reference(recording: &Recording, color: Color) -> (&Path, &Stroke) {
-    recording
-        .primitives()
-        .iter()
-        .find_map(|primitive| {
-            let Primitive::Path(path) = primitive else { return None };
-            let Paint::Stroke(stroke) = path.paint() else {
-                return None;
-            };
-            (stroke.style() == &Style::Solid(color)).then_some((path, stroke))
-        })
-        .expect("reference line")
+    references(recording, color).next().expect("reference line")
 }
 
 #[test]
@@ -227,6 +227,36 @@ fn rules_clear_bar_values_and_use_the_space_between_bars_on_both_axes() {
                 assert!(labels[..4].iter().all(|value| !labels[4].intersects(value)));
             }
         }
+    }
+}
+
+#[test]
+fn dashed_rules_submit_separate_strokes_around_measured_bar_labels() {
+    use crate::LineStyle;
+    use crate::geometry::intersect;
+
+    for style in [LineStyle::Dashed, LineStyle::Dotted] {
+        let bars = crate::bars([80., 50., 90.]).horizontal();
+        let rule = crate::rule(53.).vertical().style(style).color(MARKS[1]);
+        let data = crate::Data::from(vec![bars.into(), rule.into()])
+            .x_axis_bounds(0., 100.)
+            .animate(false);
+        let recording = record(&data);
+        let value = recording.data_label_bounds()[1];
+        // iced walks a dashed path across subpath boundaries. Only two
+        // distinct stroke calls keep the space over the digits clear.
+        let runs: Vec<_> = references(&recording, MARKS[1])
+            .map(|(path, stroke)| {
+                assert!(!stroke.dash().is_empty());
+                let [Segment::Move(a), Segment::Line(b)] = path.segments() else {
+                    panic!("a dashed stroke must end at the gap");
+                };
+                assert!(!intersect::line_rect(*a, *b, value));
+                (*a, *b)
+            })
+            .collect();
+        assert_eq!(runs.len(), 2);
+        assert!(intersect::line_rect(runs[0].1, runs[1].0, value));
     }
 }
 

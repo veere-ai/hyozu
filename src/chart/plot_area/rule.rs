@@ -20,7 +20,7 @@ where
     /// Endpoints on the data rectangle. Empty outside the visible domain.
     pub segment: Option<(Point, Point)>,
     /// The stroke leaves the original surface intact under value labels.
-    stroke: Option<Path>,
+    strokes: Vec<Path>,
     backed: bool,
     /// Final caption rectangle in the same coordinates as the stroke.
     pub label_rect: Option<Rectangle>,
@@ -60,7 +60,7 @@ where
             state: tree::State::new(State::<Renderer::Paragraph> {
                 position: 0.0,
                 segment: None,
-                stroke: None,
+                strokes: Vec::new(),
                 backed: false,
                 label_rect: None,
                 label: paragraph::Plain::default(),
@@ -116,7 +116,10 @@ where
 
         state.label_rect = None;
         state.segment = segment(self.data.orientation, state.position, rect);
-        state.stroke = state.segment.map(|(from, to)| Path::line(from, to));
+        state.strokes.clear();
+        if let Some((from, to)) = state.segment {
+            state.strokes.push(Path::line(from, to));
+        }
 
         // Shape the rule's label. The 11 px size is intrinsic to the mark;
         // the design supplies the font base (default font when the chart has
@@ -186,18 +189,27 @@ where
             return;
         }
         gaps.sort_unstable_by(|a, b| along(a.0).total_cmp(&along(b.0)));
-        state.stroke = Some(Path::new(|builder| {
-            let mut cursor = from;
-            for (start, end) in gaps.into_iter().chain([(to, to)]) {
-                if along(cursor) < along(start) {
-                    builder.move_to(cursor);
-                    builder.line_to(start);
-                }
-                if along(cursor) < along(end) {
-                    cursor = end;
-                }
+        let mut cursor = from;
+        let runs = gaps.into_iter().chain([(to, to)]).filter_map(|(start, end)| {
+            let run = (along(cursor) < along(start)).then_some((cursor, start));
+            if along(cursor) < along(end) {
+                cursor = end;
             }
-        }));
+            run
+        });
+        state.strokes.clear();
+        if line::dash_segments(&self.data.style).is_empty() {
+            state.strokes.push(Path::new(|builder| {
+                for (start, end) in runs {
+                    builder.move_to(start);
+                    builder.line_to(end);
+                }
+            }));
+        } else {
+            // As in line::stroke_runs, separate paths prevent iced's
+            // dasher from drawing the jump across a label.
+            state.strokes.extend(runs.map(|(start, end)| Path::line(start, end)));
+        }
     }
 
     /// Draws the rule line
@@ -235,9 +247,9 @@ where
     {
         let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
 
-        let Some(path) = &state.stroke else {
+        if state.segment.is_none() {
             return;
-        };
+        }
 
         let background = theme.background_color();
         let text_pair = theme.text_pair();
@@ -252,7 +264,10 @@ where
             text_pair.resolve(background, None)
         };
 
-        frame.stroke(path, line::stroke(line_color, self.data.width, &self.data.style));
+        let stroke = line::stroke(line_color, self.data.width, &self.data.style);
+        for path in &state.strokes {
+            frame.stroke(path, stroke.clone());
+        }
 
         let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
         let geometry = frame.into_geometry();

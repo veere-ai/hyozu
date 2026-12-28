@@ -604,7 +604,7 @@ pub(super) fn stroke(color: crate::core::Color, width: f32, style: &LineStyle) -
 ///
 /// Borrows `Custom`'s segment vec; the returned slice is only valid for as
 /// long as the borrowed `style`.
-fn dash_segments(style: &LineStyle) -> &[f32] {
+pub(super) fn dash_segments(style: &LineStyle) -> &[f32] {
     match style {
         LineStyle::Solid => &[],
         LineStyle::Dashed => &[8.0, 4.0],
