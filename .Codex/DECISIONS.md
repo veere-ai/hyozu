@@ -938,3 +938,34 @@ The caller owns filtering and chooses which reading to show. The default answers
 ### Followups
 
 Revisit B if callers need independent density filters and simultaneous point overlays.
+
+## D31 — Distinguish opacity differences in marker legends
+
+**Date** 2026-12-28 · **Context** D24, D25 · **Status** decided
+
+### Issue
+
+A map and scatter chart can use the same categories and colors but different opacity to manage overlap. Authors need to know when that single choice prevents sharing a legend.
+
+### Investigation
+
+At `f3a0ffb`, `src/chart/legend/key.rs:108` resolves each marker fill with its own opacity. A fill at 82% and a solid fill yield distinct signatures even with matching labels, sizes, outlines and hues.
+
+### Options
+
+| | A — Exact comparison only | **B — Separate opacity comparison** | C — Ignore opacity in equality |
+|---|---|---|---|
+| Author feedback | Cannot identify the difference | **Can name the difference** | Hides the difference |
+| Shared swatches | Exact | **Exact** | Can misrepresent either plot |
+
+### Decision
+
+**Use B.** Keep equality exact. Give callers a separate comparison that requires at least one differing visible fill alpha, identical ordered labels and equal remaining properties.
+
+### Why
+
+The author can preserve different opacity where it improves readability. Callers need no access to private drawing details.
+
+### Followups
+
+Revisit the scope if a different mark needs its own explanation.

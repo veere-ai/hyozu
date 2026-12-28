@@ -12,6 +12,45 @@ pub struct Signature {
     entries: Vec<(String, Sample)>,
 }
 
+impl Signature {
+    /// Whether the ordered keys differ only in the opacity of visible marker fills.
+    /// Use equality to decide whether a single legend can represent both charts.
+    #[must_use]
+    pub fn differs_only_in_marker_opacity(&self, other: &Self) -> bool {
+        if self.size != other.size || self.entries.len() != other.entries.len() {
+            return false;
+        }
+        let mut changed = false;
+        for ((name, sample), (other_name, other_sample)) in self.entries.iter().zip(&other.entries) {
+            if name != other_name {
+                return false;
+            }
+            if sample == other_sample {
+                continue;
+            }
+            let (Sample::Marker(a), Sample::Marker(b)) = (sample, other_sample) else {
+                return false;
+            };
+            let (Some(fill), Some(other_fill)) = (a.fill, b.fill) else {
+                return false;
+            };
+            if !(fill.a > 0. && other_fill.a > 0.)
+                || a.shape != b.shape
+                || a.size != b.size
+                || a.stroke != b.stroke
+                || (Color {
+                    a: other_fill.a,
+                    ..fill
+                }) != other_fill
+            {
+                return false;
+            }
+            changed = true;
+        }
+        changed
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Sample {
     Square(Color),

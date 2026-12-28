@@ -95,6 +95,25 @@ fn point_and_distribution_roles_match_the_display_and_legend() {
 }
 
 #[test]
+fn marker_opacity_distinguishes_related_but_not_interchangeable_keys() {
+    let key = |points: crate::Xy, color: Color| {
+        crate::data(points.with_name("Shallow").color(color))
+            .legend(crate::legend::Config::below())
+            .legend_key(&Roles)
+            .expect("named points")
+    };
+    let map = crate::bubble_map([crate::map_point(-17., 179., 5.)]).opacity(0.82);
+    let scatter = crate::xy([(179., 42.)]);
+    let bubbles = key(map, Color::Danger);
+    let points = key(scatter.clone(), Color::Danger);
+    assert_ne!(bubbles, points);
+    assert!(bubbles.differs_only_in_marker_opacity(&points));
+    assert!(!bubbles.differs_only_in_marker_opacity(&bubbles));
+    assert!(!bubbles.differs_only_in_marker_opacity(&key(scatter.clone(), Color::Success)));
+    assert!(!bubbles.differs_only_in_marker_opacity(&key(scatter.opacity(0.), Color::Danger)));
+}
+
+#[test]
 fn waterfall_and_series_roles_match_the_display_and_legend() {
     use crate::waterfall::{EntryKind, entry};
 
