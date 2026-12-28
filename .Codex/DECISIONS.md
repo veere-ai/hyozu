@@ -307,3 +307,35 @@ A feature has the same meaning in either layout. Color bands describe the whole 
 ### Followups
 
 None.
+
+## D11 — Preserve authored axis limits in shared facets
+
+**Date** 2026-12-27 · **Context** Regional scatter panels · **Status** decided
+
+### Issue
+
+A two-panel scatter chart requested a horizontal range of 35 to 70. Sharing its axes silently changed that range to 40 to 65.
+
+### Investigation
+
+At `4e716f5`, `src/facet.rs:490–497` replaces both endpoints with bounds from the pooled data. The standalone path in `src/chart/guide.rs:719–740` already respects each explicit endpoint individually when choosing the automatic limits.
+
+### Options
+
+| | A — Restore explicit limits after rounding | **B — Reuse the standalone axis calculation** |
+|---|---|---|
+| Fully explicit axes | Correct | **Correct** |
+| One automatic end | May round against a different range | **Apply the fixed end before rounding** |
+| Maintenance | Two policies | **One policy** |
+
+### Decision
+
+**Use B.** Apply the axis's explicit limits to the pooled observations and calculate only the automatic endpoints. Keep the existing scale-sharing and logarithmic rules.
+
+### Why
+
+The same numeric bounds should have the same meaning whether a chart stands alone or belongs to a grid. Moving that policy onto the axis lets the two layouts share it.
+
+### Followups
+
+None.

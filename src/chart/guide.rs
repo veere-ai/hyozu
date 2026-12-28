@@ -717,27 +717,7 @@ where
         }
 
         let (data_min, data_max) = extent.range();
-        match (self.axis.lower_bound, self.axis.upper_bound) {
-            (Some(lower), Some(upper)) => Bounds::exact(lower, upper),
-            (lower, upper) => {
-                let min = lower.unwrap_or(data_min);
-                let max = upper.unwrap_or(data_max);
-                if !self.nice {
-                    return Bounds::exact(min, max);
-                }
-
-                let kind = match (self.axis.kind(), upper) {
-                    // A negative ceiling excludes the zero anchor. A flat
-                    // zero with a fixed ceiling can only expand downward.
-                    (Kind::ScalarAnchored, Some(ceiling)) if ceiling < 0.0 || ceiling == 0.0 && min == 0.0 => {
-                        Kind::Scalar
-                    }
-                    (kind, _) => kind,
-                };
-                let auto = kind.bounds(min, max);
-                Bounds::exact(lower.unwrap_or(auto.min()), upper.unwrap_or(auto.max()))
-            }
-        }
+        self.axis.range_bounds(data_min, data_max, self.nice)
     }
 
     /// Bounds for a log axis, validated through [`log::Domain`].

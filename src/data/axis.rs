@@ -460,6 +460,32 @@ impl Axis {
         self
     }
 
+    /// Apply explicit endpoints first, then round only the automatic ones.
+    /// Single panels and shared facets both supply their observed range here.
+    pub(crate) fn range_bounds(&self, data_min: f64, data_max: f64, nice: bool) -> Bounds {
+        match (self.lower_bound, self.upper_bound) {
+            (Some(lower), Some(upper)) => Bounds::exact(lower, upper),
+            (lower, upper) => {
+                let min = lower.unwrap_or(data_min);
+                let max = upper.unwrap_or(data_max);
+                if !nice {
+                    return Bounds::exact(min, max);
+                }
+
+                let kind = match (self.kind(), upper) {
+                    // A negative ceiling excludes the zero anchor. A flat
+                    // zero with a fixed ceiling can only expand downward.
+                    (Kind::ScalarAnchored, Some(ceiling)) if ceiling < 0.0 || ceiling == 0.0 && min == 0.0 => {
+                        Kind::Scalar
+                    }
+                    (kind, _) => kind,
+                };
+                let auto = kind.bounds(min, max);
+                Bounds::exact(lower.unwrap_or(auto.min()), upper.unwrap_or(auto.max()))
+            }
+        }
+    }
+
     /// Set bounds for this axis.
     ///
     /// Pass `None` to auto-scale that bound from data.

@@ -323,8 +323,8 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// Panels retain their titles, palettes and secondary axes. Shared bounds
-    /// are calculated from the pooled primary data once, at construction.
+    /// Panels retain their titles, palettes, secondary axes and explicit limits.
+    /// Automatic limits use the pooled primary data once, at construction.
     pub fn new(mut panels: Vec<Data>, columns: usize, scales: Scales) -> Option<Self> {
         if columns == 0 {
             return None;
@@ -488,18 +488,43 @@ fn pool(panels: &mut [Data], members: &[usize], x: bool, y: bool) {
 /// same nice ticks a lone chart would. Non-linear or un-niced scales keep
 /// the raw range.
 fn shared(axis: &crate::Axis, min: f64, max: f64, nice: bool) -> crate::Axis {
-    let (lo, hi) = if nice {
-        let bounds = axis.kind().bounds(min, max);
-        (bounds.min(), bounds.max())
-    } else {
-        (min, max)
-    };
+    let (lo, hi) = axis.range_bounds(min, max, nice).as_tuple();
     axis.clone().with_bounds(lo, hi)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sharing_preserves_explicit_and_one_sided_scatter_limits() {
+        let panels = |x_max, y_min| {
+            let data = [[(42., 3700.), (48., 4500.)], [(51., 4800.), (61., 5700.)]];
+            data.into_iter()
+                .map(|points| {
+                    crate::data(crate::xy(points))
+                        .x_axis_bounds(35., x_max)
+                        .y_axis_bounds(y_min, 6500.)
+                })
+                .collect()
+        };
+        let fixed = Grid::new(panels(Some(70.), Some(3000.)), 2, Scales::Fixed).expect("two panels");
+        for panel in fixed.panels() {
+            let x = panel.x_axis_ref().expect("x axis");
+            let y = panel.y_axis_ref().expect("y axis");
+            assert_eq!((x.lower_bound, x.upper_bound), (Some(35.), Some(70.)));
+            assert_eq!((y.lower_bound, y.upper_bound), (Some(3000.), Some(6500.)));
+        }
+        let partial = Grid::new(panels(None, None), 2, Scales::Fixed).expect("one-sided");
+        for panel in partial.panels() {
+            let x = panel.x_axis_ref().expect("x axis");
+            let y = panel.y_axis_ref().expect("y axis");
+            assert_eq!(x.lower_bound, Some(35.));
+            assert_eq!(x.upper_bound, Some(x.kind().bounds(35., 61.).max()));
+            assert_eq!(y.lower_bound, Some(y.kind().bounds(3700., 6500.).min()));
+            assert_eq!(y.upper_bound, Some(6500.));
+        }
+    }
 
     #[test]
     fn pooling_only_replaces_shared_dimensions() {
