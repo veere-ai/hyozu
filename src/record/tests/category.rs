@@ -68,3 +68,32 @@ fn numeric_ticks_ignore_word_wrapping() {
     let wrapped = record_at(&data.y_axis(|axis| axis.label_overflow(Overflow::Wrap)), size);
     assert_eq!(marks(&plain), marks(&wrapped));
 }
+
+#[test]
+fn distributions_label_groups_in_entry_order_on_either_axis() {
+    let values = [120., 180., 220., 230.];
+    let boxes = crate::boxplot([
+        crate::entry_from_data(&values).with_name("Sunflower"),
+        crate::entry_from_data(&values),
+        crate::entry_from_data(&values).with_name("Casein"),
+    ]);
+    let violins = crate::violin([
+        crate::violin_from_data(&values).with_name("Sunflower"),
+        crate::violin_from_data(&values),
+        crate::violin_from_data(&values).with_name("Casein"),
+    ]);
+    let size = Size::new(480., 320.);
+    for mark in [crate::Mark::from(boxes.clone()), violins.clone().into()] {
+        let data = crate::data(vec![mark]);
+        let vertical = record_at(&data, size);
+        assert!(line(&vertical, "Sunflower").x < line(&vertical, "1").x);
+        assert!(line(&vertical, "1").x < line(&vertical, "Casein").x);
+        let explicit = record_at(&data.x_axis_labels(["A", "B", "C"]), size);
+        assert!(line(&explicit, "A").x < line(&explicit, "C").x);
+        assert!(runs(&explicit).iter().all(|run| run.text() != "Sunflower"));
+    }
+    for mark in [crate::Mark::from(boxes.horizontal()), violins.horizontal().into()] {
+        let horizontal = record_at(&crate::data(mark), size);
+        assert_ne!(line(&horizontal, "Sunflower").y, line(&horizontal, "Casein").y);
+    }
+}

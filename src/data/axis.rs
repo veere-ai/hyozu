@@ -270,6 +270,20 @@ pub struct Axis {
 }
 
 impl Axis {
+    /// A distribution has one category per entry. Preserve the entry's
+    /// position when only some groups have names.
+    pub(crate) fn groups<'a>(orientation: Orientation, names: impl Iterator<Item = Option<&'a str>>) -> Self {
+        let labels = names
+            .enumerate()
+            .map(|(index, name)| name.map_or_else(|| index.to_string(), str::to_owned))
+            .collect::<Vec<_>>();
+        Self::new(orientation)
+            .with_kind(Kind::Categorical)
+            .labels(Placement::OnTicks)
+            .labels(labels)
+            .with_ticks(Ticks::categorical())
+    }
+
     /// Hides all visual elements of this axis while preserving its kind
     /// and bounds computation.
     ///

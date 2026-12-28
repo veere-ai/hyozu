@@ -1,5 +1,5 @@
 use crate::color::Color;
-use crate::data::axis::{self, Axis, Kind, Orientation, Placement};
+use crate::data::axis::{self, Axis, Kind, Orientation};
 
 pub use super::bar::Direction;
 
@@ -165,10 +165,7 @@ impl BoxPlot {
     /// Creates the appropriate x-axis for this box plot.
     pub fn x_axis(&self) -> Axis {
         match self.direction {
-            Direction::Vertical => Axis::new(Orientation::Bottom)
-                .with_kind(Kind::Categorical)
-                .labels(Placement::OnTicks)
-                .with_ticks(axis::tick::Ticks::categorical()),
+            Direction::Vertical => Axis::groups(Orientation::Bottom, self.entries.iter().map(Entry::name)),
             Direction::Horizontal => Axis::new(Orientation::Bottom)
                 .with_kind(Kind::Scalar)
                 .with_ticks(axis::tick::Ticks::continuous()),
@@ -181,10 +178,7 @@ impl BoxPlot {
             Direction::Vertical => Axis::new(Orientation::Left)
                 .with_kind(Kind::Scalar)
                 .with_ticks(axis::tick::Ticks::continuous()),
-            Direction::Horizontal => Axis::new(Orientation::Left)
-                .with_kind(Kind::Categorical)
-                .labels(Placement::OnTicks)
-                .with_ticks(axis::tick::Ticks::categorical()),
+            Direction::Horizontal => Axis::groups(Orientation::Left, self.entries.iter().map(Entry::name)),
         }
     }
 }
