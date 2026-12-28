@@ -38,7 +38,7 @@ fn mark_value_format(mark: &Mark) -> Option<crate::scale::Format<f64>> {
     }
 }
 
-fn legend_entries_for(
+pub(super) fn legend_entries_for(
     data: &crate::Data,
 ) -> (
     Vec<crate::data::mark::LegendEntry>,
@@ -54,6 +54,31 @@ fn legend_entries_for(
         }
     }
     (entries, entry_value_format)
+}
+
+pub(super) fn palette_for(data: &crate::Data) -> (Palette, usize) {
+    // Cycle the palette across *all* marks in one shared sequence —
+    // primary first, then secondary — so series on different axes
+    // don't both resolve to slot 0 and collide. This matches the
+    // convention in ggplot / plotly / matplotlib / vega / d3: one
+    // global data-color cycle, indexed in draw order,
+    // regardless of which axis a series belongs to.
+    let primary_marks = data.primary.marks();
+    let secondary_marks = data.secondary.marks();
+    let color_slots = palette::count_color_slots(primary_marks) + palette::count_color_slots(secondary_marks);
+    let palette_strategy = data.palette.clone().unwrap_or_else(|| {
+        let total_marks = primary_marks.len() + secondary_marks.len();
+        if total_marks >= 2 {
+            // Two or more marks → tonal, same rule the
+            // multi-mark branch of `Palette::default_for` applies.
+            Palette::TONAL
+        } else if primary_marks.is_empty() {
+            Palette::default_for(secondary_marks)
+        } else {
+            Palette::default_for(primary_marks)
+        }
+    });
+    (palette_strategy, color_slots)
 }
 
 /// Scene organizes the 7 pieces of a chart.
@@ -315,27 +340,9 @@ where
             _ => None,
         };
 
-        // Cycle the palette across *all* marks in one shared sequence —
-        // primary first, then secondary — so series on different axes
-        // don't both resolve to slot 0 and collide. This matches the
-        // convention in ggplot / plotly / matplotlib / vega / d3: one
-        // global data-color cycle, indexed in draw order,
-        // regardless of which axis a series belongs to.
         let primary_marks = data.primary.marks();
         let secondary_marks = data.secondary.marks();
-        let color_slots = palette::count_color_slots(primary_marks) + palette::count_color_slots(secondary_marks);
-        let palette_strategy = data.palette.clone().unwrap_or_else(|| {
-            let total_marks = primary_marks.len() + secondary_marks.len();
-            if total_marks >= 2 {
-                // Two or more marks → tonal, same rule the
-                // multi-mark branch of `Palette::default_for` applies.
-                Palette::TONAL
-            } else if primary_marks.is_empty() {
-                Palette::default_for(secondary_marks)
-            } else {
-                Palette::default_for(primary_marks)
-            }
-        });
+        let (palette_strategy, color_slots) = palette_for(data);
 
         // Marks with a scale legend, in `plot_area.series` order (primary
         // then secondary) with the palette slot each starts at, which is
@@ -564,6 +571,12 @@ where
     /// `Scene::layout` runs.
     pub(crate) fn plot_area_mut(&mut self) -> &mut PlotArea<'a, Message, Renderer> {
         &mut self.plot_area
+    }
+
+    pub(super) fn remove_legend(&mut self) {
+        self.legend = None;
+        self.legend_edge = None;
+        self.legend_bounds = None;
     }
 
     /// Returns a reference to the legend, if one is configured.

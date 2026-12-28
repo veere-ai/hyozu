@@ -4,6 +4,7 @@ pub mod hover;
 mod labels;
 pub mod legend;
 mod navigation;
+mod panel;
 pub mod plot_area;
 pub mod scale_legend;
 mod scene;

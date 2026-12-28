@@ -80,6 +80,7 @@
 //!
 //! - `title` — bold heading (optional)
 //! - `body` — descriptive text (optional)
+//! - `icon` — a vector symbol beside the text, in the title color
 //! - `wrap` — maximum text width before wrapping
 //! - `align` — text alignment within the note box
 //! - `background` — optional background fill with rounded corners
@@ -125,6 +126,10 @@
 //! - Annotation groups with shared styling
 //! - Smart label placement to avoid overlapping annotations
 //! - Animation support (annotations appearing/moving on data updates)
+mod icon;
+
+pub use crate::record::Segment;
+
 use crate::color::Color;
 use crate::data::Datum;
 use crate::mark::text::TextAlign;
@@ -217,11 +222,12 @@ pub enum End {
     Dot,
 }
 
-/// The text content of an annotation.
+/// The content of an annotation.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Note {
     pub(crate) title: Option<String>,
     pub(crate) body: Option<String>,
+    pub(crate) icon: Option<Box<icon::Icon>>,
     pub(crate) wrap: Option<f32>,
     pub(crate) align: TextAlign,
     pub(crate) background: Option<Color>,
@@ -318,6 +324,23 @@ impl Annotation {
         self
     }
 
+    /// The heading before wrapping and shaping.
+    #[must_use]
+    pub fn title_text(&self) -> Option<&str> {
+        self.note.title.as_deref()
+    }
+
+    /// Places a vector symbol to the left of the text, in the title color.
+    ///
+    /// Start with a move and use up to 128 absolute segments in a 24 × 24
+    /// frame, including control points. The frame spans `size` pixels (4–64).
+    /// Use `None` for a fill or a width of 0.1–6 frame units for a stroke
+    /// with round caps and joins. Invalid input leaves the note without an icon.
+    pub fn icon(mut self, segments: Vec<Segment>, stroke: Option<f32>, size: f32) -> Self {
+        self.note.icon = icon::Icon::new(segments, stroke, size).map(Box::new);
+        self
+    }
+
     /// Wraps note text at `width` pixels.
     pub fn wrap(mut self, width: f32) -> Self {
         self.note.wrap = Some(width);
@@ -343,7 +366,7 @@ impl Annotation {
         self
     }
 
-    /// Sets the color of the subject, connector and title. Defaults to the
+    /// Sets the color of the subject, connector, icon and title. Defaults to the
     /// design's text color.
     pub fn color(mut self, color: impl Into<Color>) -> Self {
         self.color = Some(color.into());

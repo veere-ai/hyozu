@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+pub use crate::chart::legend::Signature;
 use crate::color::Color;
 use crate::core::{Font, Pixels};
 use crate::{scale, text};

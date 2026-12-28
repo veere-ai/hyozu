@@ -123,6 +123,96 @@ fn a_recorded_chart_keeps_its_axis_labels_as_text() {
     );
 }
 
+#[test]
+fn annotation_icon_and_title_fit_the_same_plate_at_the_plot_edge() {
+    for (size, stroke) in [(12., None), (15., Some(2.))] {
+        let symbol = vec![
+            Segment::Move(Point::ORIGIN),
+            Segment::Line(Point::new(24., 12.)),
+            Segment::Line(Point::new(0., 24.)),
+            Segment::Close,
+        ];
+        let note = crate::annotation::entry(0, 0, 1)
+            .connector(crate::annotation::Connector::None)
+            .offset(400., -400.)
+            .background(MARKS[1])
+            .color(MARKS[3])
+            .icon(symbol, stroke, size)
+            .title("+120");
+        let data = crate::data(vec![crate::line([1., 2., 1.]).into(), note.into()]);
+        let recording = record_at(&data, Size::new(240., 150.));
+        let plate = marks(&recording)
+            .into_iter()
+            .find(|m| m.0 == MARKS[1])
+            .expect("plate")
+            .1;
+        let symbol = recording
+            .primitives()
+            .iter()
+            .find_map(|primitive| {
+                let Primitive::Path(path) = primitive else { return None };
+                match path.paint() {
+                    Paint::Stroke(paint) if paint.style() == &Style::Solid(MARKS[3]) => {
+                        assert!(matches!(paint.cap(), canvas::LineCap::Round));
+                        assert!(matches!(paint.join(), canvas::LineJoin::Round));
+                        assert_eq!(Some(paint.width()), stroke.map(|width| width * size / 24.));
+                    }
+                    Paint::Fill(paint) if paint.style() == &Style::Solid(MARKS[3]) => assert!(stroke.is_none()),
+                    _ => return None,
+                }
+                Some(path.bounds())
+            })
+            .expect("vector icon");
+        let title = runs(&recording)
+            .into_iter()
+            .find(|run| run.text() == "+120")
+            .expect("title");
+        assert_eq!(title.color(), MARKS[3]);
+        assert!((symbol.width - size).abs() < 0.01 && (symbol.height - size).abs() < 0.01);
+        assert!((symbol.center_y() - plate.center_y()).abs() < 0.01);
+        assert!(symbol.x > plate.x && symbol.y > plate.y);
+        assert!(
+            title
+                .glyphs()
+                .iter()
+                .all(|glyph| { glyph.origin().x > symbol.x + symbol.width && plate.contains(glyph.origin()) })
+        );
+        assert_eq!(recording.unrecorded().count(), 0);
+    }
+}
+
+#[test]
+fn shared_legend_reuses_the_native_swatch_and_leaves_local_settings_intact() {
+    let trace = crate::line([1., 2., 1.]).with_name("North").color(MARKS[0]);
+    let data = |line| crate::data(line).legend(crate::legend::Config::below());
+    let source = data(trace.clone());
+    let key = source.legend_key(&Theme::Light).expect("passive key");
+    assert_eq!(
+        data(trace.clone().width(5.)).legend_key(&Theme::Light),
+        Some(key.clone())
+    );
+    for other in [
+        trace.clone().style(crate::LineStyle::Dashed),
+        trace.clone().markers(crate::line::marker::Shape::Circle),
+        trace.clone().color(MARKS[1]),
+    ] {
+        assert_ne!(data(other).legend_key(&Theme::Light).as_ref(), Some(&key));
+    }
+    let interactive = data(trace).legend(crate::legend::Config::below().interactive(true));
+    assert!(interactive.legend_key(&Theme::Light).is_none());
+
+    let chart = || crate::chart::<(), Theme, Recorder>(&source).padding(0.);
+    let size = Size::new(240., 120.);
+    let panel = Recording::new(chart().legend_only().boxed(), &Theme::Light, size);
+    let plot = Recording::new(chart().without_legend().boxed(), &Theme::Light, size);
+    let whole = Recording::new(chart().boxed(), &Theme::Light, size);
+    let has_name = |drawing: &Recording| runs(drawing).iter().any(|run| run.text() == "North");
+    assert!(has_name(&panel) && !has_name(&plot) && has_name(&whole));
+    assert_eq!(runs(&panel).len(), 1);
+    assert!(stroke_bounds(&panel, MARKS[0]).width < stroke_bounds(&plot, MARKS[0]).width);
+    assert_eq!(panel.unrecorded().count(), 0);
+}
+
 /// Prefer the full series path over the swatch in its legend.
 fn stroke_bounds(recording: &Recording, color: Color) -> Rectangle {
     recording

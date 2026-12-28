@@ -1,3 +1,7 @@
+mod key;
+
+pub use key::Signature;
+
 use std::collections::HashSet;
 
 use crate::core::layout::Limits;
@@ -612,6 +616,12 @@ fn swatch_width(swatch: &LegendSwatch, font_size: f32) -> f32 {
     }
 }
 
+fn hatch(pattern: &crate::pattern::Pattern, size: f32) -> crate::pattern::Pattern {
+    pattern
+        .clone()
+        .spacing(pattern.spacing_value().min(size * PATTERN_SWATCH_SPACING))
+}
+
 /// Draws a square swatch filled with the series' hatch, in the colors the
 /// series paints with, outlined in the hatch color so a light background
 /// tint still reads as a swatch.
@@ -631,9 +641,7 @@ fn draw_pattern_swatch<Renderer>(
 {
     let mut frame = Frame::new(renderer, Size::new(size, size));
     let outline = Path::rounded_rectangle(Point::ORIGIN, Size::new(size, size), 2.0.into());
-    let swatch = pattern
-        .clone()
-        .spacing(pattern.spacing_value().min(size * PATTERN_SWATCH_SPACING));
+    let swatch = hatch(pattern, size);
     let ink = crate::pattern::Ink::resolve(pattern, series, background, text_pair, seed);
     let ink = crate::pattern::Ink {
         foreground: dim(ink.foreground),
@@ -645,6 +653,15 @@ fn draw_pattern_swatch<Renderer>(
     renderer.with_translation(origin - Point::ORIGIN, |renderer| {
         renderer.draw_geometry(geometry);
     });
+}
+
+fn dashes(style: &LineStyle) -> &[f32] {
+    match style {
+        LineStyle::Solid => &[],
+        LineStyle::Dashed => &[8.0, 4.0],
+        LineStyle::Dotted => &[1.0, 3.0],
+        LineStyle::Custom { segments } => segments.as_slice(),
+    }
 }
 
 /// Draws a horizontal line swatch with an optional marker overlay.
@@ -673,16 +690,9 @@ fn draw_line_swatch<Renderer>(
         builder.line_to(Point::new(width, cy));
     });
 
-    let dash_stack: &[f32] = match style {
-        LineStyle::Solid => &[],
-        LineStyle::Dashed => &[8.0, 4.0],
-        LineStyle::Dotted => &[1.0, 3.0],
-        LineStyle::Custom { segments } => segments.as_slice(),
-    };
-
     let mut stroke = Stroke::default().with_width(1.5).with_color(line_color);
     stroke.line_dash = LineDash {
-        segments: dash_stack,
+        segments: dashes(style),
         offset: 0,
     };
     if matches!(style, LineStyle::Dotted) {
@@ -691,13 +701,8 @@ fn draw_line_swatch<Renderer>(
     frame.stroke(&line_path, stroke);
 
     if let Some(marker) = marker {
-        let marker_fill = marker
-            .color
-            .map(|c| c.resolve(background, text_pair, seed, None))
-            .unwrap_or(line_color);
-        let marker_fill = dim(marker_fill);
-        // Cap marker so it fits in the swatch height while respecting config.
-        let size = marker.size.min(font_size).max(2.0);
+        let marker = key::Marker::resolve(marker, font_size, line_color, background, text_pair, seed);
+        let size = marker.size;
         let half = size / 2.0;
         let cx = width / 2.0;
         let center = Point::new(cx, cy);
@@ -753,25 +758,11 @@ fn draw_line_swatch<Renderer>(
             }
         });
 
-        if marker.shape != Shape::X {
-            frame.fill(&marker_path, marker_fill);
+        if let Some(fill) = marker.fill {
+            frame.fill(&marker_path, dim(fill));
         }
-
-        if let Some(stroke_spec) = marker.stroke {
-            let stroke_color = dim(stroke_spec.resolve(background, text_pair, seed, None));
-            frame.stroke(
-                &marker_path,
-                Stroke::default()
-                    .with_width(marker.stroke_width)
-                    .with_color(stroke_color),
-            );
-        } else if marker.shape == Shape::X {
-            frame.stroke(
-                &marker_path,
-                Stroke::default()
-                    .with_width(marker.stroke_width.max(2.0))
-                    .with_color(marker_fill),
-            );
+        if let Some((color, width)) = marker.stroke {
+            frame.stroke(&marker_path, Stroke::default().with_width(width).with_color(dim(color)));
         }
     }
 

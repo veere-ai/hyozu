@@ -18,7 +18,7 @@ use crate::core::{Point, Rectangle, Size, Vector};
 use crate::data::Datum;
 use crate::mark::annotation::{Connector, End, Subject, Target};
 use crate::mark::text::TextAlign;
-use crate::widget::canvas::{Frame, Path, Stroke};
+use crate::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
 use crate::widget::renderer::geometry;
 
 /// Body text size in pixels.
@@ -27,6 +27,8 @@ const BODY_SIZE: f32 = 11.0;
 const TITLE_SIZE: f32 = 12.0;
 /// Gap between the title and the body.
 const LINE_GAP: f32 = 2.0;
+/// Space between the symbol and the text column.
+const ICON_GAP: f32 = 5.0;
 /// Note padding with a background plate.
 const PLATE_PADDING: f32 = 6.0;
 /// Note padding without a background, so the connector doesn't touch text.
@@ -193,11 +195,7 @@ impl Placement {
             return None;
         }
 
-        let padding = if data.note.background.is_some() {
-            PLATE_PADDING
-        } else {
-            BARE_PADDING
-        };
+        let padding = note_padding(data);
         let has_title = text.title.width > 0.0;
         let has_body = text.body.width > 0.0;
         let gap = if has_title && has_body { LINE_GAP } else { 0.0 };
@@ -205,7 +203,14 @@ impl Placement {
             text.title.width.max(text.body.width),
             text.title.height + gap + text.body.height,
         );
-        let size = Size::new(inner.width + 2.0 * padding, inner.height + 2.0 * padding);
+        let icon = data.note.icon.as_ref().map_or(0.0, |icon| icon.extent);
+        let leading = if icon > 0.0 && (has_title || has_body) {
+            icon + ICON_GAP
+        } else {
+            icon
+        };
+        let height = inner.height.max(icon);
+        let size = Size::new(leading + inner.width + 2.0 * padding, height + 2.0 * padding);
 
         let (dx, dy) = data.offset;
         let attach = Point::new(anchor.x + dx, anchor.y + dy);
@@ -220,11 +225,10 @@ impl Placement {
             TextAlign::Center => (inner.width - width) / 2.0,
             TextAlign::Right => inner.width - width,
         };
-        let title = Point::new(note.x + padding + align(text.title.width), note.y + padding);
-        let body = Point::new(
-            note.x + padding + align(text.body.width),
-            note.y + padding + text.title.height + gap,
-        );
+        let left = note.x + padding + leading;
+        let top = note.y + padding + (height - inner.height) / 2.0;
+        let title = Point::new(left + align(text.title.width), top);
+        let body = Point::new(left + align(text.body.width), top + text.title.height + gap);
 
         let route = if note.contains(anchor) {
             None
@@ -423,6 +427,21 @@ where
                 Stroke::default().with_width(1.0).with_color(color.scale_alpha(0.35)),
             );
         }
+        if let Some(icon) = &self.data.note.icon {
+            let x = placement.note.x + note_padding(self.data);
+            let y = placement.note.center_y() - icon.extent / 2.0;
+            frame.translate(Vector::new(x, y));
+            if let Some(width) = icon.stroke {
+                let stroke = Stroke::default()
+                    .with_color(color)
+                    .with_width(width)
+                    .with_line_cap(LineCap::Round)
+                    .with_line_join(LineJoin::Round);
+                frame.stroke(&icon.path, stroke);
+            } else {
+                frame.fill(&icon.path, color);
+            }
+        }
         let geometry = frame.into_geometry();
         renderer.with_layer(clip, |renderer| {
             renderer.with_translation(translation, |renderer| renderer.draw_geometry(geometry));
@@ -433,6 +452,14 @@ where
                 renderer.fill_paragraph(state.body.raw(), placement.body + translation, text_color, clip);
             }
         });
+    }
+}
+
+fn note_padding(data: &crate::mark::Annotation) -> f32 {
+    if data.note.background.is_some() {
+        PLATE_PADDING
+    } else {
+        BARE_PADDING
     }
 }
 

@@ -150,3 +150,66 @@ Use B for line and area point labels. The three reviewers agreed that legibility
 ### Why
 
 The current text pair can discard a readable series color. Label ink is independent of line weight and paint. The chart background is an estimate where a series passes behind an unfilled label.
+
+## D6 — Measure vector symbols with annotation text
+
+**Date** 2026-12-27 · **Context** Annotation callouts on dev, Veere D622 · **Status** decided
+
+### Issue
+
+A callout can show a symbol beside a value. Its background, connector and nearest data labels all need the combined bounds, including the ends of a round stroke.
+
+### Investigation
+
+At `5935e27`, `src/chart/plot_area/annotation.rs:196` sizes the note from its paragraphs and padding. `src/chart/plot_area/placement.rs:128` reserves that rectangle for surrounding labels. `src/record/path.rs:16` already represents moves, lines, quadratic and cubic curves, and closed subpaths.
+
+### Options
+
+| | A — Draw a separate overlay | **B — Measure a path inside the note** |
+|---|---|---|
+| Placement | Reproduce positioning after the note moves | **Move the symbol with the note and connector** |
+| Output | Coordinate an additional rendering pass | **Reuse the chart frame and recorder** |
+| Input | Accept an arbitrary widget | **Accept existing path segments in a bounded frame** |
+
+### Decision
+
+**Use B.** Compile absolute segments in a 24-unit frame when the annotation is built. Measure the symbol and its stroke beside the text column. Paint it with the resolved title color.
+
+### Why
+
+One rectangle governs edge placement, the background and collision avoidance. The screen and vector recorder see the same filled or round-stroked geometry. Callers own any source parsing.
+
+### Followups
+
+None.
+
+## D7 — Reuse the series legend outside the plot
+
+**Date** 2026-12-27 · **Context** Shared series legends, Veere D623 · **Status** decided
+
+### Issue
+
+Several charts may explain the same series. Their visual keys can agree even when stroke widths on the plots differ.
+
+### Investigation
+
+At `5935e27`, `src/chart/scene.rs:41` collects both plotting areas in order. The sample in `src/chart/legend.rs:683` has a fixed width of 1.5 pixels. The marker and dash pattern still depend on the series.
+
+### Options
+
+| | A — Draw separate swatches | **B — Expose the existing legend as a widget** |
+|---|---|---|
+| Appearance | Repeat palette, marker and wrapping rules | **Use the same layout, paint and recording code** |
+| Local keys | Remove configuration from each chart | **Suppress the key in one view and retain chart data** |
+
+### Decision
+
+**Use B.** Compare passive legend entries by label and resolved swatch in drawing order. Let the caller choose which views omit their local series key.
+
+### Why
+
+A separate passive widget needs no plot layout or chart interaction state. A host can restore local legends after a mismatch by dropping the view override.
+
+### Followups
+
+None.
