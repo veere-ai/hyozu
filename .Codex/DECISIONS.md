@@ -560,3 +560,34 @@ A label can participate in the chart’s placement and hit testing without addin
 ### Followups
 
 None.
+
+## D19 — Resolve Cartesian marker hover and activation together
+
+**Date** 2026-12-28 · **Context** Shared X values in scatter and mixed charts · **Status** decided
+
+### Issue
+
+Two states have the same 38.5% reading but different incomes. Hover chose the first state even over the second marker, and clicking the marker supplied no record.
+
+### Investigation
+
+At `0af436d`, the scan in `src/chart.rs` groups rows by horizontal position. The XY renderer in `src/chart/plot_area/xy.rs` knows both coordinates and the displayed diameter. Keyboard and linked cursors still need the horizontal scan.
+
+### Options
+
+| | A — Add clicks alone | **B — Share the marker hit test** | C — Replace all horizontal scans |
+|---|---|---|---|
+| Record identity | Tooltips can disagree | **Uses the same sparse index on hover and release** | Requires positions for linked cursors |
+| Mixed plots | Distant dots can interfere | **Retains grouped line and bar readings** | Alters unrelated line interaction |
+
+### Decision
+
+**Use B.** Check visible Cartesian markers against their animated geometry on mouse and touch. Prefer direct hits, then closer centers, then paint order. Allow four logical pixels of tolerance without taking a direct bar hit. Put the selected record first in explicit grouped hover and retain other mark types at its X.
+
+### Why
+
+The record under the pointer stays identifiable even when another series shares its horizontal coordinate or missing values leave gaps in the source.
+
+### Followups
+
+Revisit only if pointer access to every exactly coincident record is required. Today the topmost marker wins.

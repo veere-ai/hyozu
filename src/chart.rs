@@ -6,6 +6,7 @@ pub mod legend;
 mod navigation;
 mod panel;
 pub mod plot_area;
+mod point;
 pub mod scale_legend;
 mod scene;
 pub mod title;
@@ -488,8 +489,8 @@ fn find_nearest_hover<Message, Renderer>(
     plot_area_tree: &Tree,
     plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
     domain: &plot_area::Domain,
-    content_rect: Rectangle,
-    geo_plane: Option<&plot_area::geo::Plane>,
+    hidden: &HashSet<String>,
+    grouped: bool,
 ) -> Option<hover::Geometry>
 where
     Renderer: crate::core::text::Renderer + geometry::Renderer,
@@ -514,12 +515,16 @@ where
     if let Some(geo_hover) = find_geo_hover(local, plot_area_tree, plot_area) {
         return Some(geo_hover);
     }
-    if let Some(geo_plane) = geo_plane
+    let state = plot_area_tree.state.downcast_ref::<plot_area::State>();
+    if let Some(geo_plane) = state.geo_plane.as_ref()
         && let Some(choropleth_hover) = find_choropleth_hover(local, plot_area, geo_plane)
     {
         return Some(choropleth_hover);
     }
-    find_nearest_cartesian_hover(local, plot_area_tree, plot_area, domain, content_rect)
+    if let Some(point) = point::pick(local, plot_area_tree, plot_area, hidden) {
+        return Some(point.hover(plot_area, grouped));
+    }
+    find_nearest_cartesian_hover(local, plot_area_tree, plot_area, domain, state.content_rect, false)
 }
 
 /// Scan Cartesian (line/area/xy/bars) marks for the nearest pixel x,
@@ -536,6 +541,7 @@ fn find_nearest_cartesian_hover<Message, Renderer>(
     plot_area: &plot_area::PlotArea<'_, Message, Renderer>,
     domain: &plot_area::Domain,
     content_rect: Rectangle,
+    include_xy: bool,
 ) -> Option<hover::Geometry>
 where
     Renderer: crate::core::text::Renderer + geometry::Renderer,
@@ -615,7 +621,7 @@ where
                     }
                 }
             }
-        } else if !horizontal && child.tag == xy_tag {
+        } else if include_xy && !horizontal && child.tag == xy_tag {
             if is_geo_xy(mark_idx) {
                 continue;
             }
@@ -713,7 +719,7 @@ where
                     }
                 }
             }
-        } else if !horizontal && child.tag == xy_tag {
+        } else if include_xy && !horizontal && child.tag == xy_tag {
             if is_geo_xy(mark_idx) {
                 continue;
             }
@@ -2225,6 +2231,7 @@ where
                     self.scene.plot_area(),
                     domain,
                     content_rect,
+                    true,
                 );
                 state.last_cursor = Some(Point::new(plot_bounds.x + local.x, plot_bounds.y + local.y));
                 shell.request_redraw();
@@ -2275,6 +2282,7 @@ where
                         self.scene.plot_area(),
                         domain,
                         content_rect,
+                        true,
                     );
                     state.last_cursor = Some(Point::new(plot_bounds.x + local.x, plot_bounds.y + local.y));
                 } else {
@@ -2294,8 +2302,8 @@ where
                             plot_area_tree,
                             self.scene.plot_area(),
                             domain,
-                            content_rect,
-                            plot_area_state.geo_plane.as_ref(),
+                            &state.hidden_series,
+                            self.hover_group_fn.is_some(),
                         );
 
                         // `data_x` is snapped to a discrete pixel-x of an actual data
@@ -2401,9 +2409,13 @@ where
                         return;
                     }
 
+                    let point = cursor
+                        .is_over(*viewport)
+                        .then(|| point::pick(local, plot_area_tree, self.scene.plot_area(), &state.hidden_series))
+                        .flatten();
                     // Second pass: hit-test shapes
                     for (mark_idx, mark_tree) in plot_area_tree.children.iter().enumerate() {
-                        if mark_tree.tag == bars_tag {
+                        if mark_tree.tag == bars_tag && point.is_none() {
                             let bars_state = mark_tree.state.downcast_ref::<plot_area::bars::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
 
                             for (series_idx, rects) in bars_state.series_rects.iter().enumerate() {
@@ -2532,11 +2544,8 @@ where
                         }
                     }
 
-                    // No element hit — report empty click
-                    publish(
-                        shell,
-                        on_action(Action::Clicked(crate::target::Target::Mark(usize::MAX))),
-                    );
+                    let target = point.map_or(crate::Target::Mark(usize::MAX), point::Hit::target);
+                    publish(shell, on_action(Action::Clicked(target)));
                 }
             }
             _ => {}
@@ -3114,7 +3123,7 @@ where
                 plot_area::to_pixel(domain, content, crate::Datum { x, y: domain.y.min }).x,
                 content.center_y(),
             );
-            find_nearest_cartesian_hover(anchor, plot_tree, self.scene.plot_area(), domain, content)
+            find_nearest_cartesian_hover(anchor, plot_tree, self.scene.plot_area(), domain, content, true)
                 .map(|hover| (hover, anchor))
         });
         match linked {
@@ -4805,6 +4814,99 @@ mod tests {
     }
 
     #[test]
+    fn same_x_markers_keep_sparse_rows_for_mouse_touch_and_grouped_hover() {
+        use crate::core::renderer::{Headless, Settings};
+        use crate::core::{Theme, shell};
+        use iced::futures::executor;
+
+        let renderer =
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
+        let data = crate::Data::from(vec![
+            crate::line([(0.35, 3700.), (0.385, 3800.), (0.6, 3900.)]).into(),
+            crate::xy([(0.385, 3712.), (0.385, f64::NAN), (0.385, 3875.)])
+                .with_name("South")
+                .into(),
+        ])
+        .x_axis_bounds(0.35, 0.6)
+        .y_axis_bounds(3500., 4100.)
+        .animate(false);
+        let mut chart = chart::<Action, Theme, Renderer>(&data)
+            .width(460)
+            .height(240)
+            .on_action(|a| a)
+            .hover_group(Theme::Light, |group| {
+                hover::Annotation::new(crate::widget::text(group.label.clone()))
+            });
+        let mut tree = Tree::new(&chart);
+        chart.diff(&mut tree);
+        chart.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(460., 240.)),
+        );
+        let layout = Layout::new(tree.size).move_to((53., 37.));
+        let viewport = Rectangle::with_size(Size::new(700., 400.));
+        let (scene, scene_tree) = layout.iter(&tree.children).next().expect("scene");
+        let (plot, plot_tree) = scene.iter(&scene_tree.children).nth(6).expect("plot");
+        let shift = plot.bounds().position() - Point::ORIGIN;
+        let points = &plot_tree.children[1]
+            .state
+            .downcast_ref::<plot_area::xy::State>()
+            .pixel_points;
+        let first = points[0] + shift;
+        let last = points[2] + shift;
+        let hidden = HashSet::from(["South".to_owned()]);
+        assert!(point::pick(points[2], plot_tree, chart.scene.plot_area(), &hidden).is_none());
+        let mut bus = shell::Bus::new();
+        let mut send = |event, cursor| {
+            let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
+            chart.update(&mut tree, &event, layout, cursor, &renderer, &mut shell, &viewport);
+            let Some(hover::Geometry::Cartesian { entries, .. }) = &tree.state.downcast_ref::<State>().hover else {
+                panic!("expected Cartesian hover");
+            };
+            entries.clone()
+        };
+        let mouse = mouse::Cursor::Available(first);
+        let entries = send(Event::Mouse(mouse::Event::CursorMoved { position: first }), mouse);
+        assert_eq!(entries, [(1, 0, 0), (0, 0, 1)]);
+        send(Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), mouse);
+        send(Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), mouse);
+        let id = touch::Finger(1);
+        let entries = send(
+            Event::Touch(touch::Event::FingerPressed {
+                id,
+                position: last,
+                timestamp: None,
+            }),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(entries, [(1, 0, 2), (0, 0, 1)]);
+        send(
+            Event::Touch(touch::Event::FingerLifted {
+                id,
+                position: last,
+                timestamp: None,
+            }),
+            mouse::Cursor::Unavailable,
+        );
+        let position = Point::new(first.x, first.y.midpoint(last.y));
+        let entries = send(
+            Event::Mouse(mouse::Event::CursorMoved { position }),
+            mouse::Cursor::Available(position),
+        );
+        assert_eq!(entries, [(0, 0, 1)]);
+        let clicks: Vec<_> = bus.drain().map(|(action, _)| action).collect();
+        assert_eq!(
+            clicks,
+            [0, 2].map(|index| Action::Clicked(crate::Target::Entry {
+                mark: 1,
+                series: 0,
+                index
+            }))
+        );
+    }
+
+    #[test]
     fn displaced_endpoint_keeps_its_source_and_returns_after_a_legend_toggle() {
         use crate::core::renderer::{Headless, Settings};
         use crate::core::{Theme, shell, text};
@@ -4997,7 +5099,7 @@ mod tests {
         assert_eq!(targets.len(), 2, "one keyboard stop per category, not per series");
         for (index, target) in targets.into_iter().enumerate() {
             let Some(hover::Geometry::Cartesian { data_x, entries }) =
-                find_nearest_cartesian_hover(target, &tree, &plot, &domain, rect)
+                find_nearest_cartesian_hover(target, &tree, &plot, &domain, rect, true)
             else {
                 panic!("keyboard target must resolve to Cartesian hover");
             };
@@ -5005,7 +5107,7 @@ mod tests {
             assert_eq!(entries, vec![(0, 0, index), (0, 1, index)]);
         }
         let Some(hover::Geometry::Cartesian { entries, .. }) =
-            find_nearest_cartesian_hover(Point::new(50.0, 35.0), &tree, &plot, &domain, rect)
+            find_nearest_cartesian_hover(Point::new(50.0, 35.0), &tree, &plot, &domain, rect, true)
         else {
             panic!("second series must resolve to Cartesian hover");
         };

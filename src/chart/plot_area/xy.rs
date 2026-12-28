@@ -223,6 +223,36 @@ where
         labels.draw(renderer, _viewport);
     }
 
+    /// Painting and pointer hits share animated centers and diameters.
+    /// Enumerate before filtering gaps to preserve the original datum index.
+    pub(crate) fn markers<'b>(&'b self, state: &'b State) -> impl Iterator<Item = (usize, Point, f32)> + 'b {
+        let progress = if self.animate { state.tick.progress() } else { 1. };
+        state.pixel_points.iter().enumerate().filter_map(move |(i, &point)| {
+            let diameter = state.resolved_sizes.get(i).copied().unwrap_or(self.data.marker.size);
+            if !point.x.is_finite() || !point.y.is_finite() || !diameter.is_finite() {
+                return None;
+            }
+            let (center, size) = if progress >= 1. {
+                (point, diameter)
+            } else if state.previous_pixel_points.is_empty() {
+                animate_marker(point, diameter, None, None, progress)
+            } else {
+                let prev = state
+                    .previous_pixel_points
+                    .get(i)
+                    .copied()
+                    .unwrap_or(state.pixel_points[0]);
+                let size = state.previous_resolved_sizes.get(i).copied().unwrap_or(0.);
+                animate_marker(point, diameter, Some(prev), Some(size), progress)
+            };
+            (center.x.is_finite() && center.y.is_finite() && size.is_finite() && size > 0.).then_some((i, center, size))
+        })
+    }
+
+    pub(crate) fn hit_radius(&self, diameter: f32) -> f32 {
+        line::radius(&self.data.marker, diameter)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_with_labels<'p>(
         &self,
@@ -255,41 +285,7 @@ where
         let marker_config = &self.data.marker;
         let mut frame = Frame::new(renderer, layout_bounds.size());
 
-        // Sweep: with a previous-layout snapshot (data change), each
-        // marker's center and diameter lerp from prev to cur. Markers
-        // appended past the prev length (newly-added points) anchor
-        // their position at `pixel_points[0]` so they emerge from the
-        // path's leading edge, and use a `0` previous size so the new
-        // marker scales in like a fresh mount. Without a snapshot
-        // (fresh mount), each marker stays at its final position and
-        // its diameter scales from `0` to `cur`. With `animate = false`
-        // progress pins to `1.0` and the animated geometry equals the
-        // laid-out values exactly.
-        let progress = if !self.animate { 1.0 } else { state.tick.progress() };
-        let has_prev = !state.previous_pixel_points.is_empty();
-        let prev_anchor = state.pixel_points[0];
-
-        // Per-point sizes were resolved in layout and cached on state.
-        for (i, pixel_point) in state.pixel_points.iter().enumerate() {
-            // Non-finite pixel or size = gap; skip the marker.
-            if !pixel_point.x.is_finite() || !pixel_point.y.is_finite() {
-                continue;
-            }
-            let cur_size = state.resolved_sizes.get(i).copied().unwrap_or(marker_config.size);
-            if !cur_size.is_finite() {
-                continue;
-            }
-            let (center, size) = if has_prev {
-                let prev_pt = state.previous_pixel_points.get(i).copied().unwrap_or(prev_anchor);
-                let prev_size = state.previous_resolved_sizes.get(i).copied().unwrap_or(0.0);
-                animate_marker(*pixel_point, cur_size, Some(prev_pt), Some(prev_size), progress)
-            } else {
-                animate_marker(*pixel_point, cur_size, None, None, progress)
-            };
-
-            if size <= 0.0 {
-                continue;
-            }
+        for (_, center, size) in self.markers(state) {
             let half = size / 2.0;
 
             let path = Path::new(|builder| match marker_config.shape {
