@@ -122,13 +122,23 @@ struct Key {
     height: u32,
 }
 
+/// Resolved colors only. Changes to the map's theme or either endpoint
+/// invalidate the painted image without resampling the atlas.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Inks {
+    pub land: Color,
+    pub surface: Color,
+    pub deep: Option<Color>,
+    pub high: Option<Color>,
+}
+
 /// Layout computes the inverse map once per fitted viewport. Theme changes
 /// only recolor those samples. Pointer movement reuses the same image handle.
 pub(crate) struct Raster {
     key: Key,
     source: Arc<Relief>,
     samples: Vec<u16>,
-    painted: RefCell<Option<([Color; 2], Handle)>>,
+    painted: RefCell<Option<(Inks, Handle)>>,
 }
 
 impl Raster {
@@ -197,31 +207,45 @@ impl Raster {
         });
     }
 
-    pub fn image(&self, land: Color, surface: Color) -> Handle {
+    pub fn image(&self, inks: Inks) -> Handle {
         let mut painted = self.painted.borrow_mut();
-        if let Some((inks, handle)) = &*painted
-            && *inks == [land, surface]
+        if let Some((previous, handle)) = &*painted
+            && *previous == inks
         {
             return handle.clone();
         }
-        let palette = ramp(land, surface);
+        let palette = ramp(inks);
         let mut rgba = Vec::with_capacity(self.samples.len() * 4);
         for &sample in &self.samples {
             rgba.extend_from_slice(&palette[sample as usize]);
         }
         let image = Handle::from_rgba(self.key.width, self.key.height, rgba);
-        *painted = Some(([land, surface], image.clone()));
+        *painted = Some((inks, image.clone()));
         image
     }
 }
 
 // Keep the relief low-contrast under data. The painted surface defines
 // the sea and the caller's land ink defines the continental lowlands.
-fn ramp(land: Color, surface: Color) -> Vec<[u8; 4]> {
+fn ramp(ink: Inks) -> Vec<[u8; 4]> {
+    let Inks {
+        land,
+        surface,
+        deep,
+        high,
+    } = ink;
     let mut colors = Vec::with_capacity(65536);
     let dark = crate::palette::to_oklch(surface).l < 0.6;
-    let deep = if dark { [15., 38., 59.] } else { [142., 186., 211.] };
-    let high = if dark { [142., 134., 111.] } else { [241., 226., 200.] };
+    let rgb = |ink: Color| {
+        let [r, g, b, _] = ink.into_rgba8();
+        [r, g, b].map(f32::from)
+    };
+    let deep = deep
+        .map(rgb)
+        .unwrap_or(if dark { [15., 38., 59.] } else { [142., 186., 211.] });
+    let high = high
+        .map(rgb)
+        .unwrap_or(if dark { [142., 134., 111.] } else { [241., 226., 200.] });
     for elevation in -128i32..128 {
         let (base, target, strength) = if elevation < 0 {
             (
@@ -241,4 +265,56 @@ fn ramp(land: Color, surface: Color) -> Vec<[u8; 4]> {
     }
     colors[0] = [0; 4];
     colors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geo::GeoBounds;
+
+    #[test]
+    fn relief_ink_edits_recolor_only_their_side_of_sea_level() {
+        let source = Relief::new(2, 1, vec![128; 2])
+            .and_then(|grid| grid.elevation(2, 1, vec![0, 255]))
+            .expect("seabed and mountain");
+        let size = Size::new(2., 1.);
+        let scope = MapScope::Custom(GeoBounds::new(-180., -90., 180., 90.));
+        let projection = Projection::equirectangular().fit_scope(size.width, size.height, scope);
+        let mut raster = None;
+        Raster::layout(
+            &mut raster,
+            &Arc::new(source),
+            scope,
+            ProjectionKind::Equirectangular,
+            &projection,
+            size,
+            1.,
+        );
+        let raster = raster.expect("projected atlas");
+        let defaults = Inks {
+            land: Color::BLACK,
+            surface: Color::BLACK,
+            deep: None,
+            high: None,
+        };
+        let bytes = |inks| match raster.image(inks) {
+            Handle::Rgba { pixels, .. } => pixels,
+            _ => panic!("expected RGBA"),
+        };
+        let first = bytes(defaults);
+        let deep = Inks {
+            deep: Some(Color::from_rgb8(6, 79, 113)),
+            ..defaults
+        };
+        let water = bytes(deep);
+        assert_ne!(&first[..4], &water[..4]);
+        assert_eq!(&first[4..], &water[4..]);
+        let both = bytes(Inks {
+            high: Some(Color::from_rgb8(152, 204, 177)),
+            ..deep
+        });
+        assert_eq!(&water[..4], &both[..4]);
+        assert_ne!(&water[4..], &both[4..]);
+        assert_eq!(bytes(defaults), first);
+    }
 }

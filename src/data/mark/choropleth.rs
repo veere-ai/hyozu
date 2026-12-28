@@ -107,6 +107,10 @@ pub struct Choropleth {
     pub(crate) places: Option<Arc<[crate::geo::Place]>>,
     #[cfg(feature = "raster")]
     pub(crate) relief: Option<Arc<crate::geo::Relief>>,
+    #[cfg(feature = "raster")]
+    pub(crate) deep: Option<crate::Color>,
+    #[cfg(feature = "raster")]
+    pub(crate) high: Option<crate::Color>,
     /// Optional override for decorative land features with no entry in
     /// the data. When `None`, the renderer derives a muted neutral from
     /// the chart background.
@@ -267,6 +271,10 @@ impl IntoChoropleth for Vec<ChoroplethEntry> {
             places: None,
             #[cfg(feature = "raster")]
             relief: None,
+            #[cfg(feature = "raster")]
+            deep: None,
+            #[cfg(feature = "raster")]
+            high: None,
             land_color: None,
             available_color: None,
             missing_color: None,
@@ -461,6 +469,22 @@ impl Choropleth {
     #[cfg(feature = "raster")]
     pub fn relief(mut self, relief: Arc<crate::geo::Relief>) -> Self {
         self.relief = Some(relief);
+        self
+    }
+
+    /// Tint deep water on a relief map. The default follows the ocean
+    /// surface. Alpha blends this endpoint toward the surface.
+    #[cfg(feature = "raster")]
+    pub fn deep_ink(mut self, ink: impl Into<crate::Color>) -> Self {
+        self.deep = Some(ink.into());
+        self
+    }
+
+    /// Tint high ground on a relief map. The default follows the ocean
+    /// surface. Alpha blends this endpoint toward the lowland ink.
+    #[cfg(feature = "raster")]
+    pub fn high_ink(mut self, ink: impl Into<crate::Color>) -> Self {
+        self.high = Some(ink.into());
         self
     }
 

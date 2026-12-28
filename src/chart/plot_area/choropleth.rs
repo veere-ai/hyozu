@@ -428,7 +428,17 @@ where
         let ocean = self.data.ocean_color.unwrap_or_else(|| theme.ocean_fill());
         let surface = blend_colors(theme.background_color(), ocean, ocean.a);
         let land = self.land_ink(theme);
-        let image = raster.image(blend_colors(surface, land, land.a), surface);
+        let land = blend_colors(surface, land, land.a);
+        let resolve = |ink: crate::Color, base| {
+            let color = ink.resolve(theme.background_color(), theme.text_pair(), &theme.seed(), None);
+            blend_colors(base, color, color.a)
+        };
+        let image = raster.image(crate::geo::relief::Inks {
+            land,
+            surface,
+            deep: self.data.deep.map(|ink| resolve(ink, surface)),
+            high: self.data.high.map(|ink| resolve(ink, land)),
+        });
         let mut frame = Frame::new(renderer, bounds.size());
         frame.fill_rectangle(crate::core::Point::ORIGIN, bounds.size(), ocean);
         frame.draw_image(crate::core::Rectangle::with_size(bounds.size()), &image);
