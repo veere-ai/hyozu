@@ -144,6 +144,11 @@ impl<'p, P: text::Paragraph> Layer<'p, P> {
         }
         self.labels.push((paragraph, rect.position(), color));
     }
+    /// Resolve the same glyph rectangle used by backed labels before
+    /// choosing ink from its final surface.
+    pub(super) fn place(&self, rect: Rectangle) -> Rectangle {
+        self.space.place(rect)
+    }
     pub(crate) fn push_backed(
         &mut self,
         paragraph: &'p P,

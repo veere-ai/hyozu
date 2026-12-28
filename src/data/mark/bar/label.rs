@@ -28,6 +28,8 @@ pub enum Position {
 #[derive(Clone)]
 pub struct Label {
     pub(crate) position: Position,
+    pub(crate) inside_only: bool,
+    pub(crate) custom_format: bool,
     pub(crate) format: Arc<dyn Fn(f64) -> String + Send + Sync>,
     pub(crate) color: Option<Color>,
     /// Typography override for the label text.
@@ -38,6 +40,8 @@ pub struct Label {
 impl PartialEq for Label {
     fn eq(&self, other: &Self) -> bool {
         self.position == other.position
+            && self.inside_only == other.inside_only
+            && self.custom_format == other.custom_format
             && (self.format)(1.0) == (other.format)(1.0)
             && self.color == other.color
             && self.text == other.text
@@ -49,7 +53,8 @@ impl std::fmt::Debug for Label {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Label")
             .field("position", &self.position)
-            .field("format", &"<function>")
+            .field("inside_only", &self.inside_only)
+            .field("custom_format", &self.custom_format)
             .field("color", &self.color)
             .field("text", &self.text)
             .field("fill", &self.fill)
@@ -70,6 +75,8 @@ impl Default for Label {
     fn default() -> Self {
         Self {
             position: Position::Above,
+            inside_only: false,
+            custom_format: false,
             format: Arc::new(default),
             color: None,
             text: text::Style::new(),
@@ -87,11 +94,28 @@ impl Label {
     /// Set the position of the label.
     pub fn with_position(mut self, position: Position) -> Self {
         self.position = position;
+        self.inside_only = false;
         self
+    }
+
+    /// Center the label only when the shaped text and its padding fit inside
+    /// the bar segment. In stacked columns, automatic counts share the
+    /// widest measured width for their font, size and number of digits.
+    /// A later explicit position restores normal placement.
+    pub fn fit_inside(mut self) -> Self {
+        self.position = Position::Center;
+        self.inside_only = true;
+        self
+    }
+
+    /// Whether the label is omitted instead of promoted outside a short bar.
+    pub fn is_inside_only(&self) -> bool {
+        self.inside_only
     }
 
     /// Set a custom format function for the label text.
     pub fn with_format(mut self, f: impl Fn(f64) -> String + Send + Sync + 'static) -> Self {
+        self.custom_format = true;
         self.format = Arc::new(f);
         self
     }

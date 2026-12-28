@@ -126,3 +126,40 @@ fn stacked_area_hits_follow_the_drawn_upper_edge() {
     assert_eq!((targets[4].mark(), targets[4].series(), targets[4].index()), (0, 1, 1));
     assert!((from_zero(1) / from_zero(4) - 3. / 5.).abs() < 0.001);
 }
+
+#[test]
+fn stacked_labels_fit_their_segment_or_keep_an_explicit_anchor() {
+    use crate::bar::Label;
+    use crate::bar::label::Position;
+
+    let dark = crate::core::Color::from_rgb8(63, 47, 150);
+    for horizontal in [false, true] {
+        let draw = |first: Label| {
+            let bars = crate::bars([
+                crate::bar([15., 1.]).with_labels(first.with_format(|v| format!("count {v}"))),
+                crate::bar([31., 0.])
+                    .with_color(dark)
+                    .with_labels(Label::new().fit_inside()),
+            ])
+            .stacked();
+            record(&crate::data(if horizontal { bars.horizontal() } else { bars }))
+        };
+        let fitted = draw(Label::new().fit_inside());
+        let labels = fitted.data_label_bounds();
+        assert_eq!(labels.len(), 2);
+        for (series, label) in labels.iter().enumerate() {
+            let hit = fitted
+                .plot_hits()
+                .iter()
+                .find(|h| h.series() == series && h.index() == 0)
+                .unwrap();
+            assert!(label.is_within(&hit.bounds()));
+        }
+        assert!(!runs(&fitted).iter().any(|run| run.text() == "count 1"));
+        let explicit = draw(Label::new().fit_inside().with_position(Position::Above));
+        let text = runs(&explicit);
+        assert!(text.iter().any(|run| run.text() == "count 1"));
+        let over = text.iter().find(|run| run.text() == "count 15").unwrap();
+        assert!(over.color().relative_contrast(dark) >= 4.5);
+    }
+}

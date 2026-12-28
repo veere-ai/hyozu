@@ -969,3 +969,64 @@ The author can preserve different opacity where it improves readability. Callers
 ### Followups
 
 Revisit the scope if a different mark needs its own explanation.
+
+## D32 — Fit labels to individual bar segments
+
+**Date** 2026-12-28 · **Context** dev, 6a56bdd · **Status** decided
+
+### Issue
+
+An outside label on one segment can land across the next segment. Several values on a short stack can occupy the same space.
+
+### Investigation
+
+At `6a56bdd`, `src/chart/plot_area/bars.rs:1326` moves an inside label outside when its measured text exceeds the segment. At lines 1080–1150, the contrast check sees only the fills resolved so far and samples the anchor even if the glyphs extend across a boundary.
+
+### Options
+
+| | A — Keep every label | B — Hide all segment labels | **C — Fit labels inside** |
+|---|---|---|---|
+| Readability | Values can overlap | No values visible | **Keep values that fit** |
+| Author control | Explicit positions remain | Loses useful labels | **Explicit positions remain** |
+
+### Decision
+
+**Use C.** Offer `Label::fit_inside()` for automatic placement. Reserve no outside space. Center each label where its measured text and padding fit and omit the rest from drawing and picking. Resolve stacked label contrast after every visible segment has a fill. Keep explicit positions, colors and backgrounds.
+
+### Why
+
+Only the renderer knows both the shaped text and the segment size at the current dimensions. A caller can choose this behavior for implicit labels while keeping authored positions and ordinary bars unchanged.
+
+### Followups
+
+Revisit if a chart requires every value to stay visible at narrow widths.
+
+## D33 — Consistent widths for automatic integer labels
+
+**Date** 2026-12-28 · **Context** D32 · **Status** decided
+
+### Issue
+
+Narrow digits can make individual counts look deliberately highlighted when wider digits disappear from equally tall or taller segments.
+
+### Investigation
+
+In a 675 px chart, an 18.66 px column fit “18” at 12.52 px with the 3 px selection padding on each side. “36” needed 14.51 px and disappeared. With a shared threshold, 5 labels fit using selection padding and 38 fit using the existing 1 px column inset.
+
+### Options
+
+| | A — Individual widths | **B — Shared width per digit count** | C — Adapt padding per label |
+|---|---|---|---|
+| Visibility | Depends on glyphs | **Consistent for equally wide columns** | Varies by glyph and inset |
+
+### Decision
+
+**Use B.** For automatic positive integer labels on stacked columns, use the widest shaped count of each length in the same font and size. Apply the existing cross-axis inset. Center the actual text and check each segment’s height independently. Keep individual measurements for custom formats and point overrides.
+
+### Why
+
+Readers can compare counts without digit shapes deciding which values appear. The layout already has the shaped labels available.
+
+### Followups
+
+Revisit this threshold if narrow charts require a separate reading of the values.

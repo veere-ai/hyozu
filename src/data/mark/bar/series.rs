@@ -142,6 +142,7 @@ impl Series {
     pub fn set_label_position(&mut self, position: super::label::Position) {
         if let Some(label) = &mut self.label {
             label.position = position;
+            label.inside_only = false;
         } else {
             self.label = Some(Label::default().with_position(position));
         }

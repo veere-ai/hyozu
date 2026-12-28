@@ -242,6 +242,9 @@ where
             let Some(label_config) = &series.label else {
                 continue;
             };
+            if label_config.inside_only {
+                continue;
+            }
             let is_above = label_config.position == Position::Above;
 
             let Some(labels) = state.labels.get(series_idx) else {
@@ -617,6 +620,35 @@ where
             .map(|p| p.0)
             .unwrap_or(12.0);
 
+        // For equal-width stacks, narrow digits should not imply emphasis.
+        // Reuse the shaped counts. Authored formats and point labels fit independently.
+        let count = |series: &crate::mark::bar::Series, index: usize, label: &paragraph::Plain<Renderer::Paragraph>| {
+            use crate::core::text::Paragraph;
+
+            let value = series.points[index].y;
+            (value > 0. && value.fract() == 0. && series.point_label(index).is_none()).then(|| {
+                (
+                    label.raw().font(),
+                    label.raw().size().0.to_bits(),
+                    label.content().len(),
+                )
+            })
+        };
+        let mut widths = std::collections::HashMap::new();
+        if !is_horizontal && self.data.layout == crate::mark::bar::Layout::Stacked {
+            for (series, labels) in self.data.series.iter().zip(&state.labels) {
+                if !series.label.as_ref().is_some_and(|l| l.inside_only && !l.custom_format) {
+                    continue;
+                }
+                for (index, label) in labels.iter().enumerate() {
+                    if let Some(key) = count(series, index, label) {
+                        let width = widths.entry(key).or_insert(0_f32);
+                        *width = width.max(label.min_width());
+                    }
+                }
+            }
+        }
+
         self.data
             .series
             .iter()
@@ -651,9 +683,27 @@ where
 
                         // Use the same shaped glyphs as draw. UTF-8 byte lengths
                         // overestimate currency signs and the minus glyph.
-                        let bounds = state.labels.get(series_idx)?.get(bar_idx)?.min_bounds();
-                        let text_width = bounds.width + 6.;
+                        let label = state.labels.get(series_idx)?.get(bar_idx)?;
+                        let bounds = label.min_bounds();
+                        let mut text_width = bounds.width + 6.;
                         let text_height = bounds.height + 4.;
+                        if label_config.inside_only {
+                            if !widths.is_empty()
+                                && !label_config.custom_format
+                                && let Some(key) = count(series, bar_idx, label)
+                                && let Some(width) = widths.get(&key)
+                            {
+                                text_width = width + 2. * CROSS_SLACK;
+                            }
+                            let center = rect.center();
+                            let padded = Rectangle {
+                                x: center.x - text_width / 2.,
+                                y: center.y - text_height / 2.,
+                                width: text_width,
+                                height: text_height,
+                            };
+                            return (padded.is_within(rect) && padded.is_within(&state.plot_bounds)).then_some(padded);
+                        }
                         let label_extent = if is_horizontal { bounds.width } else { bounds.height };
                         let label_cross = if is_horizontal { bounds.height } else { bounds.width };
                         let (lx, ly, align_x, align_y, _) = label_position(
@@ -874,7 +924,7 @@ where
 
         // Single frame for all bar series
         let mut bar_frame = Frame::new(renderer, layout_bounds.size());
-        let mut label_draws = Vec::new();
+        let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
 
         // Resolve all bar colors via the full priority chain:
         // point_colors > color_by encoding > series.color > palette fallback.
@@ -1077,7 +1127,14 @@ where
             }
 
             all_bar_colors.push(bar_colors);
+        }
 
+        // A label above a stack segment may sit on a later segment. All
+        // visible fills, including color encodings and hatches, are now known.
+        for (series_idx, (series, rects)) in self.data.series.iter().zip(&animated_series_rects).enumerate() {
+            if hidden(series_idx) {
+                continue;
+            }
             // Draw labels for this series if configured. Suppressed
             // mid-sweep so they don't pop in over bars that haven't
             // grown into their final positions yet.
@@ -1087,102 +1144,122 @@ where
                 let is_horizontal = self.data.direction == crate::mark::bar::Direction::Horizontal;
 
                 for (bar_idx, (rect, point)) in rects.iter().zip(series.points.iter()).enumerate() {
-                    if !point.y.is_finite() {
+                    let Some(slot) = state.label_rects[series_idx][bar_idx] else {
                         continue;
-                    }
-                    if (label_config.format)(point.y).is_empty() {
-                        continue;
-                    }
-
-                    let paragraph = state.labels.get(series_idx).and_then(|s| s.get(bar_idx));
-                    let (label_extent, label_cross) = paragraph
-                        .map(|p| {
-                            let b = p.min_bounds();
-                            if is_horizontal {
-                                (b.width, b.height)
-                            } else {
-                                (b.height, b.width)
-                            }
-                        })
-                        .unwrap_or((0.0, 0.0));
-                    let point_label = series.point_label(bar_idx);
-                    let font_size = point_label
-                        .and_then(|l| l.size())
-                        .or(label_config.text.size)
-                        .map(|p| p.0)
-                        .unwrap_or_else(|| theme.data_label_text().size.map(|p| p.0).unwrap_or(12.0));
-                    let (label_x, label_y, align_x, align_y, effective_position) = label_position(
-                        rect,
-                        label_config.position,
-                        is_horizontal,
-                        point.y < 0.,
-                        max_end_radius,
-                        label_extent,
-                        label_cross,
-                        font_size,
-                    );
-
-                    let effective_fill = point_label.and_then(|l| l.fill().copied()).or(label_config.fill);
-
-                    // Resolve label color based on position
-                    let label_color_spec = point_label
-                        .and_then(|l| l.color().copied())
-                        .or(label_config.color)
-                        .unwrap_or(crate::color::Color::CONTRAST);
-
-                    let bar = match effective_position {
-                        Position::Above => {
-                            let label_point = crate::core::Point::new(label_x, label_y);
-
-                            all_bar_colors
-                                .iter()
-                                .zip(animated_series_rects.iter())
-                                .enumerate()
-                                .find_map(|(index, (colors, other_rects))| {
-                                    other_rects
-                                        .iter()
-                                        .zip(colors.iter())
-                                        .find(|(other_rect, _)| other_rect.contains(label_point))
-                                        .map(|(_, color)| (index, *color))
-                                })
-                        }
-                        _ => Some((series_idx, all_bar_colors[series_idx][bar_idx])),
                     };
-                    let surface = bar.map_or(background, |(_, color)| color);
-                    // Clear crossing strokes only beneath the shaped label.
-                    // Keep explicit fills and the authored anchor.
-                    let fill = effective_fill
+                    let paragraph = &state.labels[series_idx][bar_idx];
+                    let bounds = paragraph.min_bounds();
+                    let point_label = series.point_label(bar_idx);
+                    let (glyphs, position, anchor) = if label_config.inside_only {
+                        // Fit and picking use the same slot, including its padding.
+                        let at = Point::new(
+                            slot.center_x() - bounds.width / 2.,
+                            slot.center_y() - bounds.height / 2.,
+                        );
+                        (Rectangle::new(at, bounds) + translation, Position::Center, at)
+                    } else {
+                        let (extent, cross) = if is_horizontal {
+                            (bounds.width, bounds.height)
+                        } else {
+                            (bounds.height, bounds.width)
+                        };
+                        let font_size = point_label
+                            .and_then(|l| l.size())
+                            .or(label_config.text.size)
+                            .or_else(|| theme.data_label_text().size)
+                            .map_or(12., |p| p.0);
+                        let (x, y, align_x, align_y, position) = label_position(
+                            rect,
+                            label_config.position,
+                            is_horizontal,
+                            point.y < 0.,
+                            max_end_radius,
+                            extent,
+                            cross,
+                            font_size,
+                        );
+                        use crate::core::alignment::{Horizontal, Vertical};
+                        let anchor = Point::new(x, y);
+                        let x = match align_x {
+                            Horizontal::Left => x,
+                            Horizontal::Center => x - bounds.width / 2.,
+                            Horizontal::Right => x - bounds.width,
+                        };
+                        let y = match align_y {
+                            Vertical::Top => y,
+                            Vertical::Center => y - bounds.height / 2.,
+                            Vertical::Bottom => y - bounds.height,
+                        };
+                        let glyphs = labels.place(Rectangle::new(Point::new(x, y), bounds) + translation);
+                        (glyphs, position, anchor)
+                    };
+
+                    let mut crossed = state.crossed.contains(&(series_idx, bar_idx));
+                    let bar = if position != Position::Above {
+                        Some((series_idx, all_bar_colors[series_idx][bar_idx]))
+                    } else if !is_stacked {
+                        all_bar_colors
+                            .iter()
+                            .zip(&animated_series_rects)
+                            .take(series_idx + 1)
+                            .enumerate()
+                            .find_map(|(index, (colors, other))| {
+                                other
+                                    .iter()
+                                    .zip(colors)
+                                    .find(|(segment, _)| segment.contains(anchor))
+                                    .map(|(_, color)| (index, *color))
+                            })
+                    } else {
+                        let local = glyphs - translation;
+                        all_bar_colors
+                            .iter()
+                            .zip(&animated_series_rects)
+                            .enumerate()
+                            .rev()
+                            .find_map(|(index, (colors, other))| {
+                                other.iter().zip(colors).rev().find_map(|(segment, color)| {
+                                    if local.is_within(segment) {
+                                        Some((index, *color))
+                                    } else {
+                                        // An explicit outside label can span two surfaces.
+                                        // Give the glyph box one clear ground in that case.
+                                        crossed |= segment.intersection(&local).is_some();
+                                        None
+                                    }
+                                })
+                            })
+                    };
+                    let surface = bar.map_or(background, |(_, color)| {
+                        if is_stacked || label_config.inside_only {
+                            labels::over(color, background)
+                        } else {
+                            color
+                        }
+                    });
+                    let fill = point_label
+                        .and_then(|l| l.fill().copied())
+                        .or(label_config.fill)
                         .map(|color| color.resolve(background, text_pair, &seed, None))
-                        .or_else(|| state.crossed.contains(&(series_idx, bar_idx)).then_some(surface))
+                        .or_else(|| crossed.then_some(surface))
                         .or_else(|| {
                             bar.filter(|(i, _)| self.data.series[*i].pattern.is_some())
-                                .map(|(_, color)| color)
+                                .map(|_| surface)
                         });
                     let under = fill.map_or(surface, |color| labels::over(color, surface));
-                    let label_color = label_color_spec.resolve(under, text_pair, &seed, bar.map(|_| background));
-
-                    // Anchor the cached paragraph so its top-left lands where
-                    // `fill_text` would have placed the glyph box. `fill_text`
-                    // shifts the box from `position` by the paragraph's
-                    // `min_bounds` per alignment (Center: −½, Right/Bottom: −1);
-                    // `fill_paragraph` draws from the top-left, so we apply the
-                    // same shift here against the same `min_bounds`. Identical
-                    // formula, identical metrics — pixel-identical placement.
-                    let Some(paragraph) = state.labels.get(series_idx).and_then(|s| s.get(bar_idx)) else {
-                        continue;
+                    let color = point_label.and_then(|l| l.color().copied()).or(label_config.color);
+                    let ink = color.unwrap_or(crate::color::Color::CONTRAST).resolve(
+                        under,
+                        text_pair,
+                        &seed,
+                        bar.map(|_| background),
+                    );
+                    let ink = if color.is_none() && (is_stacked || label_config.inside_only) {
+                        labels::point_ink(ink, under, None, text_pair)
+                    } else {
+                        ink
                     };
-                    let bounds = paragraph.min_bounds();
-                    let anchor_x = match align_x {
-                        crate::core::alignment::Horizontal::Left => label_x,
-                        crate::core::alignment::Horizontal::Center => label_x - bounds.width / 2.0,
-                        crate::core::alignment::Horizontal::Right => label_x - bounds.width,
-                    };
-                    let anchor_y = match align_y {
-                        crate::core::alignment::Vertical::Top => label_y,
-                        crate::core::alignment::Vertical::Center => label_y - bounds.height / 2.0,
-                        crate::core::alignment::Vertical::Bottom => label_y - bounds.height,
-                    };
-                    label_draws.push((series_idx, bar_idx, Point::new(anchor_x, anchor_y), label_color, fill));
+                    labels.placed(paragraph.raw(), glyphs, ink, fill);
                 }
             }
         }
@@ -1270,20 +1347,10 @@ where
         }
 
         // Draw all bars, then all labels, then selection on top
-        let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
-
         let bar_geometry = bar_frame.into_geometry();
         renderer.with_translation(translation, |renderer| {
             renderer.draw_geometry(bar_geometry);
         });
-
-        // Data labels share the chart draw pass and use absolute anchors.
-        for (series_idx, bar_idx, anchor, color, fill) in label_draws {
-            if let Some(paragraph) = state.labels.get(series_idx).and_then(|s| s.get(bar_idx)) {
-                let anchor = anchor + translation;
-                labels.push_backed(paragraph.raw(), anchor, color, fill.map(|color| (color, 0.)));
-            }
-        }
 
         let selection_geometry = selection_frame.into_geometry();
         renderer.with_translation(translation, |renderer| {
@@ -1291,6 +1358,8 @@ where
         });
     }
 }
+
+const CROSS_SLACK: f32 = 1.0;
 
 /// Computes label position and alignment for a bar rectangle.
 ///
@@ -1314,8 +1383,6 @@ fn label_position(
     crate::core::alignment::Vertical,
     Position,
 ) {
-    const CROSS_SLACK: f32 = 1.0;
-
     let bar_cross = if is_horizontal { rect.height } else { rect.width };
     let bar_value = if is_horizontal { rect.width } else { rect.height };
     let effective_r = corner_radius.min(bar_cross / 2.0).max(font_size * 0.25);
