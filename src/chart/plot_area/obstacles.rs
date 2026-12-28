@@ -8,6 +8,7 @@ use crate::geometry::intersect;
 #[derive(Clone, Copy)]
 enum Obstacle {
     Box(Rectangle),
+    Bar(Rectangle),
     Stroke { from: Point, to: Point, radius: f32 },
 }
 
@@ -15,6 +16,8 @@ impl Obstacle {
     fn intersects(self, rect: Rectangle) -> bool {
         match self {
             Self::Box(bounds) => intersect::rects(rect, bounds),
+            // Captions prefer clear ground, but may use a backing over a bar.
+            Self::Bar(_) => false,
             Self::Stroke { from, to, radius } => intersect::line_rect(from, to, rect.expand(radius)),
         }
     }
@@ -27,6 +30,8 @@ pub(super) struct Field {
     // only the bands it crosses, including ink protruding across band edges.
     bands: Vec<Vec<Obstacle>>,
     band_width: f32,
+    /// Only rules need the final label boxes to cut gaps in their strokes.
+    pub labels: Option<Vec<Rectangle>>,
 }
 
 impl Field {
@@ -37,6 +42,7 @@ impl Field {
             clips,
             bands: vec![Vec::new(); count],
             band_width: (bounds.width / count as f32).max(1.),
+            labels: None,
         };
         for &rect in obstacles {
             field.reserve(rect);
@@ -57,6 +63,27 @@ impl Field {
 
     pub fn reserve(&mut self, rect: Rectangle) {
         self.insert(rect.x, rect.x + rect.width, Obstacle::Box(rect));
+    }
+
+    pub fn label(&mut self, rect: Rectangle) {
+        self.reserve(rect);
+        if let Some(labels) = &mut self.labels {
+            labels.push(rect);
+        }
+    }
+
+    pub fn bar(&mut self, rect: Rectangle) {
+        if let Some(body) = rect.intersection(&self.data) {
+            self.insert(body.x, body.x + body.width, Obstacle::Bar(body));
+        }
+    }
+
+    pub fn over_bar(&self, rect: Rectangle) -> bool {
+        let range = self.band(rect.x)..=self.band(rect.x + rect.width);
+        self.bands[range]
+            .iter()
+            .flatten()
+            .any(|obstacle| matches!(obstacle, Obstacle::Bar(body) if intersect::rects(rect, *body)))
     }
 
     pub fn stroke(&mut self, from: Point, to: Point, width: f32) {

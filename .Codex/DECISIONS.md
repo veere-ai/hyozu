@@ -591,3 +591,35 @@ The record under the pointer stays identifiable even when another series shares 
 ### Followups
 
 Revisit only if pointer access to every exactly coincident record is required. Today the topmost marker wins.
+
+## D20 — Keep rule captions and strokes clear of measured values
+
+**Date** 2026-12-28 · **Context** Cartesian reference lines · **Status** decided
+
+### Issue
+
+A caption can straddle the edge of a filled bar. A line through the digits of a nearby value is hard to read even when the caption has room.
+
+### Investigation
+
+At `3bda068`, `src/chart/plot_area/placement.rs:83` reserves the measured bar labels. The caption search in `src/chart/plot_area/rule.rs:251` overlooks the bar bodies and can fall back to a position occupied by text. The stroke spans the entire plot.
+
+### Options
+
+| | A — Reserve a gutter | **B — Measure available space** | C — Always back captions |
+|---|---|---|---|
+| Plot area | Shrinks with every caption | **Unchanged** | Unchanged |
+| Readability | Separates captions from bars | **Uses gaps first and protects values** | Can cover nearby text |
+| Cost | Extra layout insets | **Extend the existing search** | One fill per caption |
+
+### Decision
+
+**Use B.** Search along both sides of a rule for a clear position. Allow a caption on a bar with a chart-colored backing only when the text has no clear position and still misses other labels. Interrupt the stroke wherever it crosses a measured value, including on rules without captions.
+
+### Why
+
+The original scale, mark locations and value anchors stay intact. A gap in the stroke preserves the actual surface and text contrast under a value.
+
+### Followups
+
+Revisit gutters if dense plots routinely leave no safe position for a caption.

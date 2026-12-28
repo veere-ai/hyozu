@@ -133,6 +133,94 @@ fn compact_waterfall_labels_clear_the_high_and_low_bars() {
     }
 }
 
+fn backed(recording: &Recording, label: Rectangle) -> bool {
+    use crate::Design;
+
+    let fill = crate::core::Background::Color(Theme::Light.background_color());
+    recording.primitives().iter().any(|primitive| {
+        matches!(primitive, Primitive::Quad(quad) if quad.background() == &fill
+            && quad.bounds().is_within(&label.expand(0.01))
+            && label.is_within(&quad.bounds().expand(0.01)))
+    })
+}
+
+fn reference(recording: &Recording, color: Color) -> (&Path, &Stroke) {
+    recording
+        .primitives()
+        .iter()
+        .find_map(|primitive| {
+            let Primitive::Path(path) = primitive else { return None };
+            let Paint::Stroke(stroke) = path.paint() else {
+                return None;
+            };
+            (stroke.style() == &Style::Solid(color)).then_some((path, stroke))
+        })
+        .expect("reference line")
+}
+
+#[test]
+fn rules_clear_bar_values_and_use_the_space_between_bars_on_both_axes() {
+    use crate::geometry::intersect;
+
+    for horizontal in [false, true] {
+        // Per-point colors keep each bar in a separate recorded path.
+        let mut series = crate::bar([88., 50., 82., 89.]);
+        for (index, color) in MARKS.into_iter().enumerate() {
+            series.set_point_color(index, color);
+        }
+        let bars = crate::bars([series]).with_size(0.6);
+        let rule = crate::rule(53.).color(MARKS[1]);
+        let (bars, rule) = if horizontal {
+            (bars.horizontal(), rule.vertical())
+        } else {
+            (bars, rule)
+        };
+        for caption in [false, true] {
+            let rule = if caption {
+                rule.clone().label("Goal")
+            } else {
+                rule.clone()
+            };
+            let data = crate::Data::from(vec![bars.clone().into(), rule.into()]).animate(false);
+            let data = if horizontal {
+                data.x_axis_bounds(0., 100.)
+            } else {
+                data.y_axis_bounds(0., 100.)
+            };
+            let recording = record(&data);
+            let labels = recording.data_label_bounds();
+            assert_eq!(labels.len(), 4 + usize::from(caption));
+            let segments = reference(&recording, MARKS[1]).0.segments();
+            let [Segment::Move(a), Segment::Line(b), Segment::Move(c), Segment::Line(d)] = segments else {
+                panic!("the 50 label must interrupt the stroke: {segments:?}");
+            };
+            assert!(intersect::line_rect(*a, *d, labels[1]));
+            for rect in labels {
+                assert!(!intersect::line_rect(*a, *b, *rect));
+                assert!(!intersect::line_rect(*c, *d, *rect));
+            }
+            if caption {
+                assert!(!backed(&recording, labels[4]));
+                let bars = marks(&recording);
+                assert_eq!(bars.len(), 4);
+                assert!(bars.iter().all(|(_, bar)| !labels[4].intersects(bar)));
+                assert!(labels[..4].iter().all(|value| !labels[4].intersects(value)));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rule_over_solid_bars_backs_only_its_caption() {
+    let bars = crate::bars([8., 8., 8., 8.]).with_size(1.);
+    let rule = crate::rule(4.).label("Target");
+    let recording = record(&crate::Data::from(vec![bars.into(), rule.into()]).animate(false));
+    let labels = recording.data_label_bounds();
+    assert_eq!(labels.len(), 5);
+    assert!(backed(&recording, labels[4]));
+    assert!(labels[..4].iter().all(|&value| !backed(&recording, value)));
+}
+
 #[test]
 fn unstyled_band_and_rule_labels_follow_the_chart_background() {
     let data = crate::Data::from(vec![

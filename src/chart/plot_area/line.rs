@@ -255,7 +255,7 @@ impl<P: text::Paragraph + 'static> State<P> {
                 field.stroke(point, edge, 1.);
                 self.leaders.push((point, edge));
             }
-            field.reserve(label);
+            field.label(label);
 
             // A gap in projected coordinates must not shift later paragraphs
             // onto the wrong points.

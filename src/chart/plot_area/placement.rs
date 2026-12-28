@@ -30,12 +30,23 @@ where
             matches!(series, Series::Xy(xy)
             if xy.data.data_label().is_some() && !xy.data.name().is_some_and(|name| hidden.contains(name)))
         });
+        let rules = self.series.iter().any(|series| matches!(series, Series::Rule(_)));
+        let captions = rules
+            && self
+                .series
+                .iter()
+                .any(|series| matches!(series, Series::Rule(rule) if rule.data.label.is_some()));
         let needs_labels = labelled_xy
+            || captions
             || self.series.iter().any(|series| match series {
                 Series::Line(line) => {
                     line.data.label.is_some() && !line.data.name().is_some_and(|name| hidden.contains(name))
                 }
-                Series::Rule(rule) => rule.data.label.is_some(),
+                Series::Bars(bars) if rules => bars.data.series.iter().any(|series| series.label.is_some()),
+                Series::Area(area) if rules => area.data.series.iter().any(|series| series.label.is_some()),
+                Series::Waterfall(waterfall) if rules => {
+                    waterfall.data.label.is_some() || waterfall.data.entries.iter().any(|entry| entry.text.is_some())
+                }
                 _ => false,
             });
         if !needs_labels {
@@ -47,6 +58,9 @@ where
         let gaps = self.gaps(tree);
         let clips = super::unbroken(if zoomed { data } else { bounds }, gaps.x, gaps.y);
         let mut field = Field::new(data, bounds, clips, obstacles);
+        if rules {
+            field.labels = Some(Vec::new());
+        }
         for (series, child) in self.series.iter().zip(&tree.children) {
             match series {
                 Series::Line(line) if !line.data.name().is_some_and(|name| hidden.contains(name)) => {
@@ -77,12 +91,12 @@ where
                         }
                     }
                     for &rect in state.series_label_rects.iter().flatten() {
-                        field.reserve(rect);
+                        field.label(rect);
                     }
                 }
                 Series::Bars(bars) => {
                     let state = child.state.downcast_ref::<bars::State<Renderer::Paragraph>>();
-                    for (i, labels) in state.label_rects.iter().enumerate() {
+                    for (i, (rects, labels)) in state.series_rects.iter().zip(&state.label_rects).enumerate() {
                         if bars
                             .data
                             .series(i)
@@ -91,15 +105,25 @@ where
                         {
                             continue;
                         }
+                        if captions {
+                            for &rect in rects {
+                                field.bar(rect);
+                            }
+                        }
                         for &rect in labels.iter().flatten() {
-                            field.reserve(rect);
+                            field.label(rect);
                         }
                     }
                 }
                 Series::Waterfall(_) => {
                     let state = child.state.downcast_ref::<waterfall::State<Renderer::Paragraph>>();
+                    if captions {
+                        for &rect in &state.rects {
+                            field.bar(rect);
+                        }
+                    }
                     for &rect in state.label_rects.iter().flatten() {
-                        field.reserve(rect);
+                        field.label(rect);
                     }
                 }
                 _ => {}
@@ -135,6 +159,13 @@ where
                         }
                     }
                     _ => {}
+                }
+            }
+        }
+        if let Some(labels) = field.labels {
+            for (series, child) in self.series.iter().zip(&mut tree.children) {
+                if let Series::Rule(rule) = series {
+                    rule.interrupt(child.state.downcast_mut(), &labels);
                 }
             }
         }

@@ -19,6 +19,9 @@ where
     pub position: f32,
     /// Endpoints on the data rectangle. Empty outside the visible domain.
     pub segment: Option<(Point, Point)>,
+    /// The stroke leaves the original surface intact under value labels.
+    stroke: Option<Path>,
+    backed: bool,
     /// Final caption rectangle in the same coordinates as the stroke.
     pub label_rect: Option<Rectangle>,
     /// The reference-line label, shaped once in `layout` and rendered in
@@ -57,6 +60,8 @@ where
             state: tree::State::new(State::<Renderer::Paragraph> {
                 position: 0.0,
                 segment: None,
+                stroke: None,
+                backed: false,
                 label_rect: None,
                 label: paragraph::Plain::default(),
             }),
@@ -111,6 +116,7 @@ where
 
         state.label_rect = None;
         state.segment = segment(self.data.orientation, state.position, rect);
+        state.stroke = state.segment.map(|(from, to)| Path::line(from, to));
 
         // Shape the rule's label. The 11 px size is intrinsic to the mark;
         // the design supplies the font base (default font when the chart has
@@ -156,8 +162,42 @@ where
         }
         state.label_rect = caption(field, self.data.orientation, state.position, self.data.width, size);
         if let Some(rect) = state.label_rect {
+            state.backed = field.over_bar(rect);
             field.reserve(rect);
         }
+    }
+
+    /// Keep the rule at its true coordinate even where text crosses it.
+    pub(super) fn interrupt(&self, state: &mut State<Renderer::Paragraph>, labels: &[Rectangle]) {
+        let Some((from, to)) = state.segment else {
+            return;
+        };
+        let orientation = self.data.orientation;
+        let along = |point: Point| match orientation {
+            RuleOrientation::Horizontal => point.x,
+            RuleOrientation::Vertical => point.y,
+        };
+        let mut gaps: Vec<_> = labels
+            .iter()
+            .filter_map(|rect| segment(orientation, state.position, rect.expand(self.data.width / 2. + 1.)))
+            .filter(|&(start, end)| along(start) < along(to) && along(end) > along(from))
+            .collect();
+        if gaps.is_empty() {
+            return;
+        }
+        gaps.sort_unstable_by(|a, b| along(a.0).total_cmp(&along(b.0)));
+        state.stroke = Some(Path::new(|builder| {
+            let mut cursor = from;
+            for (start, end) in gaps.into_iter().chain([(to, to)]) {
+                if along(cursor) < along(start) {
+                    builder.move_to(cursor);
+                    builder.line_to(start);
+                }
+                if along(cursor) < along(end) {
+                    cursor = end;
+                }
+            }
+        }));
     }
 
     /// Draws the rule line
@@ -195,7 +235,7 @@ where
     {
         let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
 
-        let Some((from, to)) = state.segment else {
+        let Some(path) = &state.stroke else {
             return;
         };
 
@@ -212,10 +252,8 @@ where
             text_pair.resolve(background, None)
         };
 
-        let path = Path::line(from, to);
-
         frame.stroke(
-            &path,
+            path,
             Stroke::default().with_width(self.data.width).with_color(line_color),
         );
 
@@ -227,7 +265,12 @@ where
 
         // Draw the label text on top of the line via the cached paragraph.
         if let Some(rect) = state.label_rect {
-            labels.placed(state.label.raw(), rect + translation, line_color, None);
+            labels.placed(
+                state.label.raw(),
+                rect + translation,
+                line_color,
+                state.backed.then_some(background),
+            );
         }
     }
 }
@@ -290,16 +333,13 @@ fn caption(field: &Field, orientation: RuleOrientation, position: f32, width: f3
                     Point::new(x, data.y + offset)
                 };
                 let rect = Rectangle::new(origin, size);
-                if field.available(rect, clip) {
+                if !field.available(rect, clip) {
+                    continue;
+                }
+                if !field.over_bar(rect.expand(1.)) {
                     return Some(rect);
                 }
-                if rect.x >= clip.x
-                    && rect.y >= clip.y
-                    && rect.x + rect.width <= clip.x + clip.width
-                    && rect.y + rect.height <= clip.y + clip.height
-                {
-                    fallback.get_or_insert(rect);
-                }
+                fallback.get_or_insert(rect);
             }
         }
     }
@@ -333,5 +373,7 @@ mod tests {
         assert!(field.available(third, data));
         assert_eq!(segment(horizontal, 0., data), None);
         assert_eq!(segment(vertical, f32::NAN, data), None);
+        field.reserve(data);
+        assert_eq!(caption(&field, vertical, 124., 2., size), None, "no room clear of text");
     }
 }
