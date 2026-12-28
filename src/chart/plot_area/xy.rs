@@ -96,19 +96,7 @@ where
     /// the original XY state and its source indices for hover and animation.
     pub(super) fn shape_labels(&self, tree: &mut Tree, renderer: &Renderer, design: Option<&dyn Design>) {
         let state = tree.state.downcast_mut::<State>();
-        // Resolve per-point sizes once per layout. Encoding misses (None)
-        // and the no-encoding case both fall back to `marker.size`, so the
-        // renderer can index `resolved_sizes` unconditionally without a
-        // per-point Option check.
-        let fallback = self.data.marker.size;
-        state.resolved_sizes = match &self.data.size_by {
-            Some(enc) => enc
-                .resolve_size(&self.data.points)
-                .into_iter()
-                .map(|s| s.unwrap_or(fallback))
-                .collect(),
-            None => vec![fallback; self.data.points.len()],
-        };
+        state.resolved_sizes = self.data.resolved_sizes(self.data.marker.size);
 
         let Some(label) = self.data.data_label() else {
             tree.children.clear();

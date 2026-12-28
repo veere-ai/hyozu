@@ -340,16 +340,24 @@ impl Xy {
         self
     }
 
-    /// Resolve the displayed marker diameter for a single point.
-    ///
-    /// Priority: 1) `size_by` encoding, 2) the marker's `size` fallback.
-    /// Mirrors `bar::Series::resolved_color_at` so the bubble path and any
-    /// future hit-test/tooltip path agree on what diameter a given point
-    /// shows.
-    ///
-    /// `fallback` is what the renderer falls back to when no encoding is
-    /// configured or when the encoding returns `None` for this point —
-    /// typically `marker.size`.
+    /// Resolve the marker diameters in pixels, in source order. The size
+    /// encoding reads each point once, including when it infers the domain.
+    /// Pass `self.marker().size` to match the renderer on missing values and
+    /// marks without a size encoding.
+    pub fn resolved_sizes(&self, fallback: f32) -> Vec<f32> {
+        match &self.size_by {
+            Some(encoding) => encoding
+                .resolve_size(&self.points)
+                .into_iter()
+                .map(|size| size.unwrap_or(fallback))
+                .collect(),
+            None => vec![fallback; self.points.len()],
+        }
+    }
+
+    /// Resolve a single marker diameter, using `fallback` for missing points
+    /// or sizes. For multiple points use [Self::resolved_sizes] to avoid
+    /// recomputing the encoding for each index.
     pub fn resolved_size_at(&self, i: usize, fallback: f32) -> f32 {
         if let Some(enc) = &self.size_by
             && let Some(Some(s)) = enc.resolve_size(&self.points).get(i).copied()
@@ -478,6 +486,14 @@ mod tests {
     fn on_geo_flips_coord_kind() {
         let mark = xy([(1.0, 2.0)]).on_geo();
         assert_eq!(mark.coord_kind, CoordKind::Geo);
+    }
+
+    #[test]
+    fn resolved_sizes_keep_indices_and_fallbacks() {
+        let mark = xy([(0., 1.), (1., f64::NAN), (2., 9.)]).on_geo();
+        assert_eq!(mark.resolved_sizes(5.), [5.; 3]);
+        let mark = mark.size_by(encoding::size_by(|_, d| d.y).range(3.0..=10.0));
+        assert_eq!(mark.resolved_sizes(5.), [3., 5., 10.]);
     }
 
     #[test]
