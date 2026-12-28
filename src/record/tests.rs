@@ -68,6 +68,26 @@ fn runs(recording: &Recording) -> Vec<&Run> {
 }
 
 #[test]
+fn recorded_label_bounds_follow_the_placed_values_only() {
+    let value = "123,456,789,000";
+    let label = crate::bar::Label::new().with_format(move |_| value.to_owned());
+    let data = crate::data(crate::bars([4., 4.]).data_labels(label))
+        .title("2026")
+        .x_axis_labels(["2024", "2025"]);
+    for (width, crowded) in [(144., true), (600., false)] {
+        let recording = record_at(&data, Size::new(width, 200.));
+        let labels = recording.data_label_bounds();
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[0].intersection(&labels[1]).is_some(), crowded);
+        let values: Vec<_> = runs(&recording).into_iter().filter(|run| run.text() == value).collect();
+        assert_eq!(values.len(), labels.len());
+        for (bounds, run) in labels.iter().zip(values) {
+            assert!(bounds.contains(run.glyphs()[1].origin()));
+        }
+    }
+}
+
+#[test]
 fn compact_waterfall_labels_clear_the_high_and_low_bars() {
     use crate::waterfall::{self, EntryKind};
 

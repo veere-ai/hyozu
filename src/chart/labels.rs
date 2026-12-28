@@ -206,6 +206,7 @@ impl<'p, P: text::Paragraph> Layer<'p, P> {
                     );
                 }
             }
+            crate::record::Recorder::labels(renderer, &self.labels);
             for (paragraph, anchor, color) in self.labels {
                 renderer.fill_paragraph(paragraph, anchor, color, clip);
             }

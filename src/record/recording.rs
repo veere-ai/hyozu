@@ -14,6 +14,7 @@ use super::{Primitive, Recorder, Unrecorded};
 pub struct Recording {
     size: Size,
     primitives: Vec<Primitive>,
+    labels: Vec<Rectangle>,
 }
 
 impl Recording {
@@ -63,9 +64,11 @@ impl Recording {
             &viewport,
         );
 
+        let (primitives, labels) = recorder.finish();
         Self {
             size,
-            primitives: recorder.finish(),
+            primitives,
+            labels,
         }
     }
 
@@ -77,6 +80,13 @@ impl Recording {
     /// Every primitive, in paint order.
     pub fn primitives(&self) -> &[Primitive] {
         &self.primitives
+    }
+
+    /// Visible paragraph bounds from the chart's data-label layer after
+    /// placement and clipping, in recording coordinates. Each label contributes
+    /// one box regardless of font runs. Axes, titles and legends are excluded.
+    pub fn data_label_bounds(&self) -> &[Rectangle] {
+        &self.labels
     }
 
     /// The regions drawn by means the recording can't hold.

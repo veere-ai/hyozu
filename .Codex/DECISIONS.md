@@ -402,3 +402,35 @@ An integer index times the interval keeps positions stable across viewport chang
 ### Followups
 
 None.
+
+## D14 — Keep placed data-label bounds in vector recordings
+
+**Date** 2026-12-28 · **Context** Chart fit checks on dev · **Status** decided
+
+### Issue
+
+At compact widths, adjacent bar values may overlap. A caller checking the finished plot needs to distinguish the values from numeric ticks, titles and legend entries.
+
+### Investigation
+
+At `bb5929e`, `src/chart/labels.rs:148–215` places the paragraphs before painting them. A paragraph can yield several font runs in `src/record/text.rs:103–166`. The recorder already manages the transform and clip in `src/record/recorder.rs:108–174`.
+
+### Options
+
+| | A — Infer labels from text runs | **B — Capture the placed paragraphs** |
+|---|---|---|
+| Identity | Requires matching text or tagging ink | **The chart already separates data labels from its guides** |
+| Geometry | Reconstruct extents across fonts | **Use the shaped size at the final anchor** |
+| Cost | Each caller implements matching | **One rectangle per visible label in the recording** |
+
+### Decision
+
+**Use B.** Expose `Recording::data_label_bounds()` in logical recording coordinates. Capture the clipped bounds inside the label layer when the active renderer is a recorder.
+
+### Why
+
+This keeps the original paint, placement and font selection intact. Each caller can choose how much overlap merits action.
+
+### Followups
+
+None.

@@ -1,3 +1,5 @@
+use std::any::Any;
+
 use crate::core::text::Paragraph as _;
 use crate::core::{
     Background, Color, Font, Point, Rectangle, Transformation, Vector, alignment, image, renderer, text,
@@ -23,6 +25,7 @@ pub struct Recorder {
     previous: Vec<usize>,
     transformations: Vec<Transformation>,
     descendants: Vec<Rectangle>,
+    labels: Vec<Rectangle>,
 }
 
 /// One clip region of a [`Recorder`], with its primitives in the passes
@@ -72,12 +75,30 @@ impl Recorder {
             previous: Vec::new(),
             transformations: Vec::new(),
             descendants: Vec::new(),
+            labels: Vec::new(),
+        }
+    }
+
+    /// Only the vector recorder needs to keep the label layer's final
+    /// placements. A paragraph can produce several runs in the text pass.
+    pub(crate) fn labels<R: text::Renderer>(renderer: &mut R, labels: &[(&R::Paragraph, Point, Color)]) {
+        let Some(recorder) = (renderer as &mut dyn Any).downcast_mut::<Self>() else {
+            return;
+        };
+        let clip = recorder.layer().bounds;
+        let transform = recorder.transformation();
+        for &(paragraph, anchor, color) in labels {
+            if color.a > 0.
+                && let Some(bounds) = (Rectangle::new(anchor, paragraph.min_bounds()) * transform).intersection(&clip)
+            {
+                recorder.labels.push(bounds);
+            }
         }
     }
 
     /// The primitives recorded so far, in paint order. Each layer's
     /// primitives sit inside clips the layer bounds.
-    pub(super) fn finish(self) -> Vec<Primitive> {
+    pub(super) fn finish(self) -> (Vec<Primitive>, Vec<Rectangle>) {
         let mut primitives = Vec::new();
         for layer in self.layers {
             let mut open = None;
@@ -101,7 +122,7 @@ impl Recorder {
                 primitives.push(Primitive::Clip(Clip::Pop));
             }
         }
-        primitives
+        (primitives, self.labels)
     }
 
     fn transformation(&self) -> Transformation {
