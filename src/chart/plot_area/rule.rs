@@ -209,7 +209,7 @@ where
         let line_color = if let Some(color) = self.data.color {
             color.resolve(background, text_pair, &seed, None)
         } else {
-            text_pair.on_light
+            text_pair.resolve(background, None)
         };
 
         let path = Path::line(from, to);

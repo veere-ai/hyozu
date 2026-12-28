@@ -68,6 +68,37 @@ fn runs(recording: &Recording) -> Vec<&Run> {
 }
 
 #[test]
+fn unstyled_band_and_rule_labels_follow_the_chart_background() {
+    let data = crate::Data::from(vec![
+        crate::line([1., 2., 3., 2.]).into(),
+        crate::band(1.5, 3.).vertical().label("Forecast").into(),
+        crate::rule(1.).vertical().label("Close").into(),
+        crate::rule(2.5).color(MARKS[0]).label("Fixed").into(),
+    ])
+    .animate(false);
+
+    for (background, expected) in [(Color::WHITE, Color::BLACK), (Color::BLACK, Color::WHITE)] {
+        // Keep the same black/white text pair as the surface changes.
+        let theme = Theme::custom_with_fn("Surface", Theme::Light.seed(), |_| {
+            let mut palette = *Theme::Light.palette();
+            palette.background.base.color = background;
+            palette.background.base.text = Color::BLACK;
+            palette
+        });
+        let chart = crate::chart::<(), Theme, Recorder>(&data)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .boxed();
+        let recording = Recording::new(chart, &theme, Size::new(600., 340.));
+        let labels = runs(&recording);
+        let ink = |text: &str| labels.iter().find(|run| run.text() == text).expect("label").color();
+        assert_eq!(ink("Forecast"), expected);
+        assert_eq!(ink("Close"), expected);
+        assert_eq!(ink("Fixed"), MARKS[0]);
+    }
+}
+
+#[test]
 fn a_recorded_bar_chart_has_one_path_per_bar_in_draw_order() {
     let data = bars([3., 5., 2., 4.]);
     let recording = record(&data);
