@@ -1052,7 +1052,7 @@ where
             let round_this_series = max_end_radius > 0.0 && (!is_stacked || series_idx + 1 == total_series);
             // Determine base color for this series
             let base_color = if let Some(series_color) = series.color {
-                series_color.resolve(background, text_pair, &seed, None)
+                series_color.resolve(background, text_pair, &roles, None)
             } else {
                 palette
                     .get(color_offset + series_idx)

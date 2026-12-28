@@ -80,6 +80,9 @@ where
     Renderer: text::Renderer + geometry::Renderer,
 {
     entries: Vec<LegendEntry>,
+    /// Explicit bar fills use semantic roles. A square swatch alone
+    /// cannot distinguish a bar from a pie slice or a map marker.
+    pub(super) bar_fills: Vec<bool>,
     anchor: Anchor,
     orientation: Orientation,
     text: crate::text::Style,
@@ -120,6 +123,7 @@ where
         debug_assert_eq!(entries.len(), entry_value_format.len());
         Self {
             entries,
+            bar_fills: Vec::new(),
             anchor,
             orientation,
             text,
@@ -452,6 +456,7 @@ where
         let background = design.background_color();
         let text_pair = design.text_pair();
         let seed = design.seed();
+        let roles = design.semantic_seed(seed);
         let legend_default = design.legend_text();
         let font = self.text.resolved_font(legend_default.resolved_font(design.font()));
         let font_size = self.text.resolved_size(legend_default.resolved_size(DEFAULT_FONT_SIZE));
@@ -485,7 +490,12 @@ where
 
                 // Resolve swatch color
                 let raw_swatch = if let Some(entry_color) = entry.color {
-                    entry_color.resolve(background, text_pair, &seed, None)
+                    let colors = if self.bar_fills.get(entry_idx) == Some(&true) {
+                        &roles
+                    } else {
+                        &seed
+                    };
+                    entry_color.resolve(background, text_pair, colors, None)
                 } else {
                     palette.get(entry_idx).resolve(background, text_pair, &seed, None)
                 };

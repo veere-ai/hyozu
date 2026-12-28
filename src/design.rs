@@ -59,7 +59,7 @@ pub trait Design {
         }
     }
 
-    /// Resolve named colors in data encodings independently of the order
+    /// Resolve bar and waterfall fill roles independently of the order
     /// used to generate series colors. By default both use the same seed.
     fn semantic_seed(&self, palette: Seed) -> Seed {
         palette

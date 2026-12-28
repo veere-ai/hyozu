@@ -466,3 +466,35 @@ A design can choose its own role colors without changing other designs or repeat
 ### Followups
 
 None.
+
+## D16 — Use display roles for waterfall steps and explicitly colored bars
+
+**Date** 2026-12-28 · **Context** Bar and waterfall colors on dev · **Status** decided
+
+### Issue
+
+A waterfall rise and a signed bar can both request the same success role yet draw different colors. A bar legend must stay consistent with both the bar and the hover swatch.
+
+### Investigation
+
+At `b625602`, `src/chart/plot_area/waterfall.rs:398–400` and `src/chart/plot_area/bars.rs:1054` resolve these fills with the series palette. Flattening the legend in `src/chart/scene.rs:41–55` loses the source mark, and the square swatch is also used by other marks.
+
+### Options
+
+| | A — Recolor all square swatches | **B — Retain the source of bar fills** |
+|---|---|---|
+| Match with plot | Also changes other marks | **Only changes explicitly colored bars** |
+| Storage | Unchanged | **One private flag per legend entry** |
+| Public interface | Unchanged | **Unchanged** |
+
+### Decision
+
+**Use B.** Resolve waterfall and bar fill roles with the display design. Keep a private flag during legend extraction for drawing and comparing bar swatches.
+
+### Why
+
+The plot, hover and shared legend agree without changing automatic series colors, point overrides or other marks. A design with the default semantic seed retains its existing appearance.
+
+### Followups
+
+None.

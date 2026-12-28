@@ -395,9 +395,7 @@ where
         let layout_bounds = layout.bounds();
         let mut frame = Frame::new(renderer, layout_bounds.size());
 
-        let increase_color = crate::color::Color::Success.resolve(background, text_pair, &seed, None);
-        let decrease_color = crate::color::Color::Danger.resolve(background, text_pair, &seed, None);
-        let total_color = crate::color::Color::Primary.resolve(background, text_pair, &seed, None);
+        let roles = theme.semantic_seed(seed);
 
         let mut bar_colors: Vec<crate::core::Color> = Vec::with_capacity(state.rects.len());
 
@@ -457,16 +455,15 @@ where
             .collect();
 
         // Draw bars
-        for (i, (rect, entry)) in animated_rects.iter().zip(self.data.entries.iter()).enumerate() {
-            let color = if let Some(entry_color) = entry.color {
-                entry_color.resolve(background, text_pair, &seed, None)
-            } else {
-                match state.kinds[i] {
-                    EntryKind::Increase => increase_color,
-                    EntryKind::Decrease => decrease_color,
-                    EntryKind::Total => total_color,
-                }
-            };
+        for (rect, entry) in animated_rects.iter().zip(self.data.entries.iter()) {
+            let color = entry
+                .color
+                .unwrap_or(match entry.kind {
+                    EntryKind::Increase => crate::Color::Success,
+                    EntryKind::Decrease => crate::Color::Danger,
+                    EntryKind::Total => crate::Color::Primary,
+                })
+                .resolve(background, text_pair, &roles, None);
             bar_colors.push(color);
 
             if !rect.x.is_finite() || !rect.y.is_finite() || !rect.width.is_finite() || !rect.height.is_finite() {

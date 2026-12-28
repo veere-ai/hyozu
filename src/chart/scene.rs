@@ -38,22 +38,26 @@ fn mark_value_format(mark: &Mark) -> Option<crate::scale::Format<f64>> {
     }
 }
 
-pub(super) fn legend_entries_for(
-    data: &crate::Data,
-) -> (
-    Vec<crate::data::mark::LegendEntry>,
-    Vec<Option<crate::scale::Format<f64>>>,
-) {
-    let mut entries = Vec::new();
-    let mut entry_value_format = Vec::new();
+#[derive(Default)]
+pub(super) struct Entries {
+    pub entries: Vec<crate::data::mark::LegendEntry>,
+    formats: Vec<Option<crate::scale::Format<f64>>>,
+    pub bar_fills: Vec<bool>,
+}
+
+pub(super) fn legend_entries_for(data: &crate::Data) -> Entries {
+    let mut result = Entries::default();
     for mark in data.primary.marks().iter().chain(data.secondary.marks()) {
         let mark_format = mark_value_format(mark).or_else(|| data.value_scale().format.clone());
         for entry in mark.legend_entries() {
-            entries.push(entry);
-            entry_value_format.push(mark_format.clone());
+            result
+                .bar_fills
+                .push(matches!(mark, Mark::Bars(_)) && entry.color.is_some());
+            result.entries.push(entry);
+            result.formats.push(mark_format.clone());
         }
     }
-    (entries, entry_value_format)
+    result
 }
 
 pub(super) fn palette_for(data: &crate::Data) -> (Palette, usize) {
@@ -320,10 +324,16 @@ where
         // override falls through to the chart-level data scale). The
         // legend layout walks the legend-config override on top of
         // these per-entry slots.
-        let (entries, entry_value_format) = legend_entries_for(data);
-
-        let legend = match data.legend.as_ref() {
-            Some(config) if !entries.is_empty() => Some(Legend::new(
+        let legend = data.legend.as_ref().and_then(|config| {
+            let Entries {
+                entries,
+                formats,
+                bar_fills,
+            } = legend_entries_for(data);
+            if entries.is_empty() {
+                return None;
+            }
+            let mut legend = Legend::new(
                 entries,
                 config.anchor,
                 config.orientation,
@@ -331,10 +341,11 @@ where
                 config.wrap,
                 config.interactive,
                 config.value_format_ref().cloned(),
-                entry_value_format,
-            )),
-            _ => None,
-        };
+                formats,
+            );
+            legend.bar_fills = bar_fills;
+            Some(legend)
+        });
         let legend_edge = match data.legend.as_ref() {
             Some(config) if legend.is_some() => Some(config.edge()),
             _ => None,
@@ -1471,7 +1482,7 @@ mod tests {
             .secondary(vec![crate::Mark::Line(line)])
             .legend(crate::legend::Config::above());
 
-        let (entries, formats) = super::legend_entries_for(&data);
+        let super::Entries { entries, formats, .. } = super::legend_entries_for(&data);
         let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
 
         assert_eq!(names, vec!["Prior year", "Current year", "Operating Profit Margin %"],);
