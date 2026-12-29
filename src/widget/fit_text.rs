@@ -58,7 +58,7 @@ use crate::core::text::paragraph::{self, Paragraph};
 use crate::core::widget::text as core_text;
 use crate::core::widget::tree::{self, Tree};
 use crate::core::{
-    Color, Em, Font, Length, Pixels, Rectangle, Size, Widget, alignment, font, mouse, renderer, text, widget,
+    Color, Font, Length, LetterSpacing, Pixels, Rectangle, Size, Widget, alignment, font, mouse, renderer, text, widget,
 };
 
 pub use core_text::{Alignment, Catalog, Ellipsis, LineHeight, Shaping, Style, StyleFn, Wrapping};
@@ -206,8 +206,8 @@ where
         self
     }
 
-    /// Sets the letter spacing of the [`FitText`].
-    pub fn letter_spacing(mut self, letter_spacing: impl Into<Em>) -> Self {
+    /// Sets letter spacing. Numbers scale with the fitted size. [`Pixels`] stay fixed.
+    pub fn letter_spacing(mut self, letter_spacing: impl Into<LetterSpacing>) -> Self {
         self.format.letter_spacing = letter_spacing.into();
         self
     }
@@ -300,7 +300,7 @@ struct FitCache {
     shaping: Shaping,
     wrapping: Wrapping,
     ellipsis: Ellipsis,
-    letter_spacing: Em,
+    letter_spacing: LetterSpacing,
     font_features: Vec<font::Feature>,
     font_variations: Vec<font::Variation>,
     weight: Option<font::Weight>,
@@ -548,3 +548,30 @@ fn fit<P: Paragraph>(
 }
 
 impl<Theme> widget::Meta for FitText<'_, Theme> where Theme: Catalog {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitted_headlines_follow_pixel_spacing() {
+        type Paragraph = <crate::widget::Renderer as text::Renderer>::Paragraph;
+        let heading = "Hotel profit review";
+        let size = |spacing: Pixels| {
+            let headline = FitText::<crate::core::Theme>::new(heading).letter_spacing(spacing);
+            fit::<Paragraph>(
+                heading,
+                Size::new(240., 100.),
+                Font::DEFAULT,
+                LineHeight::default(),
+                Pixels(12.),
+                Pixels(48.),
+                &headline.format,
+                None,
+            )
+        };
+
+        assert!(size(Pixels(-1.)) > size(Pixels::ZERO));
+        assert!(size(Pixels(1.)) < size(Pixels::ZERO));
+    }
+}
