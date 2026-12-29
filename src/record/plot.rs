@@ -3,9 +3,9 @@ use std::collections::HashSet;
 
 use crate::Orientation;
 use crate::chart::hover;
-use crate::chart::plot_area::{self, PlotArea, Series, area, bars, line};
+use crate::chart::plot_area::{self, AxisSide, PlotArea, Series, area, bars, line, xy};
 use crate::core::widget::Tree;
-use crate::core::{Layout, Point, Rectangle, Size, Transformation, text};
+use crate::core::{Color, Layout, Point, Rectangle, Size, Transformation, font, text};
 use crate::data::Datum;
 use crate::widget::renderer::geometry;
 
@@ -66,11 +66,69 @@ impl NumericAxis {
     }
 }
 
+/// A category or named-position guide after tick selection and layout.
+#[derive(Debug, Clone)]
+pub struct CategoryAxis {
+    pub(super) orientation: Orientation,
+    pub(super) labels: Vec<String>,
+    pub(super) primary: (font::Weight, Color),
+    pub(super) subtitle: Option<(font::Weight, Color)>,
+}
+
+impl CategoryAxis {
+    /// The edge this guide occupies on screen.
+    pub fn orientation(&self) -> Orientation {
+        self.orientation
+    }
+
+    /// Nonempty primary labels submitted for drawing, before glyph shaping and clipping.
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
+    /// Primary font weight and ink composited over the guide background.
+    pub fn primary(&self) -> (font::Weight, Color) {
+        self.primary
+    }
+
+    /// Secondary weight and composited ink if any subtitle survived layout.
+    pub fn subtitle(&self) -> Option<(font::Weight, Color)> {
+        self.subtitle
+    }
+}
+
+/// One series of strip dots after projection and placement.
+#[derive(Debug, Clone)]
+pub struct Strip {
+    plot: usize,
+    band: f32,
+    dots: Vec<(usize, Rectangle)>,
+}
+
+impl Strip {
+    /// Index into [`super::Recording::plot_bounds`].
+    pub fn plot(&self) -> usize {
+        self.plot
+    }
+
+    /// Available space per category in recording pixels.
+    pub fn band(&self) -> f32 {
+        self.band
+    }
+
+    /// Original category index and marker bounds in recording coordinates.
+    pub fn dots(&self) -> &[(usize, Rectangle)] {
+        &self.dots
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Plots {
     pub bounds: Vec<Rectangle>,
     pub hits: Vec<Hit>,
     pub axes: Vec<NumericAxis>,
+    pub categories: Vec<CategoryAxis>,
+    pub strips: Vec<Strip>,
 }
 
 impl Plots {
@@ -85,7 +143,8 @@ impl Plots {
     ) {
         let offset = layout.bounds().position() - Point::ORIGIN;
         let place = |bounds: Rectangle| ((bounds + offset) * transform).intersection(&clip);
-        let data = tree.state.downcast_ref::<plot_area::State>().content_rect;
+        let panel = tree.state.downcast_ref::<plot_area::State>();
+        let data = panel.content_rect;
         let Some(bounds) = place(data) else { return };
         let plot = self.bounds.len();
         self.bounds.push(bounds);
@@ -119,6 +178,36 @@ impl Plots {
                 }
             };
             match layer {
+                Series::Xy(xy) if xy.data.strip_categories().is_some() && shown(xy.data.name()) => {
+                    let Some(domain) = (match area.axis_side[mark] {
+                        AxisSide::Primary => panel.domain,
+                        AxisSide::Secondary => panel.secondary_domain.or(panel.domain),
+                    }) else {
+                        continue;
+                    };
+                    let band = if xy.data.is_horizontal_strip() {
+                        data.height / (domain.y.max - domain.y.min) as f32
+                    } else {
+                        data.width / (domain.x.max - domain.x.min) as f32
+                    };
+                    let state = child.state.downcast_ref::<xy::State>();
+                    let dots = xy
+                        .markers(state)
+                        .filter_map(|(index, pixel, diameter)| {
+                            let center = Rectangle::new(pixel, Size::ZERO);
+                            if !pieces.iter().any(|piece| center.is_within(piece)) {
+                                return None;
+                            }
+                            let bounds = place(center.expand(xy.hit_radius(diameter)))?;
+                            Some((xy.data.points()[index].x as usize, bounds))
+                        })
+                        .collect();
+                    self.strips.push(Strip {
+                        plot,
+                        band: band * transform.scale_factor(),
+                        dots,
+                    });
+                }
                 Series::Line(line) if shown(line.data.name()) => {
                     let state = child.state.downcast_ref::<line::State<R::Paragraph>>();
                     points(0, &state.pixel_points, &line.data.points);

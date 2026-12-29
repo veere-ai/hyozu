@@ -10,7 +10,7 @@ use crate::widget::renderer::geometry;
 use crate::widget::renderer::geometry::path::lyon_path;
 
 use super::frame::{Frame, Geometry, Item};
-use super::plot::{NumericAxis, Plots};
+use super::plot::{CategoryAxis, NumericAxis, Plots};
 use super::{Affine, Clip, Primitive, Quad, Reason, Unrecorded};
 
 /// A renderer that records what a widget draws as vector primitives.
@@ -101,22 +101,36 @@ impl Recorder {
     }
 
     /// Record the final layout once per guide, including rotated labels.
-    pub(crate) fn numeric_axis<R: text::Renderer>(renderer: &mut R, axis: &crate::Axis, labels: &[(f64, String)]) {
+    pub(crate) fn axis<R: text::Renderer>(
+        renderer: &mut R,
+        axis: &crate::Axis,
+        state: &crate::chart::guide::State<R::Paragraph>,
+        count: usize,
+        colors: impl FnOnce() -> (Color, Color),
+    ) {
         let Some(recorder) = (renderer as &mut dyn Any).downcast_mut::<Self>() else {
             return;
         };
-        if !matches!(axis.kind(), Kind::Scalar | Kind::ScalarAnchored) || axis.labels.values.is_some() {
-            return;
-        }
-        let labels: Vec<_> = labels
+        let mut labels = state.label_info[..count]
             .iter()
             .filter(|(_, text)| !text.trim().is_empty())
-            .cloned()
-            .collect();
-        if !labels.is_empty() {
+            .peekable();
+        if labels.peek().is_none() {
+            return;
+        }
+        if axis.is_categorical() || axis.labels.values.is_some() {
+            let (primary, secondary) = colors();
+            let subtitle = state.subtitles.iter().take(count).flatten().next();
+            recorder.plots.categories.push(CategoryAxis {
+                orientation: axis.orientation(),
+                labels: labels.map(|(_, text)| text.clone()).collect(),
+                primary: (state.label_font.weight, primary),
+                subtitle: subtitle.map(|line| (line.raw().font().weight, secondary)),
+            });
+        } else if matches!(axis.kind(), Kind::Scalar | Kind::ScalarAnchored) {
             recorder.plots.axes.push(NumericAxis {
                 orientation: axis.orientation(),
-                labels,
+                labels: labels.cloned().collect(),
             });
         }
     }

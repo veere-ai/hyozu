@@ -5,7 +5,7 @@ use crate::core::widget::Tree;
 use crate::core::{Element, Event, Layout, Rectangle, Shell, Size, Widget, layout, mouse, renderer, shell, window};
 
 use super::plot::Plots;
-use super::{Hit, NumericAxis, Primitive, Recorder, Unrecorded};
+use super::{CategoryAxis, Hit, NumericAxis, Primitive, Recorder, Strip, Unrecorded};
 
 /// What a widget draws at rest, as vector primitives in paint order.
 ///
@@ -96,6 +96,16 @@ impl Recording {
     /// Excludes time, index, category and explicitly named axes.
     pub fn numeric_axes(&self) -> &[NumericAxis] {
         &self.plots.axes
+    }
+
+    /// Labeled category and explicitly named guides in draw order.
+    pub fn category_axes(&self) -> &[CategoryAxis] {
+        &self.plots.categories
+    }
+
+    /// Strip series in draw order, with each visible marker's original category index.
+    pub fn strips(&self) -> &[Strip] {
+        &self.plots.strips
     }
 
     /// Visible data rectangles in recording coordinates, one per chart panel.

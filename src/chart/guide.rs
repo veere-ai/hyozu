@@ -2030,16 +2030,21 @@ where
             });
         }
 
-        if self.axis.has_labels() && label_color.a > 0. {
-            let count = label_data.len().min(tree.children.len()).min(state.labels.len());
-            crate::record::Recorder::numeric_axis(renderer, self.axis, &label_data[..count]);
-        }
-
         let secondary = if state.subtitles.is_empty() || label_color.a == 0. {
             label_color
         } else {
             super::labels::point_ink(label_color.scale_alpha(0.74), background, None, text_pair)
         };
+        if self.axis.has_labels() && label_color.a > 0. {
+            let count = label_data.len().min(tree.children.len()).min(state.labels.len());
+            crate::record::Recorder::axis(renderer, self.axis, state, count, || {
+                use super::labels;
+                (
+                    labels::over(label_color, background),
+                    labels::over(secondary, background),
+                )
+            });
+        }
 
         // Rotated labels on horizontal axes draw as canvas text, which can
         // turn; shaped paragraphs can't.

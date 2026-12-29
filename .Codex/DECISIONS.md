@@ -1314,3 +1314,35 @@ Matching before projection avoids merging neighbors that round to the same pixel
 ### Followups
 
 None.
+
+## D43 — Record category typography and placed strip dots
+
+**Date** 2026-12-28 · **Context** dev at 72093be · **Status** decided
+
+### Issue
+
+Chart reviewers need to distinguish category names from other text, know whether a second line fits and measure how much space dots occupy within each category.
+
+### Investigation
+
+At 72093be, src/chart/guide.rs lines 1452–1454 discard crowded subtitles and lines 2033–2053 resolve the final secondary ink. In src/chart/plot_area/strip.rs lines 29–82, packing moves markers across a category band after projection. The marker iterator in src/chart/plot_area/xy.rs lines 276–306 retains source indices through gaps.
+
+### Options
+
+| | A — Read the input marks | **B — Extend recording** | C — Match vector primitives |
+|---|---|---|---|
+| Labels | Includes omitted lines | **Uses fitted labels and resolved ink** | Glyph runs can split a word |
+| Dots | Lacks final spacing | **Keeps original categories through placement** | Loses identities at ties |
+| Runtime | Repeat layout | **Only recorders collect results** | Search all paths and runs |
+
+### Decision
+
+**Use B.** Extend D39 with the visible category guides, the primary weight and composited color, and the same pair for subtitles when present. Record strip series separately from hover targets. Include each series’ available band width and each visible marker’s category index and bounds.
+
+### Why
+
+The layout already resolved the labels, colors, positions and sizes. Consumers can assess hierarchy and density at the intended dimensions without rerunning formatters or reconstructing category identities from pixels.
+
+### Followups
+
+None.

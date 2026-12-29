@@ -26,7 +26,7 @@ mod tests;
 
 pub use face::Face;
 pub use path::{Fill, Paint, Path, Segment, Stroke};
-pub use plot::{Hit, NumericAxis};
+pub use plot::{CategoryAxis, Hit, NumericAxis, Strip};
 #[cfg(feature = "raster")]
 pub use primitive::Image;
 pub use primitive::{Clip, Primitive};

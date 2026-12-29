@@ -68,6 +68,15 @@ fn strip_subtitles_follow_categories_when_the_axes_swap() {
     for series in [samples.clone(), samples.horizontal()] {
         let horizontal = series.is_horizontal_strip();
         let recording = record_at(&crate::data(series), Size::new(480., 320.));
+        let [strip] = recording.strips() else {
+            panic!("one strip series")
+        };
+        let plot = recording.plot_bounds()[strip.plot()];
+        let span = if horizontal { plot.height } else { plot.width };
+        assert!((strip.band() * 2. - span).abs() < 0.01);
+        let dots = strip.dots();
+        assert!(dots.iter().map(|(category, _)| *category).eq([0, 1, 1]));
+        assert!(dots.iter().all(|(_, bounds)| bounds.width > 0. && bounds.height > 0.));
         let text = runs(&recording);
         let primary = text.iter().find(|run| run.text() == "East").expect("category");
         let detail = text.iter().find(|run| run.text() == "2 sites").expect("subtitle");
@@ -87,14 +96,35 @@ fn strip_subtitles_follow_categories_when_the_axes_swap() {
 
 #[test]
 fn crowded_categories_shed_only_the_secondary_lines() {
-    let chart = bars().y_axis(|axis| axis.label_subtitles([Some("1 site".into()), None, Some("2 sites".into())]));
+    use crate::core::font::Weight;
+
+    let chart = bars().y_axis(|axis| {
+        axis.with_label_weight(Weight::Bold)
+            .label_subtitles([Some("1 site".into()), None, Some("2 sites".into())])
+    });
     let large = record_at(&chart, Size::new(460., 320.));
     assert!(line(&large, "East").y < line(&large, "2 sites").y);
+    let [axis] = large.category_axes() else {
+        panic!("one category guide")
+    };
+    assert_eq!(axis.orientation(), crate::Orientation::Left);
+    assert_eq!(axis.labels(), NAMES);
+    assert_eq!(axis.primary().0, Weight::Bold);
+    assert_eq!(axis.subtitle().expect("visible subtitle").0, Weight::Normal);
     let small = record_at(&chart, Size::new(460., 140.));
-    let plain = record_at(&bars(), Size::new(460., 140.));
+    let plain = record_at(
+        &bars().y_axis(|axis| axis.with_label_weight(Weight::Bold)),
+        Size::new(460., 140.),
+    );
+    assert!(small.category_axes()[0].subtitle().is_none());
     assert!(runs(&small).iter().all(|run| !run.text().contains("site")));
     assert_eq!(marks(&small), marks(&plain));
     assert_eq!(line(&small, "East"), line(&plain, "East"));
+    assert!(
+        record_at(&chart.y_axis(|axis| axis.show_labels(false)), large.size())
+            .category_axes()
+            .is_empty()
+    );
 }
 
 #[test]
