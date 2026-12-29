@@ -356,7 +356,20 @@ impl Color {
 
 fn readable(preferred: crate::core::Color, surface: crate::core::Color) -> crate::core::Color {
     use crate::core::Color;
-    crate::chart::point_ink(preferred, surface, None, Pair::new(Color::BLACK, Color::WHITE))
+    let ink = crate::chart::point_ink(preferred, surface, None, Pair::new(Color::BLACK, Color::WHITE));
+    if ink == preferred {
+        return preferred;
+    }
+
+    // An adjusted label sits on the contrast boundary. Quantize toward
+    // its legible side so the nearest 8-bit channel cannot undo the fit.
+    let round = if ink.relative_luminance() < surface.relative_luminance() {
+        f32::floor
+    } else {
+        f32::ceil
+    };
+    let channel = |c| round(c * 255.) as u8;
+    Color::from_rgb8(channel(ink.r), channel(ink.g), channel(ink.b))
 }
 
 impl From<crate::core::Color> for Color {
@@ -568,6 +581,14 @@ mod tests {
 
     #[test]
     fn signed_ink_uses_the_current_seed_and_the_actual_surface() {
+        for surface in [color!(0xf3f6f8), color!(0x21292e)] {
+            for preferred in [color!(0x119d83), color!(0xed726c)] {
+                let ink = super::readable(preferred, surface);
+                let [r, g, b, _] = ink.into_rgba8();
+                let pixel = crate::core::Color::from_rgb8(r, g, b);
+                assert!(pixel.relative_contrast(surface) >= 4.5);
+            }
+        }
         let dark = color!(0x183049);
         let light = color!(0xfffaef);
         let pair = Pair::new(light, dark);

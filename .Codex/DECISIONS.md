@@ -1583,7 +1583,7 @@ A positive or negative value may have a meaningful text color. The label can sit
 
 ### Decision
 
-**Adopt B.** `Color::readable` uses the existing solver with black and white endpoints. `ReadableSuccess` and `ReadableDanger` select the current design seed before this check.
+**Adopt B.** `Color::readable` uses the existing solver with black and white endpoints. `ReadableSuccess` and `ReadableDanger` on bars use the same `Design::semantic_seed` as their signed fills. Adjusted ink rounds toward its legible side when converted to eight-bit channels.
 
 ### Why
 

@@ -1255,7 +1255,7 @@ where
                     let ink = color.unwrap_or(crate::color::Color::CONTRAST).resolve(
                         under,
                         text_pair,
-                        &seed,
+                        if readable { &roles } else { &seed },
                         bar.map(|_| background),
                     );
                     let ink = if color.is_none() && (is_stacked || label_config.inside_only) {

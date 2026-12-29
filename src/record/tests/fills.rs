@@ -58,6 +58,28 @@ fn draw(data: &crate::Data) -> Recording {
 }
 
 #[test]
+fn outside_bar_labels_use_the_named_roles_instead_of_the_series_order() {
+    use crate::bar::Label;
+    use crate::bar::label::Position;
+
+    let label = Label::new()
+        .with_position(Position::Above)
+        .with_format(|v| format!("change {v}"));
+    let mut series = crate::bar([4., -5.]).with_labels(label);
+    series.set_point_label_color(0, Some(Color::ReadableSuccess));
+    series.set_point_label_color(1, Some(Color::ReadableDanger));
+    let recording = draw(&crate::data(crate::bars([series]).horizontal()).x_axis_bounds(-10., 10.));
+    let runs = super::runs(&recording);
+    for (name, preferred) in [("change 4", MARKS[1]), ("change -5", MARKS[0])] {
+        let ink = runs.iter().find(|run| run.text() == name).unwrap().color();
+        let surface = Roles.background_color();
+        let expected = Color::readable(preferred).resolve(surface, Roles.text_pair(), &Roles.seed(), None);
+        assert_eq!(ink, expected);
+        assert!(ink.relative_contrast(surface) >= 4.5);
+    }
+}
+
+#[test]
 fn strip_grid_and_summary_strokes_respect_theme_and_axis_overrides() {
     use super::{Paint, Primitive, Style};
     use crate::LineStyle;
