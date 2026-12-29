@@ -1466,3 +1466,35 @@ A shared axis scale keeps the tint consistent through gaps and across an actual-
 ### Followups
 
 None.
+
+## D48 — Fade a line toward the lower plot edge
+
+**Date** 2026-12-29 · **Context** dev at 5b457e7, D46–D47 · **Status** decided
+
+### Issue
+
+A compact trend can cross zero while its shading still needs to extend downward. A forecast may continue the same stroke with a dash pattern.
+
+### Investigation
+
+At 5b457e7, `src/chart/plot_area/interval.rs` lines 66–105 shade each signed span toward zero. The line already resolves its color in `src/chart/plot_area/line.rs` lines 518–523 and carries the projected path through missing values.
+
+### Options
+
+| | A — Add an area series | **B — Fade the line itself** | C — Reuse a zero fill |
+|---|---|---|---|
+| Domain | Anchors the value scale | **Keeps the line scale** | Keeps the line scale |
+| Negative values | Requires a separate path | **Fade to the lower edge** | Fade upward toward zero |
+| Labels and hover | Requires suppressing duplicates | **One set of observations** | One set of observations |
+
+### Decision
+
+**Adopt B.** Use `Line::set_fade_to_bottom` to shade continuous runs to the lower edge with the stroke's resolved ink. Share the opacity scale across the plot.
+
+### Why
+
+The projected paths already carry axis direction and missing values. The same preparation and rendering order serve each stroke, including a dashed forecast.
+
+### Followups
+
+None.
