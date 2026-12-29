@@ -38,7 +38,7 @@ impl<'a, Message: 'a, Renderer: text::Renderer + geometry::Renderer> PlotArea<'a
             let Some(fill) = source.data.fill.as_deref() else {
                 continue;
             };
-            if source.data.interpolation != Interpolation::Linear && source.data.fade_to_bottom().is_none() {
+            if source.data.interpolation != Interpolation::Linear && !matches!(fill, crate::line::Fill::Bottom { .. }) {
                 continue;
             }
             let state = |j: usize| children[j].state.downcast_ref::<line::State<Renderer::Paragraph>>();
@@ -84,10 +84,10 @@ impl<'a, Message: 'a, Renderer: text::Renderer + geometry::Renderer> PlotArea<'a
                         fade.then_some(source.zero_y),
                     )
                 }
-                crate::line::Fill::Bottom { opacity } => {
+                crate::line::Fill::Bottom { opacity, fade } => {
                     let bottom = rect.y + rect.height;
                     let ink = Some(Ink::Stroke(*opacity));
-                    (None, to_edge(&source.path, bottom), ink, ink, Some(bottom))
+                    (None, to_edge(&source.path, bottom), ink, ink, fade.then_some(bottom))
                 }
             };
             let paths = spans

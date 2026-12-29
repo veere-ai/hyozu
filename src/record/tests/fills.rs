@@ -369,3 +369,41 @@ fn a_fade_uses_the_stroke_and_plot_bottom_across_zero_and_gaps() {
         assert_eq!(left.stops.as_slice()[1].color, MARKS[0].scale_alpha(0.3));
     }
 }
+
+#[test]
+fn solid_bottom_uses_the_stroke_opacity_across_separate_runs() {
+    use super::{Paint, Primitive, Style, record};
+    let mut line = crate::line([15., 18., f64::NAN, 17., 16.]).color(MARKS[0]);
+    line.set_fade_to_bottom(0.3);
+    line.set_fill_to_bottom(0.2);
+    assert_eq!(line.fill_to_bottom(), Some(0.2));
+    assert!(line.fade_to_bottom().is_none());
+    for reverse in [false, true] {
+        let chart = crate::data(line.clone()).x_axis_bounds(0., 4.).y_axis_bounds(14., 20.);
+        let chart = if reverse {
+            chart.y_axis(|axis| axis.reverse())
+        } else {
+            chart
+        };
+        let drawing = record(&chart);
+        let fills: Vec<_> = drawing
+            .primitives()
+            .iter()
+            .filter_map(|primitive| {
+                let Primitive::Path(path) = primitive else { return None };
+                let Paint::Fill(fill) = path.paint() else { return None };
+                (fill.style() == &Style::Solid(MARKS[0].scale_alpha(0.2))).then(|| path.bounds())
+            })
+            .collect();
+        assert_eq!(fills.len(), 2);
+        let plot = drawing.plot_bounds()[0];
+        assert!(fills[0].x + fills[0].width < fills[1].x);
+        for fill in fills {
+            assert!((fill.y + fill.height - plot.y - plot.height).abs() < 0.01);
+        }
+    }
+    line.set_fill_to_bottom(2.);
+    assert_eq!(line.fill_to_bottom(), Some(1.));
+    line.set_fill_to_bottom(f32::NAN);
+    assert!(line.fill_to_bottom().is_none());
+}

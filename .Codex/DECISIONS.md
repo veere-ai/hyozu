@@ -1530,3 +1530,34 @@ A single display rule covers mouse and keyboard inspection without changing the 
 ### Followups
 
 None.
+
+## D50 — Choose a solid or fading fill to the visible plot edge
+
+**Date** 2026-12-29 · **Context** dev, D48 · **Status** decided
+
+### Issue
+
+A forecast can use a solid translucent fill or a gradient to the visible lower edge of a chart. Both need to follow a cropped domain and stop at gaps.
+
+### Investigation
+
+D48 prepared the projected path, stroke palette and shared opacity scale for a fade. In `src/chart/plot_area/interval.rs` the zero fill clips to the visible area while its fade remains anchored to numerical zero.
+
+### Options
+
+| | **A — Extend the lower-edge fill** | B — Add a numeric threshold | C — Move the area baseline |
+|---|---|---|---|
+| Domain changes | Follows the visible edge | Must revise the threshold | Changes existing charts |
+| Missing values | Reuses the line runs | Requires new clipping cases | Uses area defaults |
+
+### Decision
+
+**Adopt A.** `set_fill_to_bottom` keeps the stroke’s color at constant opacity across the same area as `set_fade_to_bottom`. Each setter replaces the previous fill.
+
+### Why
+
+Independently colored strokes retain their own ink, gaps and labels. Zero and peer comparisons keep their original meaning.
+
+### Followups
+
+None.

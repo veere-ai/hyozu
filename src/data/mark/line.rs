@@ -59,6 +59,7 @@ pub(crate) enum Fill {
     },
     Bottom {
         opacity: f32,
+        fade: bool,
     },
     Zero {
         above: Option<Color>,
@@ -291,9 +292,20 @@ impl Line {
     /// domain is unchanged, including when the line crosses zero.
     /// This replaces any previous fill. Zero or non-finite opacity clears it.
     pub fn set_fade_to_bottom(&mut self, opacity: f32) {
+        self.set_bottom(opacity, true);
+    }
+
+    /// Fill to the lower plot edge at a constant fraction of the stroke opacity.
+    /// Replaces any previous fill. Nonpositive or non-finite opacity clears it.
+    pub fn set_fill_to_bottom(&mut self, opacity: f32) {
+        self.set_bottom(opacity, false);
+    }
+
+    fn set_bottom(&mut self, opacity: f32, fade: bool) {
         self.fill = (opacity.is_finite() && opacity > 0.).then(|| {
             Box::new(Fill::Bottom {
                 opacity: opacity.min(1.),
+                fade,
             })
         });
     }
@@ -301,7 +313,15 @@ impl Line {
     /// The maximum opacity fraction of a fade to the bottom of the plot.
     pub fn fade_to_bottom(&self) -> Option<f32> {
         match self.fill.as_deref()? {
-            Fill::Bottom { opacity } => Some(*opacity),
+            Fill::Bottom { opacity, fade: true } => Some(*opacity),
+            _ => None,
+        }
+    }
+
+    /// The constant opacity fraction of a solid fill to the lower plot edge.
+    pub fn fill_to_bottom(&self) -> Option<f32> {
+        match self.fill.as_deref()? {
+            Fill::Bottom { opacity, fade: false } => Some(*opacity),
             _ => None,
         }
     }
