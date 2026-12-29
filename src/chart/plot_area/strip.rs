@@ -2,7 +2,7 @@
 //! original data stays in source order for labels, selection and hit testing.
 
 use super::obstacles::Field;
-use super::{Domain, annotation, line, to_pixel, xy};
+use super::{Domain, annotation, to_pixel, xy};
 use crate::chart::labels;
 use crate::core::text::{self, paragraph};
 use crate::core::widget::{Tree, tree};
@@ -16,6 +16,8 @@ use crate::widget::renderer::geometry;
 #[derive(Default)]
 pub(super) struct Layout<'a> {
     dots: Vec<Dot<'a>>,
+    wide: Vec<Dot<'a>>,
+    series: usize,
 }
 
 struct Dot<'a> {
@@ -37,17 +39,29 @@ impl<'a> Layout<'a> {
             rect.width / (domain.x.max - domain.x.min) as f32
         };
         let visible = rect.expand(0.01);
-        for (center, &size) in state.pixel_points.iter_mut().zip(&state.resolved_sizes) {
+        let series = self.series;
+        self.series += 1;
+        for (index, (center, &size)) in state.pixel_points.iter_mut().zip(&state.resolved_sizes).enumerate() {
             if size > 0. && size.is_finite() && visible.contains(*center) {
                 let (category, value) = if horizontal {
                     (&mut center.y, center.x)
                 } else {
                     (&mut center.x, center.y)
                 };
-                self.dots.push(Dot {
+                let radius = mark.radius(size);
+                if mark.is_strip_jittered() {
+                    *category += jitter(mark.strip_key(index), series, band, radius);
+                    continue;
+                }
+                let dots = if mark.is_strip_spread() {
+                    &mut self.wide
+                } else {
+                    &mut self.dots
+                };
+                dots.push(Dot {
                     category,
                     value,
-                    radius: line::radius(mark.marker(), size),
+                    radius,
                     band,
                 });
             }
@@ -55,6 +69,14 @@ impl<'a> Layout<'a> {
     }
 
     pub fn place(mut self) {
+        self.wide.sort_by(|a, b| {
+            a.category
+                .total_cmp(b.category)
+                .then_with(|| a.value.total_cmp(&b.value))
+        });
+        for group in self.wide.chunk_by_mut(|a, b| a.category == b.category) {
+            separate(group);
+        }
         // Stable ties follow series and source order. Each connected set
         // of overlapping spans on the value axis is packed independently.
         self.dots.sort_by(|a, b| {
@@ -82,23 +104,74 @@ impl<'a> Layout<'a> {
     }
 }
 
-fn spread(dots: &mut [Dot<'_>]) {
-    // Reuse a lane only once its previous dot is at least a diameter
-    // away. A sliding window bounds the work even for thousands of ties.
-    dots.sort_by(|a, b| a.value.total_cmp(&b.value));
-    let diameter = 2. * dots.iter().map(|d| d.radius).fold(0., f32::max);
+/// A low-discrepancy sequence keeps adjacent records separated without
+/// moving a surviving observation when its neighbours are filtered out.
+/// Use the middle half of the band, leaving room for summary labels.
+fn jitter(key: usize, series: usize, band: f32, radius: f32) -> f32 {
+    let offset = ((key as f64 + 1.) * 0.618_033_988_75 + series as f64 * 0.414_213_562_37).fract();
+    let span = (band * 0.5).min((band - 2. * radius).max(0.));
+    (offset as f32 - 0.5) * span
+}
+
+// For a given clearance, count the most dots in any window that wide.
+// Cycling through this many lanes guarantees at least that clearance
+// between neighbours in the same lane, even for thousands of ties.
+fn required(dots: &[Dot<'_>], clearance: f32) -> usize {
     let mut first = 0;
     let mut lanes = 1;
     for (i, dot) in dots.iter().enumerate() {
-        while first < i && dot.value - dots[first].value >= diameter {
+        while first < i && dot.value - dots[first].value >= clearance {
             first += 1;
         }
         lanes = lanes.max(i + 1 - first);
     }
+    lanes
+}
+
+fn distribute(dots: &mut [Dot<'_>], lanes: usize, step: f32) {
     let span = (lanes - 1) as f32;
-    let step = (diameter + 1.).min(dots[0].band * 0.8 / span);
     for (i, dot) in dots.iter_mut().enumerate() {
         *dot.category += ((i % lanes) as f32 - span / 2.) * step;
+    }
+}
+
+fn spread(dots: &mut [Dot<'_>]) {
+    dots.sort_by(|a, b| a.value.total_cmp(&b.value));
+    let diameter = 2. * dots.iter().map(|d| d.radius).fold(0., f32::max);
+    let lanes = required(dots, diameter);
+    if lanes > 1 {
+        let step = (diameter + 1.).min(dots[0].band * 0.8 / (lanes - 1) as f32);
+        distribute(dots, lanes, step);
+    }
+}
+
+fn separate(dots: &mut [Dot<'_>]) {
+    if dots.len() < 2 {
+        return;
+    }
+    let diameter = 2. * dots.iter().map(|d| d.radius).fold(0., f32::max);
+    let width = (dots[0].band * 0.8 - diameter).max(0.);
+    if width == 0. {
+        return;
+    }
+    // Maximise the smaller of the lane pitch and the same-lane clearance.
+    // A larger clearance requires at least as many lanes. The pitch can
+    // only decrease. Start with one lane per dot, which always fits.
+    let mut lanes = dots.len();
+    let mut low = width / (lanes - 1) as f32;
+    let mut high = width;
+    for _ in 0..16 {
+        let gap = (low + high) / 2.;
+        let count = required(dots, gap);
+        if (count - 1) as f32 * gap <= width {
+            low = gap;
+            lanes = count;
+        } else {
+            high = gap;
+        }
+    }
+    if lanes > 1 {
+        distribute(dots, lanes, width / (lanes - 1) as f32);
     }
 }
 
@@ -293,6 +366,38 @@ mod tests {
     }
 
     #[test]
+    fn strip_jitter_follows_records_and_stays_inside_the_band() {
+        let offsets = |keys: &[usize]| keys.iter().map(|&key| jitter(key, 0, 92., 5.5)).collect::<Vec<_>>();
+        let all = offsets(&[1, 2, 3, 4]);
+        assert_eq!(offsets(&[4, 2]), [all[3], all[1]]);
+        assert!(all.iter().all(|d| d.abs() <= 23.));
+        assert!(all.windows(2).all(|pair| (pair[0] - pair[1]).abs() > 10.));
+        assert_ne!(all[0], jitter(1, 1, 92., 5.5));
+        assert_eq!(jitter(1, 0, 10., 5.5), 0.);
+    }
+
+    #[test]
+    fn spread_uses_the_band_and_keeps_isolated_categories_centered() {
+        let mut centers = [50., 50., 50., 50., 150.];
+        let wide = centers
+            .iter_mut()
+            .zip([1., 1., 1., 90., 1.])
+            .map(|(category, value)| Dot {
+                category,
+                value,
+                radius: 5.,
+                band: 100.,
+            })
+            .collect();
+        Layout {
+            wide,
+            ..Layout::default()
+        }
+        .place();
+        assert_eq!(centers, [15., 50., 85., 15., 150.]);
+    }
+
+    #[test]
     fn dense_strip_ties_keep_distinct_centers_inside_their_band() {
         let mut centers = [40.; 64];
         let layout = Layout {
@@ -305,6 +410,7 @@ mod tests {
                     band: 24.,
                 })
                 .collect(),
+            ..Layout::default()
         };
         layout.place();
         assert!(centers.windows(2).all(|pair| pair[0] < pair[1]));

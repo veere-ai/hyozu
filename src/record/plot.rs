@@ -198,7 +198,7 @@ impl Plots {
                             if !pieces.iter().any(|piece| center.is_within(piece)) {
                                 return None;
                             }
-                            let bounds = place(center.expand(xy.hit_radius(diameter)))?;
+                            let bounds = place(center.expand(xy.hit_radius(state, index, diameter)))?;
                             Some((xy.data.points()[index].x as usize, bounds))
                         })
                         .collect();

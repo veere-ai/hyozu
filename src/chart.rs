@@ -3855,14 +3855,23 @@ where
                 let Some(pixel) = xy_state.pixel_points.get(pt_idx).copied() else {
                     continue;
                 };
+                let highlight = if let Some((count, total)) = xy_state.overlap_counts(pt_idx) {
+                    hover::Highlight::Shared {
+                        radius: xy_state.resolved_sizes[pt_idx] / 2. + 2.,
+                        count,
+                        total,
+                    }
+                } else {
+                    hover::Highlight::PointMarker {
+                        pixel,
+                        radius: hover::POINT_RADIUS,
+                    }
+                };
                 (
                     crate::data::Datum { x: pt.x, y: pt.y },
                     xy.data.name.as_deref().map(|s| s.to_string()),
                     xy.data.point_color(pt),
-                    hover::Highlight::PointMarker {
-                        pixel,
-                        radius: hover::POINT_RADIUS,
-                    },
+                    highlight,
                     pixel,
                 )
             } else {
@@ -4059,9 +4068,12 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
     // Canvas geometry and renderer quads are bucketed separately inside
     // a layer. Keep focus chrome and the tooltip box in distinct layers
     // so the box can truly composite above tracking lines and markers.
-    let has_continuous = entries
-        .iter()
-        .any(|re| matches!(re.highlight, hover::Highlight::PointMarker { .. }));
+    let has_continuous = entries.iter().any(|re| {
+        matches!(
+            re.highlight,
+            hover::Highlight::PointMarker { .. } | hover::Highlight::Shared { .. }
+        )
+    });
     let has_discrete = entries.iter().any(|re| matches!(re.highlight, hover::Highlight::None));
 
     // Center on the mean of the entry anchors. Discrete marks (bars) anchor
@@ -4117,6 +4129,11 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
                                 &ring,
                                 Stroke::default().with_width(1.5).with_color(crate::core::Color::WHITE),
                             );
+                        }
+                        hover::Highlight::Shared { radius, .. } => {
+                            let center = Point::new(re.anchor.x - content_rect.x, re.anchor.y - content_rect.y);
+                            let path = Path::circle(center, *radius);
+                            frame.stroke(&path, Stroke::default().with_width(1.4).with_color(text_color));
                         }
                         hover::Highlight::None => {}
                         hover::Highlight::Ring { .. } => {}
@@ -4493,7 +4510,7 @@ fn draw_geo_tooltip_overlay<Message, Renderer>(
                         let path = Path::circle(Point::new(cx, cy), *radius);
                         frame.stroke(&path, Stroke::default().with_width(*width).with_color(*color));
                     }
-                    hover::Highlight::PointMarker { .. } => {}
+                    hover::Highlight::PointMarker { .. } | hover::Highlight::Shared { .. } => {}
                     hover::Highlight::None => {}
                     hover::Highlight::Stroke { .. } => {}
                 }
@@ -4766,7 +4783,7 @@ fn draw_tooltip_box<Renderer>(
     let box_padding_right: f32 = box_padding + 4.0;
     let box_gap: f32 = 8.0;
 
-    let formatted: Vec<String> = entries.iter().map(|re| (tooltip_config.format)(&re.tooltip)).collect();
+    let formatted: Vec<String> = entries.iter().map(|row| row.format(tooltip_config)).collect();
 
     let char_width = font_size * 0.58;
     let max_text_width: f32 = formatted

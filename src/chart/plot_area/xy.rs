@@ -1,5 +1,5 @@
 use super::obstacles::Field;
-use super::{Domain, Insets, geo, line, strip, to_pixel};
+use super::{AxisSide, Domain, Insets, geo, line, overlap, strip, to_pixel};
 use crate::animation;
 use crate::chart::labels;
 use crate::core::layout::Limits;
@@ -13,8 +13,24 @@ use crate::widget::canvas::{Frame, Path, Stroke};
 use crate::core::text;
 use crate::widget::renderer::geometry;
 
+const STRIP_OUTLINE: f32 = 2.;
+const SHARED_OUTLINE: f32 = 1.;
+
+impl crate::Xy {
+    fn strip_outline(&self) -> bool {
+        self.strip_categories().is_some() && self.marker.shape == Shape::Circle && self.marker.stroke.is_none()
+    }
+
+    /// Includes the surface outline in packing, label clearance and hits.
+    pub(crate) fn radius(&self, diameter: f32) -> f32 {
+        let outline = if self.strip_outline() { STRIP_OUTLINE } else { 0. };
+        line::radius(&self.marker, diameter + outline)
+    }
+}
+
 /// State for Xy — stores pixel positions and resolved per-point sizes
 pub struct State {
+    pub(super) shares: Vec<Option<overlap::Share>>,
     /// Pixel coordinates for each point
     pub pixel_points: Vec<Point>,
     /// Resolved diameter per point, using `marker.size` for encoding misses.
@@ -35,6 +51,23 @@ pub struct State {
     /// Per-frame entrance/transition lifecycle (progress, pending-start
     /// flag, latest captured `Instant`) advanced by the chart widget.
     pub tick: animation::Tick,
+}
+
+impl State {
+    /// Number of observations in this mark and in the whole shared marker.
+    /// A point with no coincident neighbors returns `None`.
+    pub fn overlap_counts(&self, index: usize) -> Option<(usize, usize)> {
+        let share = self.shares.get(index)?.as_ref()?;
+        Some((share.count, share.total))
+    }
+
+    pub(crate) fn contains_angle(&self, index: usize, center: Point, cursor: Point) -> bool {
+        self.shares
+            .get(index)
+            .copied()
+            .flatten()
+            .is_none_or(|s| s.contains(center, cursor))
+    }
 }
 
 /// An Xy series that renders scatter charts.
@@ -76,6 +109,7 @@ where
         Tree {
             tag: tree::Tag::of::<State>(),
             state: tree::State::new(State {
+                shares: Vec::new(),
                 pixel_points: Vec::new(),
                 resolved_sizes: Vec::new(),
                 previous_pixel_points: Vec::new(),
@@ -97,6 +131,7 @@ where
     pub(super) fn shape_labels(&self, tree: &mut Tree, renderer: &Renderer, design: Option<&dyn Design>) {
         let state = tree.state.downcast_mut::<State>();
         state.resolved_sizes = self.data.resolved_sizes(self.data.marker.size);
+        state.shares.clear();
 
         if !self.has_labels() {
             tree.children.clear();
@@ -147,7 +182,7 @@ where
     }
 
     fn clearance(&self, state: &State, index: usize) -> f32 {
-        (line::radius(&self.data.marker, state.resolved_sizes[index]) + 1.).max(line::PADDING)
+        (self.hit_radius(state, index, state.resolved_sizes[index]) + 1.).max(line::PADDING)
     }
 
     pub(super) fn min_insets(&self, tree: &Tree, size: Size, domain: &Domain) -> Insets {
@@ -172,18 +207,18 @@ where
             return insets;
         }
         let unit = Rectangle::with_size(Size::new(1., 1.));
-        for (datum, &diameter) in self.data.observations().zip(&state.resolved_sizes) {
+        for (i, (datum, &diameter)) in self.data.observations().zip(&state.resolved_sizes).enumerate() {
             let point = to_pixel(domain, unit, datum);
-            insets.marker(size, point, self.hit_radius(diameter));
+            insets.marker(size, point, self.hit_radius(state, i, diameter));
         }
         insets
     }
 
     pub(super) fn reserve(&self, tree: &Tree, field: &mut Field) {
         let state = tree.state.downcast_ref::<State>();
-        for (&point, &size) in state.pixel_points.iter().zip(&state.resolved_sizes) {
+        for (i, (&point, &size)) in state.pixel_points.iter().zip(&state.resolved_sizes).enumerate() {
             if point.x.is_finite() && point.y.is_finite() && size.is_finite() {
-                field.reserve(Rectangle::new(point, Size::ZERO).expand(line::radius(&self.data.marker, size)));
+                field.reserve(Rectangle::new(point, Size::ZERO).expand(self.hit_radius(state, i, size)));
             }
         }
         if let Some(summaries) = Self::summaries(tree) {
@@ -218,6 +253,9 @@ where
         geo_plane: Option<&geo::Plane>,
     ) {
         self.shape_labels(tree, renderer, None);
+        let mut overlaps = overlap::Layout::default();
+        overlaps.collect(0, AxisSide::Primary, self.data, tree.state.downcast_mut());
+        overlaps.place();
         self.project(tree, domain, rect, geo_plane);
         let mut strips = super::strip::Layout::default();
         strips.collect(self.data, tree.state.downcast_mut(), domain, rect);
@@ -301,8 +339,12 @@ where
         (center.x.is_finite() && center.y.is_finite() && size.is_finite() && size > 0.).then_some((center, size))
     }
 
-    pub(crate) fn hit_radius(&self, diameter: f32) -> f32 {
-        line::radius(&self.data.marker, diameter)
+    pub(crate) fn hit_radius(&self, state: &State, index: usize, diameter: f32) -> f32 {
+        if self.data.marker.stroke.is_none() && state.overlap_counts(index).is_some() {
+            (diameter + SHARED_OUTLINE) / 2.
+        } else {
+            self.data.radius(diameter)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -348,7 +390,13 @@ where
                 .map_or(marker_color, resolve);
             let half = size / 2.0;
 
-            let path = line::build_marker_path(marker_config.shape, center, size);
+            let share = state.shares.get(index).copied().flatten();
+            let path = if let Some(share) = share {
+                let Some(path) = share.path(center, half) else { continue };
+                path
+            } else {
+                line::build_marker_path(marker_config.shape, center, size)
+            };
 
             // Apply the per-mark opacity multiplier on top of the resolved
             // fill alpha. Stroke keeps its full alpha so the outline reads
@@ -386,6 +434,16 @@ where
                     Stroke::default()
                         .with_width(marker_config.stroke_width)
                         .with_color(stroke_color),
+                );
+            } else if self.data.strip_outline() {
+                frame.stroke(
+                    &path,
+                    Stroke::default().with_width(STRIP_OUTLINE).with_color(background),
+                );
+            } else if share.is_some() {
+                frame.stroke(
+                    &path,
+                    Stroke::default().with_width(SHARED_OUTLINE).with_color(background),
                 );
             } else if marker_config.shape == Shape::X {
                 frame.stroke(

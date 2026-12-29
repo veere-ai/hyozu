@@ -10,6 +10,8 @@ pub(crate) const POINT_RADIUS: f32 = 4.;
 pub(crate) enum Highlight {
     /// Filled circle + white ring. Default for Line, Area, Xy.
     PointMarker { pixel: crate::core::Point, radius: f32 },
+    /// An outer ring leaves all sectors of a coincident marker visible.
+    Shared { radius: f32, count: usize, total: usize },
     /// No visual at the data point. Default for Bars.
     None,
     /// Stroke ring at `pixel` with the given radius/color/width. Used by
@@ -105,6 +107,21 @@ pub(crate) struct Row {
     pub anchor: crate::core::Point,
     pub color: crate::core::Color,
     pub highlight: Highlight,
+}
+
+impl Row {
+    pub(super) fn format(&self, tooltip: &crate::Tooltip) -> String {
+        let value = (tooltip.format)(&self.tooltip);
+        if let Highlight::Shared { count, total, .. } = self.highlight
+            && tooltip.format_is_default()
+        {
+            if count == total {
+                return format!("{value} · {total} at this point");
+            }
+            return format!("{value} · {count} of {total} at this point");
+        }
+        value
+    }
 }
 
 // ──────────────────────────────────────────────────────────────────

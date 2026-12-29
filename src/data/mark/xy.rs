@@ -1,5 +1,5 @@
 use crate::color::Color;
-use crate::data::axis::{self, Axis, Kind, Orientation, Placement};
+use crate::data::axis::{self, Axis, Kind, Orientation};
 use crate::data::mark::line::{label, marker};
 use crate::data::{Datum, IntoDatums, legend};
 use crate::encoding::{self, Encoding, channel};
@@ -25,11 +25,29 @@ pub enum CoordKind {
     Geo,
 }
 
+/// How coincident circle markers divide their shared disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Overlap {
+    /// Equal sectors per mark, clockwise from three o'clock.
+    Equal,
+    /// Sectors proportional to row counts, clockwise from twelve o'clock.
+    Proportional,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Packed,
+    Jitter,
+    Spread,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct Strip {
     names: Vec<String>,
     subtitles: Vec<Option<String>>,
     horizontal: bool,
+    placement: Placement,
+    keys: Vec<usize>,
     colors: Vec<Option<Color>>,
     summaries: Vec<Option<(f64, String)>>,
     summary_color: Option<Color>,
@@ -44,6 +62,8 @@ pub struct Xy {
     pub(super) strip: Option<Strip>,
     pub(crate) color: Option<Color>,
     pub(crate) marker: marker::Marker,
+    pub(super) custom_marker: bool,
+    pub(crate) overlap: Option<Overlap>,
     /// Visible Cartesian y-value labels, independent of geographic tooltip text.
     pub(super) label: Option<label::Label>,
     /// Optional name for this scatter series (used in legends).
@@ -107,6 +127,8 @@ pub fn xy(data: impl IntoDatums) -> Xy {
         strip: None,
         color: None,
         marker: marker::Marker::default(),
+        custom_marker: false,
+        overlap: None,
         label: None,
         name: None,
         size_by: None,
@@ -124,19 +146,47 @@ pub fn xy(data: impl IntoDatums) -> Xy {
 }
 
 impl Xy {
+    /// Share one marker at each exact data coordinate. Participating marks
+    /// on the same axes with the same mode and base diameter take one sector
+    /// each, in chart order. Each row keeps its original hover and click target.
+    /// Strips, non-circles, geographic and size-encoded marks are unaffected.
+    /// Pass `None` to restore ordinary overpainting (the default).
+    ///
+    /// ```
+    /// use hyozu::{mark::xy::Overlap, xy};
+    /// let a = xy([(110., 13.), (110., 13.)]).split_overlap(Overlap::Proportional);
+    /// let b = xy([(110., 13.)]).split_overlap(Overlap::Proportional);
+    /// let chart = hyozu::Data::from(vec![a.into(), b.into()]);
+    /// ```
+    pub fn split_overlap(mut self, mode: impl Into<Option<Overlap>>) -> Self {
+        self.overlap = mode.into();
+        self
+    }
+
+    /// The requested sector weighting for coincident markers, if enabled.
+    pub fn overlap(&self) -> Option<Overlap> {
+        self.overlap
+    }
+
     /// Plot observations in named strips. Each x is a zero-based category
     /// index. Close observations spread sideways at layout time, leaving the
     /// original y values and point indices intact. Use the same category
-    /// list on every strip series sharing an axis.
+    /// list on every strip series sharing an axis. Strip markers default
+    /// to a diameter of 9 pixels. A supplied marker keeps its own size.
     ///
     /// ```
     /// let samples = hyozu::xy([(0., 3.), (0., 3.), (1., 5.)]).strip(["East", "West"]);
     /// ```
     pub fn strip(mut self, categories: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        if !self.custom_marker {
+            self.marker.size = 9.;
+        }
         self.strip = Some(Strip {
             names: categories.into_iter().map(Into::into).collect(),
             subtitles: Vec::new(),
             horizontal: false,
+            placement: Placement::Packed,
+            keys: Vec::new(),
             colors: Vec::new(),
             summaries: Vec::new(),
             summary_color: None,
@@ -148,6 +198,64 @@ impl Xy {
     /// Names in category order for a strip plot.
     pub fn strip_categories(&self) -> Option<&[String]> {
         self.strip.as_ref().map(|strip| strip.names.as_slice())
+    }
+
+    /// Use deterministic jitter along the category axis of a [strip](Self::strip).
+    /// The measured value and source index stay unchanged.
+    pub fn strip_jitter(mut self, enabled: bool) -> Self {
+        if let Some(strip) = &mut self.strip {
+            if enabled {
+                strip.placement = Placement::Jitter;
+            } else if strip.placement == Placement::Jitter {
+                strip.placement = Placement::Packed;
+            }
+        }
+        self
+    }
+
+    /// Whether the strip uses jitter instead of packing nearby observations.
+    pub fn is_strip_jittered(&self) -> bool {
+        self.strip
+            .as_ref()
+            .is_some_and(|strip| strip.placement == Placement::Jitter)
+    }
+
+    /// Spread observations along the category axis of a [strip](Self::strip).
+    /// Enabling spread replaces jitter, and vice versa.
+    pub fn strip_spread(mut self, enabled: bool) -> Self {
+        if let Some(strip) = &mut self.strip {
+            if enabled {
+                strip.placement = Placement::Spread;
+            } else if strip.placement == Placement::Spread {
+                strip.placement = Placement::Packed;
+            }
+        }
+        self
+    }
+
+    /// Whether the strip spreads observations across the category.
+    pub fn is_strip_spread(&self) -> bool {
+        self.strip
+            .as_ref()
+            .is_some_and(|strip| strip.placement == Placement::Spread)
+    }
+
+    /// Assign stable keys in point order after [strip](Self::strip) so each
+    /// observation keeps its jitter offset when other rows are filtered out.
+    pub fn strip_keys(mut self, keys: impl IntoIterator<Item = usize>) -> Self {
+        if let Some(strip) = &mut self.strip {
+            strip.keys = keys.into_iter().take(self.points.len()).collect();
+        }
+        self
+    }
+
+    /// The point's jitter key, falling back to its index when omitted.
+    pub fn strip_key(&self, index: usize) -> usize {
+        self.strip
+            .as_ref()
+            .and_then(|s| s.keys.get(index))
+            .copied()
+            .unwrap_or(index)
     }
 
     /// Add secondary category labels after [`strip`](Self::strip), in the
@@ -309,7 +417,7 @@ impl Xy {
 
     /// Sets the marker shape and configuration.
     pub fn markers(mut self, marker: impl Into<marker::Marker>) -> Self {
-        self.marker = marker.into();
+        self.set_marker(marker.into());
         self
     }
 
@@ -406,6 +514,9 @@ impl Xy {
     ///
     /// Pairs with [`Xy::size_by`] for bubble-sized geographic scatter.
     pub fn on_geo(mut self) -> Self {
+        if self.strip.is_some() && !self.custom_marker {
+            self.marker.size = marker::DEFAULT_SIZE;
+        }
         self.strip = None;
         self.coord_kind = CoordKind::Geo;
         self
@@ -475,6 +586,7 @@ impl Xy {
 
     /// Replaces the marker configuration.
     pub fn set_marker(&mut self, marker: marker::Marker) {
+        self.custom_marker = true;
         self.marker = marker;
     }
 
@@ -490,6 +602,7 @@ impl Xy {
 
     /// Sets the marker size in place.
     pub fn set_marker_size(&mut self, size: f32) {
+        self.custom_marker = true;
         self.marker.set_size(size);
     }
 
@@ -510,6 +623,7 @@ impl Xy {
 
     /// Returns a mutable reference to the marker configuration.
     pub fn marker_mut(&mut self) -> &mut marker::Marker {
+        self.custom_marker = true;
         &mut self.marker
     }
 
@@ -545,7 +659,7 @@ impl Xy {
     pub fn x_axis() -> Axis {
         Axis::new(Orientation::Bottom)
             .with_kind(Kind::Scalar)
-            .labels(Placement::OnTicks)
+            .labels(axis::Placement::OnTicks)
             .with_ticks(axis::tick::Ticks::continuous())
     }
 
@@ -572,6 +686,28 @@ mod tests {
     fn xy_defaults_to_cartesian() {
         let mark = xy([(1.0, 2.0)]);
         assert_eq!(mark.coord_kind, CoordKind::Cartesian);
+    }
+
+    #[test]
+    fn strip_defaults_preserve_authored_markers_and_source_keys() {
+        let plain = xy([(0., 2.), (0., 3.)]);
+        let strip = plain.clone().strip(["A"]).strip_jitter(true).strip_keys([22]);
+        assert!(strip.is_strip_jittered());
+        let spread = strip.clone().strip_spread(true).strip_jitter(false);
+        assert!(spread.is_strip_spread() && !spread.is_strip_jittered());
+        assert!(!spread.strip_jitter(true).is_strip_spread());
+        assert_eq!((strip.strip_key(0), strip.strip_key(1)), (22, 1));
+        assert_eq!(strip.marker().size, 9.);
+        assert_eq!(strip.radius(9.), 5.5);
+        assert_eq!(strip.clone().on_geo().marker().size, plain.marker().size);
+        let explicit = Marker::new().size(7.).stroke(0x112233).stroke_width(1.);
+        for series in [
+            plain.markers(explicit.clone()).strip(["A"]),
+            strip.markers(explicit.clone()),
+        ] {
+            assert_eq!(series.marker(), &explicit);
+            assert_eq!(series.radius(7.), 4.);
+        }
     }
 
     #[test]

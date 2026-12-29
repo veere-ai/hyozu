@@ -17,6 +17,7 @@ pub mod geo;
 pub mod heatmap;
 pub mod line;
 mod obstacles;
+mod overlap;
 pub mod pie;
 mod placement;
 pub mod rule;
@@ -868,15 +869,32 @@ where
 
     /// Shape the paragraphs used to measure the series-driven guide insets.
     pub fn shape_labels(&self, tree: &mut Tree, renderer: &Renderer, design: Option<&dyn crate::design::Design>) {
-        for (series, child) in self.series.iter().zip(&mut tree.children) {
+        self.shape_visible_labels(tree, renderer, design, &Default::default());
+    }
+
+    pub(super) fn shape_visible_labels(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        design: Option<&dyn crate::design::Design>,
+        hidden: &std::collections::HashSet<String>,
+    ) {
+        let mut overlaps = overlap::Layout::default();
+        for (i, (series, child)) in self.series.iter().zip(&mut tree.children).enumerate() {
             match series {
                 Series::Bars(bars) => bars.shape_labels(child.state.downcast_mut(), renderer, design),
                 Series::Line(line) => line.shape_labels(child.state.downcast_mut(), renderer, design),
-                Series::Xy(xy) => xy.shape_labels(child, renderer, design),
+                Series::Xy(xy) => {
+                    xy.shape_labels(child, renderer, design);
+                    if !xy.data.name().is_some_and(|name| hidden.contains(name)) {
+                        overlaps.collect(i, self.axis_side[i], xy.data, child.state.downcast_mut());
+                    }
+                }
                 Series::Waterfall(wf) => wf.shape_labels(child.state.downcast_mut(), renderer, design),
                 _ => {}
             }
         }
+        overlaps.place();
     }
 
     pub(super) fn domains(

@@ -209,6 +209,8 @@ pub fn bubble_map(points: impl IntoIterator<Item = MapPoint>) -> Xy {
         strip: None,
         color: None,
         marker: marker::Marker::default(),
+        custom_marker: false,
+        overlap: None,
         label: None,
         name: None,
         size_by: Some(size_encoding),

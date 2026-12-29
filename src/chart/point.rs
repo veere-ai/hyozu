@@ -85,7 +85,7 @@ impl Entry {
         let datum = xy.data.points.get(self.index)?;
         let (rect, gaps) = clip(tree, plot, xy.data.coord_kind)?;
         visible(rect, gaps, datum, center)
-            .then(|| Rectangle::new(center, Size::ZERO).expand(xy.hit_radius(size) + SLOP))
+            .then(|| Rectangle::new(center, Size::ZERO).expand(xy.hit_radius(state, self.index, size) + SLOP))
     }
 }
 
@@ -234,9 +234,9 @@ where
             if !visible(rect, gaps, datum, center) {
                 continue;
             }
-            let radius = xy.hit_radius(size);
+            let radius = xy.hit_radius(state, index, size);
             let distance = center.distance(local);
-            if distance > radius + SLOP {
+            if distance > radius + SLOP || !state.contains_angle(index, center, local) {
                 continue;
             }
             let direct = distance <= radius;

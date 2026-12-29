@@ -812,7 +812,7 @@ where
             self.secondary_mappings,
         );
         let plot_tree = &mut tree.children[6];
-        self.plot_area.shape_labels(plot_tree, renderer, design);
+        self.plot_area.shape_visible_labels(plot_tree, renderer, design, hidden);
         let series_insets = self.plot_area.mapped_insets(
             plot_tree,
             Size::new(plot_width, plot_height),
