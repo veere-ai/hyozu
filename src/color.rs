@@ -147,6 +147,12 @@ impl Pair {
 pub enum Color {
     /// A fixed color that doesn't change.
     Fixed(crate::core::Color),
+    /// Keep this ink when legible, otherwise move toward a neutral endpoint.
+    Readable(crate::core::Color),
+    /// Apply the same contrast policy to the active design's success ink.
+    ReadableSuccess,
+    /// Apply the same contrast policy to the active design's danger ink.
+    ReadableDanger,
     /// An adaptive color that picks the better contrast against the background.
     /// If None, uses the design system's default text pair.
     Contrast(Option<Pair>),
@@ -195,6 +201,12 @@ impl Color {
         Self::Fixed(crate::core::Color::from_linear_rgba(r, g, b, a))
     }
 
+    /// Prefer the authored ink and reach 4.5:1 against the receiving surface.
+    /// Useful for signed labels that move between the plot and a filled mark.
+    pub const fn readable(preferred: crate::core::Color) -> Self {
+        Self::Readable(preferred)
+    }
+
     /// Creates a color that selects the better contrast from a custom pair.
     pub const fn contrast(on_light: crate::core::Color, on_dark: crate::core::Color) -> Self {
         Color::Contrast(Some(Pair::new(on_light, on_dark)))
@@ -241,6 +253,9 @@ impl Color {
     ) -> crate::core::Color {
         match self {
             Color::Fixed(c) => c,
+            Color::Readable(preferred) => readable(preferred, background),
+            Color::ReadableSuccess => readable(seed.success, background),
+            Color::ReadableDanger => readable(seed.danger, background),
             Color::Themed(pair) => pair.for_background(background),
             Color::Contrast(Some(pair)) => pair.resolve(background, fallback),
             Color::Contrast(None) => design_pair.resolve(background, fallback),
@@ -267,6 +282,9 @@ impl Color {
     pub fn resolve_seed(self, seed: &crate::palette::Seed) -> crate::core::Color {
         match self {
             Color::Fixed(c) => c,
+            Color::Readable(preferred) => readable(preferred, seed.background),
+            Color::ReadableSuccess => readable(seed.success, seed.background),
+            Color::ReadableDanger => readable(seed.danger, seed.background),
             Color::Themed(pair) => pair.for_background(seed.background),
             Color::Primary => seed.primary,
             Color::Secondary => seed.secondary,
@@ -287,6 +305,7 @@ impl Color {
     pub fn crisp(self) -> Color {
         match self {
             Color::Fixed(c) => Color::Fixed(adjust_lightness_hcl(c, true, 3.0)),
+            Color::Readable(c) => Color::Readable(adjust_lightness_hcl(c, true, 3.0)),
             Color::Contrast(Some(pair)) => Color::Contrast(Some(Pair::new(
                 adjust_lightness_hcl(pair.on_light, true, 3.0),
                 adjust_lightness_hcl(pair.on_dark, true, 3.0),
@@ -296,7 +315,13 @@ impl Color {
                 adjust_lightness_hcl(pair.on_dark, true, 3.0),
             )),
             Color::Contrast(None) => Color::Contrast(None),
-            Color::Primary | Color::Secondary | Color::Success | Color::Warning | Color::Danger => self,
+            Color::ReadableSuccess
+            | Color::ReadableDanger
+            | Color::Primary
+            | Color::Secondary
+            | Color::Success
+            | Color::Warning
+            | Color::Danger => self,
         }
     }
 
@@ -308,6 +333,7 @@ impl Color {
     pub fn faded(self) -> Color {
         match self {
             Color::Fixed(c) => Color::Fixed(adjust_lightness_hcl(c, false, 3.0)),
+            Color::Readable(c) => Color::Readable(adjust_lightness_hcl(c, false, 3.0)),
             Color::Contrast(Some(pair)) => Color::Contrast(Some(Pair::new(
                 adjust_lightness_hcl(pair.on_light, false, 3.0),
                 adjust_lightness_hcl(pair.on_dark, false, 3.0),
@@ -317,9 +343,20 @@ impl Color {
                 adjust_lightness_hcl(pair.on_dark, false, 3.0),
             )),
             Color::Contrast(None) => Color::Contrast(None),
-            Color::Primary | Color::Secondary | Color::Success | Color::Warning | Color::Danger => self,
+            Color::ReadableSuccess
+            | Color::ReadableDanger
+            | Color::Primary
+            | Color::Secondary
+            | Color::Success
+            | Color::Warning
+            | Color::Danger => self,
         }
     }
+}
+
+fn readable(preferred: crate::core::Color, surface: crate::core::Color) -> crate::core::Color {
+    use crate::core::Color;
+    crate::chart::point_ink(preferred, surface, None, Pair::new(Color::BLACK, Color::WHITE))
 }
 
 impl From<crate::core::Color> for Color {
@@ -528,6 +565,29 @@ mod tests {
     use super::{Color, Pair};
     use crate::Design;
     use crate::core::{Theme, color};
+
+    #[test]
+    fn signed_ink_uses_the_current_seed_and_the_actual_surface() {
+        let dark = color!(0x183049);
+        let light = color!(0xfffaef);
+        let pair = Pair::new(light, dark);
+        let mut seed = Design::seed(&Theme::Light);
+        seed.background = light;
+        for (success, danger) in [
+            (color!(0x006930), color!(0xa5151a)),
+            (color!(0x194925), color!(0x840324)),
+        ] {
+            seed.success = success;
+            seed.danger = danger;
+            for (ink, expected) in [(Color::ReadableSuccess, success), (Color::ReadableDanger, danger)] {
+                assert_eq!(ink.resolve_seed(&seed), expected);
+                assert_eq!(ink.resolve(light, pair, &seed, None), expected);
+                let adjusted = ink.resolve(dark, pair, &seed, Some(light));
+                assert!(adjusted.relative_contrast(dark) >= 4.5);
+                assert_eq!(adjusted.g > adjusted.r, expected.g > expected.r);
+            }
+        }
+    }
 
     #[test]
     fn themed_surfaces_preserve_polarity_without_changing_contrast() {

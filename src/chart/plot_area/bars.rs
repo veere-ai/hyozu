@@ -1230,8 +1230,13 @@ where
                                 })
                             })
                     };
+                    let color = point_label.and_then(|l| l.color().copied()).or(label_config.color);
+                    let readable = matches!(
+                        color,
+                        Some(crate::Color::Readable(_) | crate::Color::ReadableSuccess | crate::Color::ReadableDanger)
+                    );
                     let surface = bar.map_or(background, |(_, color)| {
-                        if is_stacked || label_config.inside_only {
+                        if is_stacked || label_config.inside_only || readable {
                             labels::over(color, background)
                         } else {
                             color
@@ -1247,7 +1252,6 @@ where
                                 .map(|_| surface)
                         });
                     let under = fill.map_or(surface, |color| labels::over(color, surface));
-                    let color = point_label.and_then(|l| l.color().copied()).or(label_config.color);
                     let ink = color.unwrap_or(crate::color::Color::CONTRAST).resolve(
                         under,
                         text_pair,

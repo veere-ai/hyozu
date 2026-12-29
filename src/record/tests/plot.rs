@@ -187,3 +187,32 @@ fn stacked_labels_fit_their_segment_or_keep_an_explicit_anchor() {
         assert!(over.color().relative_contrast(dark) >= 4.5);
     }
 }
+
+#[test]
+fn signed_point_ink_uses_the_label_surface_and_keeps_fixed_overrides() {
+    use crate::bar::Label;
+    use crate::bar::label::Position;
+    use crate::core::color;
+
+    let green = color!(0x067344);
+    let red = color!(0xa61b33);
+    let labels = Label::new()
+        .with_position(Position::Center)
+        .with_format(|v| format!("change {v}"));
+    let mut series = crate::bar([4., -5., 6., -7.]).with_labels(labels).with_color(green);
+    series.set_point_label_color(0, Some(crate::Color::readable(green)));
+    series.set_point_label_color(1, Some(crate::Color::readable(red)));
+    series.set_point_label_fill(1, Some(red.into()));
+    series.set_point_color(2, green.scale_alpha(0.1));
+    series.set_point_label_color(2, Some(crate::Color::readable(green)));
+    series.set_point_label_color(3, Some(green.into()));
+    let recording = record(&crate::data(crate::bars([series]).horizontal()));
+    let text = runs(&recording);
+    let ink = |name| text.iter().find(|run| run.text() == name).unwrap().color();
+    let gain = ink("change 4");
+    let loss = ink("change -5");
+    assert!(gain.relative_contrast(green) >= 4.5 && gain.g > gain.r && gain.g > gain.b);
+    assert!(loss.relative_contrast(red) >= 4.5 && loss.r > loss.g && loss.r > loss.b);
+    assert_eq!(ink("change 6"), green);
+    assert_eq!(ink("change -7"), green);
+}

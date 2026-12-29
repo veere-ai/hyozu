@@ -1561,3 +1561,34 @@ Independently colored strokes retain their own ink, gaps and labels. Zero and pe
 ### Followups
 
 None.
+
+## D51 — Keep a preferred label color on the surface beneath it
+
+**Date** 2026-12-29 · **Context** dev, signed bar labels · **Status** decided
+
+### Issue
+
+A positive or negative value may have a meaningful text color. The label can sit on a bar, on its own fill, or outside on the plot. The caller cannot predict that surface or the final display theme.
+
+### Investigation
+
+`chart::point_ink` already preserves readable colors and solves the 4.5∶1 luminance threshold in linear light. Bars know the receiving surface after placement. A translucent bar also needs its plot background.
+
+### Options
+
+| | A — Resolve in the caller | **B — Opt in at color resolution** | C — Adjust all fixed colors |
+|---|---|---|---|
+| Surface | Guessed before layout | Final bar, label fill or plot | Final surface |
+| Compatibility | Caller repeats drawing logic | Existing choices unchanged | Alters fixed overrides |
+
+### Decision
+
+**Adopt B.** `Color::readable` uses the existing solver with black and white endpoints. `ReadableSuccess` and `ReadableDanger` select the current design seed before this check.
+
+### Why
+
+Neutral endpoints preserve the ordering of color channels. The point keeps its preferred ink whenever it already meets the threshold, even on a translucent bar.
+
+### Followups
+
+None.
