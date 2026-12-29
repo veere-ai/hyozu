@@ -197,3 +197,25 @@ fn distributions_label_groups_in_entry_order_on_either_axis() {
         assert_ne!(line(&horizontal, "Sunflower").y, line(&horizontal, "Casein").y);
     }
 }
+
+#[test]
+fn strip_median_at_the_scale_edge_survives_a_stack_of_zeroes() {
+    let values = [
+        0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 1., 1., 1., 1., 1.3, 3., 3.8, 6.7,
+    ];
+    let data = crate::data(
+        crate::xy(values.map(|v| (1., v)))
+            .strip(["Lower", "Middle", "Upper"])
+            .strip_summaries([None, Some((0., "0.0".into())), None])
+            .horizontal(),
+    )
+    .x_axis_bounds(0., 35.);
+    let view = record_at(&data, Size::new(640., 332.));
+    let strip = &view.strips()[0];
+    let plot = view.plot_bounds()[strip.plot()];
+    assert!(plot.contains(line(&view, "0.0")));
+    let [caption] = view.data_label_bounds() else {
+        panic!("expected a single median caption");
+    };
+    assert!(strip.dots().iter().all(|(_, dot)| !caption.intersects(dot)));
+}

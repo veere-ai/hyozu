@@ -331,14 +331,14 @@ impl<P: text::Paragraph + 'static> Summaries<P> {
             // Keep the usual six positions first, so uncrowded strips
             // retain their placements.
             let vertical = a.x == b.x;
-            let beside = |gap| {
+            let beside = |gap, offset| {
                 if vertical {
-                    [a.y, b.y, center.y].map(|y| {
+                    [a.y - offset, b.y + offset, center.y].map(|y| {
                         let y = (y - size.height / 2.).clamp(clip.y, (clip.y + clip.height - size.height).max(clip.y));
                         [Point::new(a.x + gap, y), Point::new(a.x - gap - size.width, y)]
                     })
                 } else {
-                    [b.x, a.x, center.x].map(|x| {
+                    [b.x + offset, a.x - offset, center.x].map(|x| {
                         let x = (x - size.width / 2.).clamp(clip.x, (clip.x + clip.width - size.width).max(clip.x));
                         [Point::new(x, a.y - gap - size.height), Point::new(x, a.y + gap)]
                     })
@@ -362,11 +362,27 @@ impl<P: text::Paragraph + 'static> Summaries<P> {
                         }
                     })
                 });
-            item.label = beside(5.)
+            // A pile at the scale edge can block one whole side of
+            // the tick. Slide a caption towards the edge of its own
+            // band before reaching any further along the value axis.
+            let offset = (item.tip_space - extent / 2.).min(12.);
+            let diagonal = [5., 9., 13., 17., 21.]
+                .into_iter()
+                .take_while(|_| offset > 0.)
+                .flat_map(|gap| beside(gap, offset).into_iter().take(2))
+                .flatten();
+            item.label = beside(5., 0.)
                 .into_iter()
                 .flatten()
                 .chain(beyond)
-                .chain([9., 13., 17., 21.].into_iter().flat_map(beside).flatten())
+                .chain(
+                    [9., 13., 17., 21.]
+                        .into_iter()
+                        .flat_map(|gap| beside(gap, 0.))
+                        .flatten(),
+                )
+                .chain(diagonal)
+                .chain(beside(25., 0.).into_iter().flatten())
                 .map(|p| Rectangle::new(p, size))
                 .find(|rect| field.available(*rect, clip));
             if let Some(rect) = item.label {
