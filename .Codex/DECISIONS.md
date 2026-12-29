@@ -1403,3 +1403,35 @@ At 214 × 402 px, the 65 cereal observations occupied 48, 63 and 39 px between t
 ### Followups
 
 None.
+
+## D46 — Shade between two straight lines by series ID
+
+**Date** 2026-12-29 · **Context** dev at c32fe40 · **Status** decided
+
+### Issue
+
+Comparing a forecast with its budget needs a change of fill color where the lines cross. A missing observation or a hidden line must leave its space clear. Hover and labels still need the original observations.
+
+### Investigation
+
+At c32fe40, `src/chart/plot_area/line.rs` lines 395–410 project and split each path according to the line’s blank policy. `src/chart/plot_area.rs` lines 1637–1655 apply legend visibility when drawing the strokes. The group decorations in `src/data/mark/line/group.rs` lines 1–8 compare values only at sampled positions.
+
+### Options
+
+| | A — Separate area mark | **B — Link two line IDs** | C — Join legend names |
+|---|---|---|---|
+| Values | Repeat both series | **Reuse projected paths** | Reuse projected paths |
+| Visibility | Track three marks | **Check the two lines** | Ambiguous when names repeat |
+| Renames | Rebuild the area | **Keep the same IDs** | May break the comparison |
+
+### Decision
+
+**Adopt B.** Resolve one target ID on the same axes. Walk the two projected straight paths over their common x intervals. Split at each crossing, join contiguous spans of the same sign and paint behind the strokes once both sweeps settle. A missing or ambiguous target produces no fill.
+
+### Why
+
+The projected paths already incorporate gaps, axis transforms and direction. Solving for the zero of each segment pair’s difference locates the crossing even when the two lines sample different positions. The intersection belongs to the fill alone.
+
+### Followups
+
+None.

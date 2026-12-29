@@ -34,6 +34,7 @@ where
     /// The drawn path: the runs the missing-value policy keeps, each traced
     /// by the line's interpolation.
     pub path: Vec<Vec<Point>>,
+    pub(super) interval: Option<super::interval::Fill>,
     /// Pixel y of the value zero, where [`Nulls::Zero`] drops a missing
     /// value. Falls back to the plot floor when the scale has no zero.
     pub zero_y: f32,
@@ -108,6 +109,7 @@ impl<P: text::Paragraph + 'static> State<P> {
             state: tree::State::new(State::<P> {
                 pixel_points: Vec::new(),
                 path: Vec::new(),
+                interval: None,
                 zero_y: 0.0,
                 floor_y: 0.0,
                 columns: Vec::new(),
@@ -398,6 +400,7 @@ where
         state.floor_y = floor_y(domain, rect);
         let zero = to_pixel(domain, rect, Datum::ORIGIN).y;
         state.zero_y = if zero.is_finite() { zero } else { state.floor_y };
+        state.interval = None;
         state.path = trace(
             &state.pixel_points,
             state.zero_y,

@@ -222,3 +222,49 @@ fn waterfall_and_series_roles_match_the_display_and_legend() {
         assert_eq!(named.legend_key(&Roles), fixed.legend_key(&Roles));
     }
 }
+
+#[test]
+fn line_intervals_split_at_the_crossing_and_keep_gaps_and_observations() {
+    use super::record;
+    use crate::{data, line, lines};
+
+    let plan = line([(0., 2.), (5., 2.)]).with_id("budget").with_name("Plan");
+    let actual = line([3., -1., f64::NAN, 2., 3., 4.]).with_name("Actual");
+    let filled = actual.clone().fill_to("budget", MARKS[1], MARKS[0]);
+    let hits = |drawing: &Recording| {
+        drawing
+            .plot_hits()
+            .iter()
+            .map(|hit| (hit.mark(), hit.index(), hit.bounds()))
+            .collect::<Vec<_>>()
+    };
+    for reverse in [false, true] {
+        let render = |series| {
+            let mut chart = data(lines![plan.clone(), series])
+                .x_axis_bounds(0., 5.)
+                .y_axis_bounds(-2., 5.);
+            if reverse {
+                chart = chart.x_axis(|a| a.reverse()).y_axis(|a| a.reverse());
+            }
+            record(&chart)
+        };
+        let drawing = render(filled.clone());
+        assert_eq!(hits(&drawing), hits(&render(actual.clone())));
+        let mut painted = marks(&drawing);
+        if reverse {
+            painted.reverse();
+        }
+        let [(up, first), (down, second), (again, last)] = painted.as_slice() else {
+            panic!("two spans split at the crossing and a continuous span after the gap: {painted:?}");
+        };
+        assert_eq!([*up, *down, *again], [MARKS[1], MARKS[0], MARKS[1]]);
+        // Against a flat two, three to minus one crosses a quarter of the way.
+        let unit = drawing.plot_bounds()[0].width / 5.;
+        assert!((first.width - 0.25 * unit).abs() < 0.01);
+        assert!((second.width - 0.75 * unit).abs() < 0.01);
+        assert!((last.width - 2. * unit).abs() < 0.01);
+        assert!((last.center_x() - second.center_x()).abs() > 3. * unit);
+    }
+    let duplicate = plan.clone();
+    assert!(marks(&record(&data(lines![plan, duplicate, filled]))).is_empty());
+}

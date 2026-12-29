@@ -15,6 +15,7 @@ pub(crate) mod diagram;
 pub mod gauge;
 pub mod geo;
 pub mod heatmap;
+mod interval;
 pub mod line;
 mod obstacles;
 mod overlap;
@@ -1164,6 +1165,7 @@ where
         }
 
         strips.place();
+        self.layout_intervals(&mut tree.children, domains);
 
         // Store the domains for draw(); cache the shared inset data-mapping
         // rect for the no-Layout hover path.
@@ -1614,6 +1616,9 @@ where
         if relief {
             renderer.start_layer(layout.bounds().intersection(viewport).unwrap_or_default());
         }
+
+        // A comparison sits behind both of its strokes, in either order.
+        self.draw_intervals(&tree.children, renderer, design, layout.bounds(), hidden_series);
 
         // Draw each series
         for (i, series) in self.series.iter().enumerate() {

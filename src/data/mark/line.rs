@@ -49,6 +49,14 @@ pub enum LineStyle {
     Custom { segments: Vec<f32> },
 }
 
+/// Comparison between two named paths on the same axes.
+#[derive(Debug, Clone)]
+struct Fill {
+    target: String,
+    above: Color,
+    below: Color,
+}
+
 /// Line chart specification.
 #[derive(Debug, Clone)]
 pub struct Line {
@@ -63,6 +71,8 @@ pub struct Line {
     pub(crate) mark_labels: bool,
     /// Optional name for this line (used in legends).
     pub(crate) name: Option<String>,
+    id: Option<String>,
+    fill: Option<Box<Fill>>,
     /// Dash pattern for the line stroke.
     pub(crate) style: LineStyle,
     /// Path shape between points.
@@ -103,6 +113,8 @@ pub fn line(data: impl IntoDatums) -> Line {
         marker: None,
         mark_labels: true,
         name: None,
+        id: None,
+        fill: None,
         style: LineStyle::Solid,
         interpolation: Interpolation::Linear,
         nulls: Nulls::Gap,
@@ -199,6 +211,45 @@ impl Line {
     /// Returns the drop line stroke, if drop lines are drawn.
     pub fn drop_lines_value(&self) -> Option<&Connector> {
         self.drop_lines.as_ref()
+    }
+
+    /// Identifies this line for comparisons independently of its legend name.
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Returns the comparison ID, if assigned.
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    /// Shade the space to another straight line on the same axes. Use
+    /// `above` where this line's value is higher and `below` where lower.
+    /// Both paths must progress monotonically in x. Gaps and hidden
+    /// series leave the space empty, as does an absent or ambiguous ID.
+    ///
+    /// ```
+    /// use hyozu::{data, line, lines};
+    /// let chart = data(lines![
+    ///     line([1, 4, 3]).fill_to("plan", 0x98E5BB, 0xFEC5AB),
+    ///     line([3, 2, 5]).with_id("plan"),
+    /// ]);
+    /// ```
+    pub fn fill_to(mut self, target: impl Into<String>, above: impl Into<Color>, below: impl Into<Color>) -> Self {
+        self.fill = Some(Box::new(Fill {
+            target: target.into(),
+            above: above.into(),
+            below: below.into(),
+        }));
+        self
+    }
+
+    /// The target ID and the colors for higher and lower values, respectively.
+    pub fn fill_to_value(&self) -> Option<(&str, Color, Color)> {
+        self.fill
+            .as_ref()
+            .map(|fill| (fill.target.as_str(), fill.above, fill.below))
     }
 
     /// Sets the name for this line (used in legends).
