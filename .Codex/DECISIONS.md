@@ -1966,3 +1966,24 @@ Formatting, hit targets, and painting use the same measured geometry. Stacked an
 ### Followups
 
 None.
+
+## D64 — Keep crowded strip statistics close to their tick
+
+**Date** 2026-12-29 · **Context** [Regression test](../src/record/tests/category.rs)
+
+### Issue
+
+Ten equal observations at a scale endpoint blocked every candidate for a median label. The reading still had free space next to a tick end.
+
+| | **A — Search around each tip** | B — Add leader lines | C — Omit the caption |
+|---|---|---|---|
+| Placement | Local, bounded and checked against ink | Distant positions, extra collision rules | Leaves the statistic implicit |
+| Existing charts | Preserves successful placements | New visible marks | No change |
+
+### Decision
+
+**Adopt A.** Try offsets inside the same category and one short side extension after the existing probes fail. Drop the caption if these positions also collide. Keep the original hit targets and the tick.
+
+### Why
+
+The label must remain visibly attached to its statistic without covering observations.
