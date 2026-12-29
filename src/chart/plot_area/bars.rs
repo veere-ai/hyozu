@@ -31,6 +31,22 @@ pub(super) fn outline<R: geometry::Renderer>(
 ) {
     use crate::widget::canvas::Stroke;
 
+    // A zero-length mark still has a real value position. Keep its tick
+    // within the bar's own lane, including on a floating waterfall step.
+    if rect.width == 0. || rect.height == 0. {
+        let center = rect.center();
+        let half = if horizontal {
+            crate::core::Vector::new(0., (rect.height * 0.5).min(6.))
+        } else {
+            crate::core::Vector::new((rect.width * 0.5).min(6.), 0.)
+        };
+        if half != crate::core::Vector::ZERO {
+            let tick = Path::line(center - half, center + half);
+            frame.stroke(&tick, Stroke::default().with_color(OUTER).with_width(3.));
+            frame.stroke(&tick, Stroke::default().with_color(INNER).with_width(1.5));
+        }
+        return;
+    }
     let outer = Rectangle {
         x: rect.x - 1.0,
         y: rect.y - 1.0,
@@ -1362,9 +1378,7 @@ where
                 for (bar_idx, rect) in rects.iter().enumerate() {
                     let rect_finite =
                         rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite();
-                    let linked = rect.width > 0.
-                        && rect.height > 0.
-                        && peers.contains(&crate::chart::point::Entry::new(mark_index, series_idx, bar_idx));
+                    let linked = peers.contains(&crate::chart::point::Entry::new(mark_index, series_idx, bar_idx));
                     if (should_highlight(series_idx, bar_idx) || linked) && rect_finite {
                         outline(&mut selection_frame, rect, corners, is_horizontal, rounded(rect));
                     }

@@ -1873,3 +1873,34 @@ A host can link by source row without duplicating chart geometry. A set of addre
 ### Followups
 
 None.
+
+## D61 — Emphasize the category of a linked bar or waterfall step
+
+**Date** 2026-12-29 · **Context** dev, linked chart highlights · **Status** decided
+
+### Issue
+
+A small grouped bar can be hard to find after hovering the corresponding table row. A zero change in a waterfall leaves no area to outline.
+
+### Investigation
+
+In fb97209, `src/chart/plot_area/bars.rs` line 25 outlined each rectangle, while `src/chart.rs` line 3651 projected categories only for the tooltip band. The projection already knows the position and width of a category in either orientation.
+
+### Options
+
+| | A — Heavier outline | **B — Emphasize category** | C — Fade unrelated marks |
+|---|---|---|---|
+| Small and zero values | Can hide the bar or disappear | A band and axis label stay visible | Zero steps remain hard to find |
+| Comparison | Thick outlines change apparent extent | Preserves other marks and explicit styling | Reduces contrast across the plot |
+
+### Decision
+
+**Adopt B.** Project each visible linked category once. Accent the matching axis label while respecting explicit colors and weights. Keep individual outlines and mark zero steps at their true position. Preserve an authored tooltip band.
+
+### Why
+
+The projected category ties a related group together without changing the values. A missing or hidden mark produces no accent.
+
+### Followups
+
+None.

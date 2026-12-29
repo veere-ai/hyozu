@@ -53,6 +53,10 @@ impl Entry {
         }
     }
 
+    pub(super) fn indices(self) -> (usize, usize, usize) {
+        (self.mark, self.series, self.index)
+    }
+
     pub(super) fn target(self) -> crate::Target {
         crate::Target::Entry {
             mark: self.mark,

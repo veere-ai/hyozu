@@ -438,11 +438,7 @@ where
                 );
             });
             frame.fill(&path, color);
-            if !animating
-                && rect.width > 0.
-                && rect.height > 0.
-                && peers.contains(&crate::chart::point::Entry::new(mark, 0, index))
-            {
+            if !animating && peers.contains(&crate::chart::point::Entry::new(mark, 0, index)) {
                 super::bars::outline(&mut frame, rect, Default::default(), horizontal, (false, false));
             }
         }

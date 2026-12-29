@@ -2648,7 +2648,12 @@ where
 
         let state = tree.state.downcast_ref::<State>();
 
-        let band = self
+        let origin = self.scene.plot_area_offset();
+        let offset = Vector::new(
+            layout.bounds().x + self.padding.left + origin.x,
+            layout.bounds().y + self.padding.top + origin.y,
+        );
+        let authored = self
             .scene
             .tooltip()
             .and_then(|tooltip| tooltip.category_band)
@@ -2656,22 +2661,62 @@ where
             .and_then(|(color, geometry)| {
                 category_band(geometry, &self.scene, &tree.children[0], &state.hidden_series).map(|band| (color, band))
             });
-        if let Some((color, band)) = band {
-            let origin = self.scene.plot_area_offset();
-            let band = band
-                + Vector::new(
-                    layout.bounds().x + self.padding.left + origin.x,
-                    layout.bounds().y + self.padding.top + origin.y,
-                );
-            let color = color.resolve(design.background_color(), design.text_pair(), &design.seed(), None);
+        let resolve = |indices| slot(indices, &self.scene, &tree.children[0], &state.hidden_series);
+        let mut slots = Vec::new();
+        // Nearest-category tooltip readings can persist over empty space.
+        // Use only the exact hit or the active keyboard stop for local focus.
+        let local = if self.on_point_hover.is_some() && authored.is_none() {
+            if state.selected.is_some() {
+                state.hover.as_ref().and_then(|reading| match reading {
+                    hover::Geometry::Cartesian { entries, .. } => entries.iter().copied().find_map(resolve),
+                    _ => None,
+                })
+            } else {
+                state.pointer.and_then(|entry| resolve(entry.indices()))
+            }
+        } else {
+            None
+        };
+        slots.extend(local);
+        for entry in &self.interaction.highlights {
+            if let Some(slot) = resolve(entry.indices())
+                && !slots.contains(&slot)
+                && !authored.is_some_and(|(_, band)| band == slot.bounds)
+            {
+                slots.push(slot);
+            }
+        }
+        let has_band = authored.is_some() || !slots.is_empty();
+        if has_band {
+            let seed = design.seed();
+            let background = design.background_color();
+            let text = design.text_pair();
             renderer.with_layer(*viewport, |renderer| {
-                renderer.fill_quad(
-                    crate::core::renderer::Quad {
-                        bounds: band,
-                        ..Default::default()
-                    },
-                    color,
-                );
+                if let Some((color, band)) = authored {
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: band + offset,
+                            ..Default::default()
+                        },
+                        color.resolve(background, text, &seed, None),
+                    );
+                }
+                let ink = labels::point_ink(seed.primary, background, None, text);
+                for slot in &slots {
+                    let direct = Some(slot) == local.as_ref();
+                    let bounds = slot.bounds + offset;
+                    let border = border::rounded(4.)
+                        .width(if direct { 1.5 } else { 1. })
+                        .color(ink.scale_alpha(if direct { 0.95 } else { 0.42 }));
+                    renderer.fill_quad(
+                        Quad {
+                            bounds,
+                            border,
+                            ..Default::default()
+                        },
+                        ink.scale_alpha(if direct { 0.11 } else { 0.08 }),
+                    );
+                }
             });
         }
 
@@ -2686,11 +2731,12 @@ where
                 viewport,
                 &state.hidden_series,
                 &self.interaction.highlights,
+                &slots,
                 style.corners,
                 style.track,
             );
         };
-        if band.is_some() {
+        if has_band {
             renderer.with_layer(*viewport, draw_scene);
         } else {
             draw_scene(renderer);
@@ -3660,60 +3706,108 @@ where
     let hover::Geometry::Cartesian { entries, .. } = geometry else {
         return None;
     };
+    entries
+        .iter()
+        .find_map(|&target| slot(target, scene, scene_tree, hidden_series).map(|s| s.bounds))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Slot {
+    horizontal: bool,
+    category: f64,
+    bounds: Rectangle,
+}
+
+impl Slot {
+    fn matches(self, orientation: crate::axis::Orientation, position: f64) -> bool {
+        use crate::axis::Orientation;
+        self.horizontal == matches!(orientation, Orientation::Left | Orientation::Right) && self.category == position
+    }
+}
+
+/// The same slot defines an authored tooltip band and a linked row. A
+/// zero value occupies a category, while a missing observation does not.
+fn slot<Message, Renderer>(
+    target: (usize, usize, usize),
+    scene: &scene::Scene<'_, Message, Renderer>,
+    scene_tree: &Tree,
+    hidden_series: &HashSet<String>,
+) -> Option<Slot>
+where
+    Renderer: crate::core::text::Renderer + geometry::Renderer,
+{
     let plot_tree = &scene_tree.children[6];
     let plot_state = plot_tree.state.downcast_ref::<plot_area::State>();
     let domain = plot_state.domain.as_ref()?;
-    for &(mark, series, index) in entries {
-        let (horizontal, category, count) = match scene.plot_area().series.get(mark) {
-            Some(plot_area::Series::Waterfall(wf)) => {
-                if !wf.data.entries.get(index)?.value().is_finite() {
-                    continue;
-                }
-                (wf.data.is_horizontal(), index as f64, wf.data.entries.len())
+    let (mark, series, index) = target;
+    let state = &plot_tree.children.get(mark)?.state;
+    let (horizontal, category, count, step) = match scene.plot_area().series.get(mark) {
+        Some(plot_area::Series::Waterfall(wf)) => {
+            if series != 0 || !wf.data.entries.get(index)?.value().is_finite() {
+                return None;
             }
-            Some(plot_area::Series::Bars(bars)) => {
-                let Some(series) = bars.data.series.get(series) else {
-                    continue;
-                };
-                if series.name().is_some_and(|name| hidden_series.contains(name)) {
-                    continue;
-                }
-                let Some(point) = series.points.get(index) else {
-                    continue;
-                };
-                if !point.x.is_finite() || !point.y.is_finite() {
-                    continue;
-                }
-                let count = bars.data.series.iter().map(|series| series.points.len()).max()?;
-                (
-                    bars.data.direction == crate::mark::bar::Direction::Horizontal,
-                    point.x,
-                    count,
-                )
+            let geometry = state.downcast_ref::<plot_area::waterfall::State<Renderer::Paragraph>>();
+            (
+                wf.data.is_horizontal(),
+                index as f64,
+                wf.data.entries.len(),
+                geometry.rects.get(index)?,
+            )
+        }
+        Some(plot_area::Series::Bars(bars)) => {
+            let geometry = state.downcast_ref::<plot_area::bars::State<Renderer::Paragraph>>();
+            let step = geometry.series_rects.get(series)?.get(index)?;
+            let series = bars.data.series.get(series)?;
+            if series.name().is_some_and(|name| hidden_series.contains(name)) {
+                return None;
             }
-            _ => continue,
-        };
-        let rect = plot_state.content_rect;
-        let band = if horizontal {
-            let center = plot_area::to_pixel(domain, rect, crate::data::Datum::new(0.0, category));
-            let height = rect.height / count as f32;
-            Rectangle {
-                y: center.y - height / 2.0,
-                height,
-                ..rect
+            let point = series.points.get(index)?;
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return None;
             }
-        } else {
-            let center = plot_area::to_pixel(domain, rect, crate::data::Datum::x(category));
-            let width = rect.width / count as f32;
-            Rectangle {
-                x: center.x - width / 2.0,
-                width,
-                ..rect
-            }
-        };
-        return band.intersection(&rect);
+            let count = bars.data.series.iter().map(|series| series.points.len()).max()?;
+            (
+                bars.data.direction == crate::mark::bar::Direction::Horizontal,
+                point.x,
+                count,
+                step,
+            )
+        }
+        _ => return None,
+    };
+    let rect = plot_state.content_rect;
+    // A clipped category may remain inside the domain while its entire
+    // value is outside the visible window. Admit a zero at the baseline.
+    let visible = if horizontal {
+        step.height > 0. && step.x <= rect.x + rect.width && step.x + step.width >= rect.x
+    } else {
+        step.width > 0. && step.y <= rect.y + rect.height && step.y + step.height >= rect.y
+    };
+    if !visible {
+        return None;
     }
-    None
+    let band = if horizontal {
+        let center = plot_area::to_pixel(domain, rect, crate::data::Datum::new(0.0, category));
+        let height = rect.height / count as f32;
+        Rectangle {
+            y: center.y - height / 2.0,
+            height,
+            ..rect
+        }
+    } else {
+        let center = plot_area::to_pixel(domain, rect, crate::data::Datum::x(category));
+        let width = rect.width / count as f32;
+        Rectangle {
+            x: center.x - width / 2.0,
+            width,
+            ..rect
+        }
+    };
+    Some(Slot {
+        horizontal,
+        category,
+        bounds: band.intersection(&rect)?,
+    })
 }
 
 /// Resolve the same visible rows and colors for built-in and custom tooltips.
@@ -5321,6 +5415,18 @@ mod tests {
             };
             let entry = point::Entry::new(0, series, 2);
             assert!(widget.interaction.highlights.contains(&entry));
+            let band = |index, series, hidden| slot((0, series, index), &widget.scene, scene_tree, &hidden);
+            assert!(band(2, series, HashSet::from(["Costs".to_owned()])).is_none());
+            assert!(band(99, series, HashSet::new()).is_none());
+            if series == 1 {
+                let focus = band(2, 1, HashSet::new()).expect("grouped bar");
+                assert!(Some(focus) == band(2, 0, HashSet::new()));
+                assert!(focus.bounds.contains(hit));
+                assert!(focus.matches(crate::axis::Orientation::Bottom, 2.));
+                assert!(!focus.matches(crate::axis::Orientation::Left, 2.));
+            } else {
+                assert!(band(2, 0, HashSet::new()).is_none());
+            }
             let geometry = if series == 0 {
                 hover::Geometry::Pie {
                     mark_idx: 0,

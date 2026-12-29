@@ -1922,6 +1922,21 @@ where
         D: crate::design::Design + ?Sized,
         Renderer: crate::widget::renderer::geometry::Renderer,
     {
+        self.draw_slots(tree, renderer, design, layout, viewport, &[]);
+    }
+
+    pub(super) fn draw_slots<D>(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        design: &D,
+        layout: crate::core::Layout,
+        viewport: &Rectangle,
+        slots: &[super::Slot],
+    ) where
+        D: crate::design::Design + ?Sized,
+        Renderer: crate::widget::renderer::geometry::Renderer,
+    {
         use crate::widget::canvas::{Frame, Path, Stroke};
 
         let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
@@ -2030,8 +2045,16 @@ where
             return;
         }
 
+        let emphasis = (!slots.is_empty() && label_color.a > 0.).then(|| {
+            if self.axis.label_color().is_some() {
+                label_color
+            } else {
+                super::labels::point_ink(seed.primary, background, None, text_pair)
+            }
+        });
+        let allow_bold = self.axis.labels.text.or(self.axis.text()).weight.is_none();
         // Then, draw labels at their positions from layout
-        for ((i, (_pos, _label)), (child_layout, _)) in label_data.iter().enumerate().zip(layout.iter(&tree.children)) {
+        for ((i, (pos, _label)), (child_layout, _)) in label_data.iter().enumerate().zip(layout.iter(&tree.children)) {
             let child_bounds = child_layout.bounds();
 
             // Draw label if we have it
@@ -2090,7 +2113,51 @@ where
                     }
                 };
 
-                renderer.fill_paragraph(paragraph.raw(), anchor, label_color, *viewport);
+                let accent = emphasis.filter(|_| slots.iter().any(|slot| slot.matches(orientation, *pos)));
+                let ink = accent.unwrap_or(label_color);
+                use text::Paragraph;
+                // Preserve the cached line breaks of wrapped and fitted labels.
+                // Only a single unconstrained line can gain weight in place.
+                let raw = paragraph.raw();
+                if accent.is_some()
+                    && allow_bold
+                    && raw.wrapping() == text::Wrapping::None
+                    && w * 1.15 <= raw.bounds().width
+                    && !paragraph.content().contains('\n')
+                {
+                    let (align_x, dx) = match text_align {
+                        TextAlign::Left => (text::Alignment::Left, 0.),
+                        TextAlign::Center => (text::Alignment::Center, w * 0.5),
+                        TextAlign::Right => (text::Alignment::Right, w),
+                    };
+                    renderer.fill_text(
+                        text::Text {
+                            content: paragraph.content().to_owned(),
+                            bounds: Size::INFINITE,
+                            size: raw.size(),
+                            line_height: raw.line_height(),
+                            font: crate::core::Font {
+                                weight: crate::core::font::Weight::Bold,
+                                ..raw.font()
+                            },
+                            align_x,
+                            align_y: crate::core::alignment::Vertical::Top,
+                            shaping: text::Shaping::Basic,
+                            wrapping: text::Wrapping::None,
+                            ellipsis: text::Ellipsis::default(),
+                            hint_factor: renderer.hint_factor(),
+                            font_features: Vec::new(),
+                            font_variations: Vec::new(),
+                            letter_spacing: Default::default(),
+                            weight: None,
+                        },
+                        anchor + Vector::new(dx, 0.),
+                        ink,
+                        *viewport,
+                    );
+                } else {
+                    renderer.fill_paragraph(raw, anchor, ink, *viewport);
+                }
                 if let Some(line) = state.subtitle(i) {
                     let difference = w - line.min_bounds().width;
                     let dx = match text_align {

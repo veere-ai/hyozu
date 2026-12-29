@@ -1345,6 +1345,7 @@ where
         viewport: &crate::core::Rectangle,
         hidden_series: &std::collections::HashSet<String>,
         peers: &crate::chart::point::Entries,
+        slots: &[super::Slot],
         corners: crate::core::border::Radius,
         track: Option<crate::core::Color>,
     ) where
@@ -1396,14 +1397,13 @@ where
         let draw_guide = |guide: &Guide<'a, Message, Renderer>, index: usize, renderer: &mut Renderer| {
             let offset = self.plot_area.crossing_offset(plot_tree, guide.axis());
             renderer.with_translation(offset, |renderer| {
-                guide.draw(
+                guide.draw_slots(
                     &tree.children[index],
                     renderer,
                     design,
-                    style,
                     children_layouts[index],
-                    cursor,
                     viewport,
+                    slots,
                 );
             });
             guide.draw_title(&tree.children[index], renderer, design, children_layouts[index]);
