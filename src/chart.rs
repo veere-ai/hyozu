@@ -10,6 +10,7 @@ mod point;
 pub mod scale_legend;
 mod scene;
 pub mod title;
+mod tooltip;
 pub mod value;
 pub mod zoom;
 
@@ -92,6 +93,8 @@ struct Interaction {
     sync: Option<crate::sync::Cursor>,
     /// Exact peer entries to outline, independent of the local pointer.
     highlights: point::Entries,
+    /// Bottom exclusion for the optional floating tooltip, in logical pixels.
+    tooltip_bottom: Option<f32>,
 }
 
 /// Pixels the pointer must travel with the button down before a press
@@ -382,6 +385,17 @@ where
     /// Duplicate entries are outlined once. An empty iterator clears the group.
     pub fn highlight_points(mut self, targets: impl IntoIterator<Item = crate::Target>) -> Self {
         self.interaction.highlights = targets.into_iter().filter_map(point::Entry::from_target).collect();
+        self
+    }
+
+    /// Paint the built-in tooltip in a pointer-transparent window overlay.
+    ///
+    /// Keep `bottom` logical pixels at the foot of the chart clear for host
+    /// controls. Pass zero to float the box without reserving an exclusion.
+    /// The plot keeps its full layout. Custom hover annotations take precedence.
+    #[must_use]
+    pub fn tooltip_overlay(mut self, bottom: f32) -> Self {
+        self.interaction.tooltip_bottom = Some(bottom.max(0.));
         self
     }
 
@@ -2833,7 +2847,14 @@ where
                     scene_tree,
                     viewport,
                     cursor,
-                    self.hover_fn.is_none() && self.hover_group_fn.is_none(),
+                    if self.hover_fn.is_some()
+                        || self.hover_group_fn.is_some()
+                        || self.interaction.tooltip_bottom.is_some()
+                    {
+                        tooltip::Layer::Guides
+                    } else {
+                        tooltip::Layer::Inline
+                    },
                     style.corners,
                     &state.hidden_series,
                 );
@@ -2893,10 +2914,27 @@ where
         tree: &'b mut Tree,
         layout: Layout,
         renderer: &Renderer,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
         translation: Vector,
         window: Size,
     ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
+        if let Some(bottom) = self.interaction.tooltip_bottom
+            && self.hover_fn.is_none()
+            && self.hover_group_fn.is_none()
+            && self.scene.has_tooltip()
+            && tree.state.downcast_ref::<State>().hover.is_some()
+            && layout.bounds().intersects(viewport)
+        {
+            return vec![overlay::Element::new(Box::new(tooltip::Portal {
+                scene: &self.scene,
+                design: self.design.as_deref().map(|d| d as &dyn design::Design),
+                tree,
+                bounds: layout.bounds() + translation,
+                padding: self.padding,
+                window,
+                bottom,
+            }))];
+        }
         self.annotation_overlay(tree, layout, renderer, translation, window)
             .into_iter()
             .collect()
@@ -3425,11 +3463,8 @@ where
 /// Wrapped layering, color resolution, and box layout all live in the
 /// inner functions; this just routes Cartesian vs. Pie hovers.
 ///
-/// `draw_box` controls whether the canvas-drawn tooltip box renders
-/// at the end of each path. Highlights (tracking line, point
-/// markers, polygon strokes, bubble outlines) always render —
-/// they're the visual indicator of *what* is hovered, independent
-/// of how the data card is presented.
+/// Highlights stay in the chart. The reading can be inline, floating,
+/// or supplied separately by a custom annotation.
 #[allow(clippy::too_many_arguments)]
 fn draw_tooltip_overlay<Message, Renderer>(
     renderer: &mut Renderer,
@@ -3445,7 +3480,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
     scene_tree: &Tree,
     viewport: &Rectangle,
     cursor: mouse::Cursor,
-    draw_box: bool,
+    layer: tooltip::Layer,
     corners: crate::core::border::Radius,
     hidden_series: &HashSet<String>,
 ) where
@@ -3470,7 +3505,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
             scene,
             scene_tree,
             viewport,
-            draw_box,
+            layer,
             hidden_series,
         ),
         hover::Geometry::Diagram {
@@ -3504,7 +3539,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
                         plot_bounds.x + v.pixel.x - content_rect.x,
                         plot_bounds.y + v.pixel.y - content_rect.y,
                     );
-                    if tooltip_config.markers {
+                    if layer.guides() && tooltip_config.markers {
                         renderer.with_layer(*viewport, |renderer| {
                             let mut frame = Frame::new(renderer, chart_bounds.size());
                             let center = pixel - (chart_bounds.position() - Point::ORIGIN);
@@ -3551,7 +3586,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
                 }
                 None => return,
             };
-            if !draw_box {
+            if !layer.reading() {
                 return;
             }
             let entry = hover::Row {
@@ -3570,6 +3605,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
             // Its own layer keeps the box above the diagram's guide labels.
             renderer.with_layer(*viewport, |renderer| {
                 draw_tooltip_box(
+                    layer,
                     renderer,
                     design,
                     tooltip_config,
@@ -3598,7 +3634,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
             scene_tree,
             viewport,
             cursor,
-            draw_box,
+            layer,
             corners,
         ),
         hover::Geometry::Geographic { mark_idx, point_idx } => draw_geo_tooltip_overlay(
@@ -3615,11 +3651,11 @@ fn draw_tooltip_overlay<Message, Renderer>(
             scene,
             scene_tree,
             viewport,
-            draw_box,
+            layer,
         ),
         #[cfg(feature = "raster")]
         hover::Geometry::Density { mark_idx, local } => {
-            let Some(anchor) = cursor.position().filter(|_| draw_box) else {
+            let Some(anchor) = cursor.position().filter(|_| layer.reading()) else {
                 return;
             };
             let Some((relative, count)) = density_at(&scene_tree.children[6], *mark_idx, *local) else {
@@ -3646,6 +3682,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
             }
             renderer.with_layer(*viewport, |renderer| {
                 draw_tooltip_box(
+                    layer,
                     renderer,
                     design,
                     &config,
@@ -3674,7 +3711,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
             scene_tree,
             viewport,
             cursor,
-            draw_box,
+            layer,
         ),
     }
 }
@@ -4086,7 +4123,7 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
     scene: &scene::Scene<'_, Message, Renderer>,
     scene_tree: &Tree,
     viewport: &Rectangle,
-    draw_box: bool,
+    layer: tooltip::Layer,
     hidden_series: &HashSet<String>,
 ) where
     Renderer: crate::core::text::Renderer + geometry::Renderer,
@@ -4155,7 +4192,7 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
     };
     let anchor_y = plot_bounds.y + mean_y - content_rect.y;
     let draw_tracking_line = tooltip_config.tracking_line && has_continuous && !has_discrete && strip.is_none();
-    if draw_tracking_line || tooltip_config.markers {
+    if layer.guides() && (draw_tracking_line || tooltip_config.markers) {
         renderer.with_layer(*viewport, |renderer| {
             // --- Draw tracking line and markers via canvas Frame ---
             let frame_size = crate::core::Size::new(content_rect.width, content_rect.height);
@@ -4214,7 +4251,7 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
         });
     }
 
-    if draw_box {
+    if layer.reading() {
         let named;
         let tooltip_config = if let Some(category) = strip
             && tooltip_config.format_is_default()
@@ -4235,6 +4272,7 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
         let right_limit_x = plot_bounds.x + content_rect.width;
         renderer.with_layer(*viewport, |renderer| {
             draw_tooltip_box(
+                layer,
                 renderer,
                 design,
                 tooltip_config,
@@ -4273,7 +4311,7 @@ fn draw_pie_tooltip_overlay<Message, Renderer>(
     scene_tree: &Tree,
     viewport: &Rectangle,
     cursor: mouse::Cursor,
-    draw_box: bool,
+    layer: tooltip::Layer,
     corners: crate::core::border::Radius,
 ) where
     Renderer: crate::core::text::Renderer + geometry::Renderer,
@@ -4360,7 +4398,8 @@ fn draw_pie_tooltip_overlay<Message, Renderer>(
     };
     let effective_tooltip = effective_tooltip.clone().swatch(false);
 
-    if tooltip_config.markers
+    if layer.guides()
+        && tooltip_config.markers
         && let Some(&(start, end)) = pie_state.slice_angles.get(slice_idx)
         && (end - start).abs() > f32::EPSILON
     {
@@ -4394,9 +4433,10 @@ fn draw_pie_tooltip_overlay<Message, Renderer>(
         });
     }
 
-    if draw_box {
+    if layer.reading() {
         renderer.with_layer(*viewport, |renderer| {
             draw_tooltip_box(
+                layer,
                 renderer,
                 design,
                 &effective_tooltip,
@@ -4442,7 +4482,7 @@ fn draw_geo_tooltip_overlay<Message, Renderer>(
     scene: &scene::Scene<'_, Message, Renderer>,
     scene_tree: &Tree,
     viewport: &Rectangle,
-    draw_box: bool,
+    layer: tooltip::Layer,
 ) where
     Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
@@ -4559,7 +4599,7 @@ fn draw_geo_tooltip_overlay<Message, Renderer>(
     };
     let entries = [entry];
 
-    if tooltip_config.markers {
+    if layer.guides() && tooltip_config.markers {
         renderer.with_layer(*viewport, |renderer| {
             // Ring around the hovered bubble. Drawn on a frame translated
             // to the plot bounds so coordinates match the cartesian path.
@@ -4589,10 +4629,11 @@ fn draw_geo_tooltip_overlay<Message, Renderer>(
         });
     }
 
-    if draw_box {
+    if layer.reading() {
         renderer.with_layer(*viewport, |renderer| {
             let box_anchor = Point::new(box_anchor_x, anchor_abs.y);
             draw_tooltip_box(
+                layer,
                 renderer,
                 design,
                 effective_tooltip,
@@ -4631,7 +4672,7 @@ fn draw_choropleth_tooltip_overlay<Message, Renderer>(
     scene_tree: &Tree,
     viewport: &Rectangle,
     cursor: mouse::Cursor,
-    draw_box: bool,
+    layer: tooltip::Layer,
 ) where
     Renderer: crate::core::text::Renderer + geometry::Renderer,
 {
@@ -4765,7 +4806,7 @@ fn draw_choropleth_tooltip_overlay<Message, Renderer>(
         tooltip_config
     };
 
-    if tooltip_config.markers {
+    if layer.guides() && tooltip_config.markers {
         renderer.with_layer(*viewport, |renderer| {
             let frame_size = crate::core::Size::new(content_rect.width, content_rect.height);
             let mut frame = Frame::new(renderer, frame_size);
@@ -4793,9 +4834,10 @@ fn draw_choropleth_tooltip_overlay<Message, Renderer>(
         });
     }
 
-    if draw_box {
+    if layer.reading() {
         renderer.with_layer(*viewport, |renderer| {
             draw_tooltip_box(
+                layer,
                 renderer,
                 design,
                 effective_tooltip,
@@ -4824,6 +4866,7 @@ fn draw_choropleth_tooltip_overlay<Message, Renderer>(
 /// responsible for the surrounding layering wrapper.
 #[allow(clippy::too_many_arguments)]
 fn draw_tooltip_box<Renderer>(
+    layer: tooltip::Layer,
     renderer: &mut Renderer,
     design: &dyn design::Design,
     tooltip_config: &crate::data::tooltip::Tooltip,
@@ -4872,6 +4915,16 @@ fn draw_tooltip_box<Renderer>(
         0.0
     };
     let grouped = heading.is_some();
+    let lines = rows.len() + usize::from(grouped);
+    let box_height = box_padding * 2.0 + lines as f32 * line_height_px;
+    let clamp_bounds = layer.bounds(
+        clamp_bounds,
+        *viewport,
+        Size::new(
+            max_text_width + swatch_space + box_padding + box_padding_right + 4.,
+            box_height + 4.,
+        ),
+    );
     let clamp_bounds = if grouped {
         clamp_bounds.intersection(viewport).unwrap_or(clamp_bounds)
     } else {
@@ -4883,8 +4936,6 @@ fn draw_tooltip_box<Renderer>(
         max_text_width
     };
     let box_width = box_padding + swatch_space + max_text_width + box_padding_right;
-    let lines = rows.len() + usize::from(grouped);
-    let box_height = box_padding * 2.0 + lines as f32 * line_height_px;
 
     // Prefer placing the box just past the anchor (right of the bar tip /
     // cursor); flip it to the left only when its right edge would exceed

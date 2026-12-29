@@ -1904,3 +1904,34 @@ The projected category ties a related group together without changing the values
 ### Followups
 
 None.
+
+## D62 — Float built-in chart readings above host controls
+
+**Date** 2026-12-29 · **Context** dev, hover composition · **Status** decided
+
+### Issue
+
+A dashboard footer can cover a tooltip near the lower edge of a chart. Compact cards need their full plot area and the source link must remain clickable.
+
+### Investigation
+
+In 91c7b23, `src/chart.rs` lines 2810–2840 painted built-in readings with the chart. Custom annotations already used the window overlay at line 2891. The default iced overlay handlers pass pointer events through to underlying widgets.
+
+### Options
+
+| | A — Reserve footer space | **B — Float and exclude** | C — Change paint order alone |
+|---|---|---|---|
+| Layout | Shortens the plot | Preserves plot dimensions | Preserves plot dimensions |
+| Collision | No space for tall readings | Move within the window clear of controls | Can cover the source |
+
+### Decision
+
+**Adopt B.** An opt-in `tooltip_overlay(bottom)` keeps guides on the plot and paints the built-in reading in a draw-only overlay. The measured box stays near its anchor and can move beyond the chart to clear the excluded bottom strip. Custom annotation handlers retain precedence.
+
+### Why
+
+Host controls and chart marks retain their original hit areas. The same formatting and positioning logic serves the inline and floating readings.
+
+### Followups
+
+None.
