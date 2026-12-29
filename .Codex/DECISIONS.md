@@ -1186,3 +1186,35 @@ The caller already knows the filtered population and the intended units. Hyozu o
 ### Followups
 
 None.
+
+## D39 — Record the final scalar tick groups
+
+**Date** 2026-12-28 · **Context** dev at a1b1e64 · **Status** decided
+
+### Issue
+
+A consumer checking numeric label precision needs the actual values and text selected for a given viewport. A label formatter may see several candidate grids before layout settles.
+
+### Investigation
+
+At a1b1e64, src/chart/guide.rs lines 1361–1366 store final label data from the guide. Lines 2034–2053 draw those labels either rotated or as paragraphs. The recorder already captures label placement and plot geometry in src/record/recorder.rs lines 83–120. Reviewers in dashboard-components-20261227/proof/oracle191 favored checking the final labels.
+
+### Options
+
+| | A — Infer from formats | **B — Capture guide labels** | C — Parse glyphs |
+|---|---|---|---|
+| Coverage | Misses responsive steps | **Uses the actual grid after layout** | Includes unrelated text |
+| Data positions | Unknown | **Preserved** | Must reconstruct |
+| Cost | Low | **Only recordings copy strings** | Spatial search |
+
+### Decision
+
+**Use B.** Expose each drawn numeric guide’s orientation and its nonempty label pairs through Recording::numeric_axes. Skip explicit name lists, category, index, time and hidden guides. Keep formatting policy with the caller.
+
+### Why
+
+The guide retains the original data positions and formatted strings before the renderer splits them into glyph runs. Recording can capture both horizontal and rotated labels at one point without invoking a formatter again.
+
+### Followups
+
+None.

@@ -5,7 +5,7 @@ use crate::core::widget::Tree;
 use crate::core::{Element, Event, Layout, Rectangle, Shell, Size, Widget, layout, mouse, renderer, shell, window};
 
 use super::plot::Plots;
-use super::{Hit, Primitive, Recorder, Unrecorded};
+use super::{Hit, NumericAxis, Primitive, Recorder, Unrecorded};
 
 /// What a widget draws at rest, as vector primitives in paint order.
 ///
@@ -90,6 +90,12 @@ impl Recording {
     /// one box regardless of font runs. Axes, titles and legends are excluded.
     pub fn data_label_bounds(&self) -> &[Rectangle] {
         &self.labels
+    }
+
+    /// Labeled scalar guides in draw order, one group per axis.
+    /// Excludes time, index, category and explicitly named axes.
+    pub fn numeric_axes(&self) -> &[NumericAxis] {
+        &self.plots.axes
     }
 
     /// Visible data rectangles in recording coordinates, one per chart panel.

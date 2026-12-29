@@ -1,6 +1,7 @@
 //! Hover targets use the same laid-out rectangles and vertices as the chart.
 use std::collections::HashSet;
 
+use crate::Orientation;
 use crate::chart::hover;
 use crate::chart::plot_area::{self, PlotArea, Series, area, bars, line};
 use crate::core::widget::Tree;
@@ -45,10 +46,31 @@ impl Hit {
     }
 }
 
+/// One scalar guide in a recording, with its final tick labels.
+#[derive(Debug, Clone)]
+pub struct NumericAxis {
+    pub(super) orientation: Orientation,
+    pub(super) labels: Vec<(f64, String)>,
+}
+
+impl NumericAxis {
+    /// The edge this guide occupies on screen.
+    pub fn orientation(&self) -> Orientation {
+        self.orientation
+    }
+
+    /// Data positions and formatted text submitted for drawing, before
+    /// glyph shaping and clipping. Empty labels are omitted.
+    pub fn labels(&self) -> &[(f64, String)] {
+        &self.labels
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Plots {
     pub bounds: Vec<Rectangle>,
     pub hits: Vec<Hit>,
+    pub axes: Vec<NumericAxis>,
 }
 
 impl Plots {

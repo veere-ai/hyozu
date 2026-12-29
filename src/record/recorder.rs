@@ -1,5 +1,6 @@
 use std::any::Any;
 
+use crate::axis::Kind;
 use crate::core::text::Paragraph as _;
 use crate::core::{
     Background, Color, Font, Point, Rectangle, Transformation, Vector, alignment, image, renderer, text,
@@ -9,7 +10,7 @@ use crate::widget::renderer::geometry;
 use crate::widget::renderer::geometry::path::lyon_path;
 
 use super::frame::{Frame, Geometry, Item};
-use super::plot::Plots;
+use super::plot::{NumericAxis, Plots};
 use super::{Affine, Clip, Primitive, Quad, Reason, Unrecorded};
 
 /// A renderer that records what a widget draws as vector primitives.
@@ -96,6 +97,27 @@ impl Recorder {
             {
                 recorder.labels.push(bounds);
             }
+        }
+    }
+
+    /// Record the final layout once per guide, including rotated labels.
+    pub(crate) fn numeric_axis<R: text::Renderer>(renderer: &mut R, axis: &crate::Axis, labels: &[(f64, String)]) {
+        let Some(recorder) = (renderer as &mut dyn Any).downcast_mut::<Self>() else {
+            return;
+        };
+        if !matches!(axis.kind(), Kind::Scalar | Kind::ScalarAnchored) || axis.labels.values.is_some() {
+            return;
+        }
+        let labels: Vec<_> = labels
+            .iter()
+            .filter(|(_, text)| !text.trim().is_empty())
+            .cloned()
+            .collect();
+        if !labels.is_empty() {
+            recorder.plots.axes.push(NumericAxis {
+                orientation: axis.orientation(),
+                labels,
+            });
         }
     }
 

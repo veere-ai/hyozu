@@ -2031,6 +2031,11 @@ where
             });
         }
 
+        if self.axis.has_labels() && label_color.a > 0. {
+            let count = label_data.len().min(tree.children.len()).min(state.labels.len());
+            crate::record::Recorder::numeric_axis(renderer, self.axis, &label_data[..count]);
+        }
+
         // Rotated labels on horizontal axes draw as canvas text, which can
         // turn; shaped paragraphs can't.
         let rotation = match self.axis.orientation() {

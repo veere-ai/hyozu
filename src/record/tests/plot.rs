@@ -2,6 +2,30 @@ use super::{MARKS, Size, marks, record, record_at, runs};
 use crate::legend::Config;
 
 #[test]
+fn numeric_axes_keep_the_drawn_values_and_exclude_category_or_hidden_labels() {
+    use crate::Orientation;
+
+    let data = crate::data(crate::bars([2., 8., 12.5]).horizontal())
+        .y_axis_labels(["Low", "Medium", "High"])
+        .x_axis_bounds(0., 12.5)
+        .x_axis(|axis| axis.labels(|x: f64| format!("{x:.2} kg")));
+    let recording = record(&data);
+    let [axis] = recording.numeric_axes() else {
+        panic!("one numeric guide")
+    };
+    assert_eq!(axis.orientation(), Orientation::Bottom);
+    assert_eq!(axis.labels()[1], (2.5, "2.50 kg".to_owned()));
+    for (_, label) in axis.labels() {
+        assert!(runs(&recording).iter().any(|run| run.text() == label));
+    }
+    assert!(
+        record(&data.x_axis(|axis| axis.show_labels(false)))
+            .numeric_axes()
+            .is_empty()
+    );
+}
+
+#[test]
 fn signed_bars_and_legend_use_the_resized_data_rectangle() {
     let mut change = crate::bar([40., 20., 10., 5., -5., -10.]).with_name("Change");
     for i in 0..6 {
