@@ -1,5 +1,5 @@
 use super::obstacles::Field;
-use super::{Domain, Insets, geo, line, to_pixel};
+use super::{Domain, Insets, geo, line, strip, to_pixel};
 use crate::animation;
 use crate::chart::labels;
 use crate::core::layout::Limits;
@@ -98,17 +98,40 @@ where
         let state = tree.state.downcast_mut::<State>();
         state.resolved_sizes = self.data.resolved_sizes(self.data.marker.size);
 
-        let Some(label) = self.data.data_label() else {
+        if !self.has_labels() {
             tree.children.clear();
             return;
-        };
+        }
         if tree.children.is_empty() {
             tree.children.push(line::State::<Renderer::Paragraph>::tree());
         }
         let labels = tree.children[0]
             .state
             .downcast_mut::<line::State<Renderer::Paragraph>>();
-        labels.shape_labels(&self.data.points, Some(label), renderer, design);
+        labels.shape_labels(&self.data.points, self.data.data_label(), renderer, design);
+        if self.data.summaries().is_empty() {
+            tree.children.truncate(1);
+        } else {
+            if tree.children.len() == 1 {
+                tree.children.push(strip::Summaries::<Renderer::Paragraph>::tree());
+            }
+            tree.children[1]
+                .state
+                .downcast_mut::<strip::Summaries<Renderer::Paragraph>>()
+                .shape(self.data, renderer, design);
+        }
+    }
+
+    pub(super) fn has_labels(&self) -> bool {
+        self.data.data_label().is_some() || !self.data.summaries().is_empty()
+    }
+
+    fn summaries(tree: &Tree) -> Option<&strip::Summaries<Renderer::Paragraph>> {
+        Some(tree.children.get(1)?.state.downcast_ref())
+    }
+
+    fn summaries_mut(tree: &mut Tree) -> Option<&mut strip::Summaries<Renderer::Paragraph>> {
+        Some(tree.children.get_mut(1)?.state.downcast_mut())
     }
 
     fn labels(tree: &Tree) -> Option<&line::State<Renderer::Paragraph>> {
@@ -156,11 +179,21 @@ where
         insets
     }
 
-    pub(super) fn reserve(&self, state: &State, field: &mut Field) {
+    pub(super) fn reserve(&self, tree: &Tree, field: &mut Field) {
+        let state = tree.state.downcast_ref::<State>();
         for (&point, &size) in state.pixel_points.iter().zip(&state.resolved_sizes) {
             if point.x.is_finite() && point.y.is_finite() && size.is_finite() {
                 field.reserve(Rectangle::new(point, Size::ZERO).expand(line::radius(&self.data.marker, size)));
             }
+        }
+        if let Some(summaries) = Self::summaries(tree) {
+            summaries.reserve(field);
+        }
+    }
+
+    pub(super) fn place_summaries(&self, tree: &mut Tree, field: &mut Field) {
+        if let Some(summaries) = Self::summaries_mut(tree) {
+            summaries.place(field);
         }
     }
 
@@ -185,20 +218,24 @@ where
         geo_plane: Option<&geo::Plane>,
     ) {
         self.shape_labels(tree, renderer, None);
-        let state = tree.state.downcast_mut();
-        self.project(state, domain, rect, geo_plane);
+        self.project(tree, domain, rect, geo_plane);
         let mut strips = super::strip::Layout::default();
-        strips.collect(self.data, state, domain, rect);
+        strips.collect(self.data, tree.state.downcast_mut(), domain, rect);
         strips.place();
-        if self.data.data_label().is_some() {
+        if self.has_labels() {
             let bounds = Rectangle::with_size(limits.bounds());
             let mut field = Field::new(rect, bounds, vec![bounds], &[]);
-            self.reserve(tree.state.downcast_ref(), &mut field);
+            self.reserve(tree, &mut field);
             self.place(tree, &mut field);
+            self.place_summaries(tree, &mut field);
         }
     }
 
-    pub(super) fn project(&self, state: &mut State, domain: &Domain, rect: Rectangle, geo_plane: Option<&geo::Plane>) {
+    pub(super) fn project(&self, tree: &mut Tree, domain: &Domain, rect: Rectangle, geo_plane: Option<&geo::Plane>) {
+        if let Some(summaries) = Self::summaries_mut(tree) {
+            summaries.project(domain, rect, self.data.is_horizontal_strip());
+        }
+        let state = tree.state.downcast_mut::<State>();
         state.pixel_points = match self.data.coord_kind {
             CoordKind::Cartesian => self.data.observations().map(|p| to_pixel(domain, rect, p)).collect(),
             CoordKind::Geo => match geo_plane {
@@ -304,7 +341,11 @@ where
         let stroke = marker_config.stroke.map(resolve);
         let mut frame = Frame::new(renderer, layout_bounds.size());
 
-        for (_, center, size) in self.markers(state) {
+        for (index, center, size) in self.markers(state) {
+            let marker_color = self
+                .data
+                .strip_color(self.data.points[index].x as usize)
+                .map_or(marker_color, resolve);
             let half = size / 2.0;
 
             let path = line::build_marker_path(marker_config.shape, center, size);
@@ -354,6 +395,13 @@ where
                         .with_color(marker_color),
                 );
             }
+        }
+
+        if let Some(summaries) = Self::summaries(tree)
+            && (!self.animate || state.tick.progress() >= 1. - f32::EPSILON)
+        {
+            let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
+            summaries.draw(&mut frame, resolve(theme.text_color()), translation, labels);
         }
 
         if let Some(config) = self.data.data_label()

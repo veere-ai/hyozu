@@ -1123,3 +1123,66 @@ The series keeps its original path and visible dot size. Explicit marker styles 
 ### Followups
 
 Revisit the translucent fallback if the renderer supports subtractive masks.
+
+## D37 — Target five automatic numeric intervals
+
+**Date** 2026-12-28 · **Context** dev at 04b62fd · **Status** decided
+
+### Issue
+
+The wide sugar scatter had 13 x labels. Fable used 6 for the same range. A fixed target of five intervals would crowd narrow charts.
+
+### Investigation
+
+At 04b62fd, src/chart/guide.rs lines 70–111 derive space from orientation. Lines 777–903 select ticks after computing domains and accounting for gaps. Fable's standalone cereal dashboard lines 274–279 use an upward step through 1, 2, 2.5, 5 and 10 in each decade. All three reviewers in dashboard-components-20261227/proof/oracle189 favored the adaptive cap.
+
+### Options
+
+| | A — Always target five | **B — Cap by available space** | C — Keep 2–12 |
+|---|---|---|---|
+| Narrow views | Labels can collide | **Budget respects extent** | Budget respects extent |
+| Wide views | Consistent | **Consistent** | Adds ticks as width grows |
+| Scope | Scalar guides | **Scalar guides** | Unchanged |
+
+### Decision
+
+**Use B.** For automatic scalar guides, aim for up to five visible intervals subject to orientation and space. Round up through 1, 2, 2.5, 5 and 10 per decade, allowing an extra decimal for quarter steps. Retry the prior rounding when an upward step would leave fewer than two ticks. Preserve the domain, broken-axis mapping and the explicit intervals from D13.
+
+### Why
+
+One scale retains its spacing across large widths. Narrow views can still reduce density. Named positions, time and logarithmic scales retain their specialized behavior.
+
+### Followups
+
+None.
+
+## D38 — Category colors and summary marks on strip plots
+
+**Date** 2026-12-28 · **Context** dev at 4c76d1e · **Status** decided
+
+### Issue
+
+A single strip series could only paint each group the same color. Median or mean labels required extra marks that could distort selection and the value domain.
+
+### Investigation
+
+At 4c76d1e, src/data/mark/xy.rs lines 123–193 already map each observation to a category index in either orientation. The plot collects projected dots in src/chart/plot_area/strip.rs lines 19–78. The shared obstacle pass in src/chart/plot_area/placement.rs lines 24–180 can reserve summary strokes before choosing a text location.
+
+### Options
+
+| | A — Extra series | **B — Strip options** | C — Compute statistics in Hyozu |
+|---|---|---|---|
+| Selection | Extra target indices | **Keeps source rows** | Keeps source rows |
+| Statistics | Rebuild layers | **Caller chooses statistic and number format** | Duplicates grouping and filtering rules |
+
+### Decision
+
+**Use B.** Accept category-indexed color and summary values after strip configuration. Resolve colors against the theme for both marks and hover. Project summary ticks in the original data domain and place shaped captions in the shared collision pass. Retain the tick if no clear space remains.
+
+### Why
+
+The caller already knows the filtered population and the intended units. Hyozu owns projection, typography, contrast and pointer geometry.
+
+### Followups
+
+None.

@@ -29,6 +29,8 @@ pub enum CoordKind {
 pub(super) struct Strip {
     names: Vec<String>,
     horizontal: bool,
+    colors: Vec<Option<Color>>,
+    summaries: Vec<Option<(f64, String)>>,
 }
 
 /// XY scatter chart specification.
@@ -132,6 +134,8 @@ impl Xy {
         self.strip = Some(Strip {
             names: categories.into_iter().map(Into::into).collect(),
             horizontal: false,
+            colors: Vec::new(),
+            summaries: Vec::new(),
         });
         self.coord_kind = CoordKind::Cartesian;
         self
@@ -140,6 +144,56 @@ impl Xy {
     /// Names in category order for a strip plot.
     pub fn strip_categories(&self) -> Option<&[String]> {
         self.strip.as_ref().map(|strip| strip.names.as_slice())
+    }
+
+    /// Set marker fills by category after [`strip`](Self::strip). A missing
+    /// or `None` entry keeps the marker or series color. Stroke and size
+    /// remain independent of category.
+    pub fn strip_colors(mut self, colors: impl IntoIterator<Item = Option<Color>>) -> Self {
+        if let Some(strip) = &mut self.strip {
+            strip.colors = colors.into_iter().take(strip.names.len()).collect();
+        }
+        self
+    }
+
+    /// The explicit color for a zero-based strip category, if supplied.
+    pub fn strip_color(&self, index: usize) -> Option<Color> {
+        *self.strip.as_ref()?.colors.get(index)?
+    }
+
+    /// Draw one summary tick per category after [`strip`](Self::strip).
+    /// The value is in data units. Supply its formatted label or an empty
+    /// string for a tick alone. Missing and non-finite entries are skipped.
+    ///
+    /// ```
+    /// let rows = hyozu::xy([(0., 1.), (0., 3.), (1., 7.)])
+    ///     .strip(["East", "West"])
+    ///     .strip_summaries([Some((2., "2 kg".into())), None])
+    ///     .horizontal();
+    /// ```
+    pub fn strip_summaries(mut self, summaries: impl IntoIterator<Item = Option<(f64, String)>>) -> Self {
+        if let Some(strip) = &mut self.strip {
+            strip.summaries = summaries
+                .into_iter()
+                .take(strip.names.len())
+                .map(|entry| entry.filter(|(value, _)| value.is_finite()))
+                .collect();
+        }
+        self
+    }
+
+    /// The summary value and formatted caption for a zero-based strip category.
+    pub fn strip_summary(&self, index: usize) -> Option<(f64, &str)> {
+        let (value, caption) = self.summaries().get(index)?.as_ref()?;
+        Some((*value, caption))
+    }
+
+    pub(crate) fn summaries(&self) -> &[Option<(f64, String)>] {
+        self.strip.as_ref().map_or(&[], |strip| &strip.summaries)
+    }
+
+    pub(crate) fn point_color(&self, point: &Datum) -> Option<Color> {
+        self.strip_color(point.x as usize).or(self.marker.color).or(self.color)
     }
 
     /// Lay out a [strip](Self::strip) in rows, first category at the top.

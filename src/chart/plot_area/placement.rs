@@ -28,7 +28,7 @@ where
     ) {
         let labelled_xy = self.series.iter().any(|series| {
             matches!(series, Series::Xy(xy)
-            if xy.data.data_label().is_some() && !xy.data.name().is_some_and(|name| hidden.contains(name)))
+            if xy.has_labels() && !xy.data.name().is_some_and(|name| hidden.contains(name)))
         });
         let geography = self
             .series
@@ -79,7 +79,7 @@ where
                 Series::Xy(xy)
                     if (labelled_xy || geography) && !xy.data.name().is_some_and(|name| hidden.contains(name)) =>
                 {
-                    xy.reserve(child.state.downcast_ref(), &mut field);
+                    xy.reserve(child, &mut field);
                 }
                 Series::Rule(rule) => {
                     rule.reserve(child.state.downcast_ref(), &mut field);
@@ -159,6 +159,9 @@ where
                     }
                     (Series::Rule(rule), Pass::Captions) => {
                         rule.place(child.state.downcast_mut(), &mut field);
+                    }
+                    (Series::Xy(xy), Pass::Captions) if !xy.data.name().is_some_and(|name| hidden.contains(name)) => {
+                        xy.place_summaries(child, &mut field);
                     }
                     (Series::Xy(xy), Pass::Fixed | Pass::Automatic) => {
                         let Some(label) = xy.data.data_label() else {

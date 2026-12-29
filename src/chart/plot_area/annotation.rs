@@ -628,7 +628,7 @@ fn edge(subject: Subject, anchor: Point, toward: Point) -> Point {
 }
 
 /// Shapes `content` into `paragraph`, or clears it.
-fn shape<P: text::Paragraph, R: text::Renderer<Paragraph = P>>(
+pub(super) fn shape<P: text::Paragraph, R: text::Renderer<Paragraph = P>>(
     paragraph: &mut paragraph::Plain<P>,
     content: Option<&str>,
     size: f32,

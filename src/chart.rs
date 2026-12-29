@@ -3857,7 +3857,7 @@ where
                 (
                     crate::data::Datum { x: pt.x, y: pt.y },
                     xy.data.name.as_deref().map(|s| s.to_string()),
-                    xy.data.marker.color.or(xy.data.color),
+                    xy.data.point_color(pt),
                     hover::Highlight::PointMarker {
                         pixel,
                         radius: hover::POINT_RADIUS,
@@ -5149,7 +5149,11 @@ mod tests {
             if horizontal { mark.horizontal() } else { mark }
         };
         let data = crate::Data::from(vec![
-            strip(crate::xy([(0., 2.), (0., f64::NAN), (0., 2.), (0., 8.), (1., 2.)])).into(),
+            strip(crate::xy([(0., 2.), (0., f64::NAN), (0., 2.), (0., 8.), (1., 2.)]))
+                .color(0x234567)
+                .strip_colors([Some(0x4488cc.into()), None])
+                .strip_summaries([Some((2., "2 kg".into())), Some((2., String::new()))])
+                .into(),
             strip(crate::xy([(0., 2.01)]).markers(crate::line::marker::Marker::new().size(12.))).into(),
         ])
         .animate(false);
@@ -5202,6 +5206,10 @@ mod tests {
                 panic!("strip")
             };
             let datum = series.points()[index];
+            if mark == 0 {
+                let expected = if datum.x == 0. { 0x4488cc } else { 0x234567 };
+                assert_eq!(series.point_color(&datum), Some(expected.into()));
+            }
             let raw = plot_area::to_pixel(domain, rect, series.coordinates(datum));
             let center = points(mark)[index];
             assert_eq!(value(center), value(raw));

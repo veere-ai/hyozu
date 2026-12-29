@@ -1094,9 +1094,8 @@ where
                     wf.project(series_tree.state.downcast_mut(), use_domain, plot_rect);
                 }
                 Series::Xy(xy) => {
-                    let state = series_tree.state.downcast_mut();
-                    xy.project(state, use_domain, plot_rect, geo_plane_ref);
-                    strips.collect(xy.data, state, use_domain, plot_rect);
+                    xy.project(series_tree, use_domain, plot_rect, geo_plane_ref);
+                    strips.collect(xy.data, series_tree.state.downcast_mut(), use_domain, plot_rect);
                 }
                 Series::Rule(rule) => {
                     rule.project(series_tree, renderer, use_domain, plot_rect, design);
