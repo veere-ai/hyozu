@@ -7,6 +7,7 @@ use crate::chart::plot_area::{self, AxisSide, PlotArea, Series, area, bars, line
 use crate::core::widget::Tree;
 use crate::core::{Color, Layout, Point, Rectangle, Size, Transformation, font, text};
 use crate::data::Datum;
+use crate::mark::xy::CoordKind;
 use crate::widget::renderer::geometry;
 
 /// A visible chart value, identified by its original zero-based indices.
@@ -129,6 +130,7 @@ pub(super) struct Plots {
     pub axes: Vec<NumericAxis>,
     pub categories: Vec<CategoryAxis>,
     pub strips: Vec<Strip>,
+    pub map_points: Vec<(Point, f32)>,
 }
 
 impl Plots {
@@ -178,6 +180,22 @@ impl Plots {
                 }
             };
             match layer {
+                Series::Xy(xy) if xy.data.coord_kind == CoordKind::Geo && shown(xy.data.name()) => {
+                    let Some(plane) = &panel.geo_plane else { continue };
+                    if plane.geo.is_none() {
+                        continue;
+                    }
+                    let state = child.state.downcast_ref::<xy::State>();
+                    for (_, point, diameter) in xy.markers(state) {
+                        if !plane.bounds.contains(point) {
+                            continue;
+                        }
+                        let center = (point + offset) * transform;
+                        if clip.contains(center) {
+                            self.map_points.push((center, diameter * transform.scale_factor()));
+                        }
+                    }
+                }
                 Series::Xy(xy) if xy.data.strip_categories().is_some() && shown(xy.data.name()) => {
                     let Some(domain) = (match area.axis_side[mark] {
                         AxisSide::Primary => panel.domain,

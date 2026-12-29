@@ -1592,3 +1592,34 @@ Neutral endpoints preserve the ordering of color channels. The point keeps its p
 ### Followups
 
 None.
+
+## D52 — Record the projected centers of geographic markers
+
+**Date** 2026-12-29 · **Context** dev, chart recording · **Status** decided
+
+### Issue
+
+Distinct geographic locations can occupy the same pixel. A caller checking a static layout needs to distinguish this from duplicate source coordinates.
+
+### Investigation
+
+The chart already projects geographic markers through its active map plane, including custom extents and insets. The point picker and drawing code both consume `xy.markers`. Plot hits serve other charts and have existing index semantics.
+
+### Options
+
+| | A — Reproject in each caller | **B — Record the chart's marker geometry** |
+|---|---|---|
+| Coordinates | Requires scope, layout, inset and clip reconstruction | Includes the active projection and recording transform |
+| Existing APIs | Callers duplicate chart state | Adds a read-only accessor and leaves plot hits unchanged |
+
+### Decision
+
+**Adopt B.** Expose each geographic marker's center and diameter in logical recording pixels. Skip hidden series and centers outside the map or recording clip.
+
+### Why
+
+The recording describes the rendered geometry. Each caller can choose a suitable test for crowded marks without access to source rows.
+
+### Followups
+
+None.

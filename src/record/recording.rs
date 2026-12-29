@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use crate::core::time::Instant;
 use crate::core::widget::Tree;
-use crate::core::{Element, Event, Layout, Rectangle, Shell, Size, Widget, layout, mouse, renderer, shell, window};
+use crate::core::{
+    Element, Event, Layout, Point, Rectangle, Shell, Size, Widget, layout, mouse, renderer, shell, window,
+};
 
 use super::plot::Plots;
 use super::{CategoryAxis, Hit, NumericAxis, Primitive, Recorder, Strip, Unrecorded};
@@ -106,6 +108,12 @@ impl Recording {
     /// Strip series in draw order, with each visible marker's original category index.
     pub fn strips(&self) -> &[Strip] {
         &self.plots.strips
+    }
+
+    /// Projected geographic marker centers and diameters in recording pixels,
+    /// in paint order. Excludes hidden series and centers outside the map or clip.
+    pub fn map_points(&self) -> &[(Point, f32)] {
+        &self.plots.map_points
     }
 
     /// Visible data rectangles in recording coordinates, one per chart panel.

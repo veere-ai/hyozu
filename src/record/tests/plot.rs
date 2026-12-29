@@ -216,3 +216,35 @@ fn signed_point_ink_uses_the_label_surface_and_keeps_fixed_overrides() {
     assert_eq!(ink("change 6"), green);
     assert_eq!(ink("change -7"), green);
 }
+
+#[test]
+fn projected_map_centers_follow_marker_geometry_and_exclude_clipped_points() {
+    use crate::geo::{GeoBounds, GeoData, MapScope, ProjectionKind};
+
+    use crate::core::Rectangle;
+
+    let dots = crate::bubble_map([
+        crate::map_point(0., 178., 1.),
+        crate::map_point(4., -178., 7.),
+        crate::map_point(2., 0., 3.),
+    ])
+    .color(MARKS[0])
+    .opacity(1.);
+    let scope = MapScope::Custom(GeoBounds::new(150., -20., 210., 20.));
+    let data = crate::data(dots).geo(GeoData::new(Vec::new()), scope, ProjectionKind::Mercator);
+    for size in [Size::new(360., 220.), Size::new(610., 328.)] {
+        let recording = record_at(&data, size);
+        let points = recording.map_points();
+        assert_eq!(points.len(), 2);
+        // Paths retain their out-of-frame geometry under clipping.
+        let drawn: Vec<_> = marks(&recording)
+            .into_iter()
+            .filter(|(_, bounds)| Rectangle::with_size(size).contains(bounds.center()))
+            .collect();
+        assert_eq!(drawn.len(), 2);
+        for (&(center, diameter), (_, bounds)) in points.iter().zip(drawn) {
+            assert!(center.distance(bounds.center()) < 0.01);
+            assert!((diameter - bounds.width).abs() < 0.01);
+        }
+    }
+}
