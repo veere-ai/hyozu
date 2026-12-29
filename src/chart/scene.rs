@@ -6,6 +6,7 @@ use crate::chart::{hover, plot_area};
 use crate::core::widget::{Tree, tree};
 use crate::data::mark::Mark;
 use crate::design;
+use crate::mark::bar::Direction;
 use crate::palette::{self, Palette};
 
 use crate::core::text;
@@ -44,19 +45,16 @@ pub(super) struct Entries {
     pub entries: Vec<crate::data::mark::LegendEntry>,
     formats: Vec<Option<crate::scale::Format<f64>>>,
     pub role_colors: Vec<bool>,
-    pub bars: Vec<Option<legend::Bar>>,
+    pub bars: Vec<Option<Direction>>,
 }
 
 pub(super) fn legend_entries_for(data: &crate::Data) -> Entries {
     let mut result = Entries::default();
-    for (index, mark) in data.primary.marks().iter().chain(data.secondary.marks()).enumerate() {
+    for mark in data.primary.marks().iter().chain(data.secondary.marks()) {
         let mark_format = mark_value_format(mark).or_else(|| data.value_scale().format.clone());
         for entry in mark.legend_entries() {
             result.bars.push(match mark {
-                Mark::Bars(bars) => Some(legend::Bar {
-                    index,
-                    direction: bars.direction(),
-                }),
+                Mark::Bars(bars) => Some(bars.direction()),
                 _ => None,
             });
             result.role_colors.push(
@@ -1384,7 +1382,6 @@ where
                 design,
                 corners,
                 legend_layout,
-                Some(&tree.children[6]),
                 viewport,
                 &resolved,
                 hidden_series,

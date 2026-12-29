@@ -75,32 +75,14 @@ where
     pub formatted_values: Vec<Option<String>>,
 }
 
-/// The plot child supplying an automatic bar key. Every series in one
-/// bar mark has the same thickness, including the unnamed series.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Bar {
-    pub index: usize,
-    pub direction: Direction,
+/// Bar keys are large enough to distinguish a hatch at normal text sizes.
+/// Their silhouette stays the same in a standalone or shared legend.
+fn bar_side(font_size: f32) -> f32 {
+    (font_size * 1.1).clamp(12., 16.)
 }
 
-impl Bar {
-    fn radius<P: text::Paragraph + 'static>(&self, side: f32, corners: Radius, plot: Option<&Tree>) -> f32 {
-        let bar = plot.and_then(|plot| plot.children.get(self.index)).and_then(|child| {
-            let state = child.state.downcast_ref::<super::plot_area::bars::State<P>>();
-            state.series_rects.iter().find_map(|series| series.first())
-        });
-        // Independent legends have no plot geometry. Use the unscaled
-        // corner there, still capped to retain a square silhouette.
-        let thickness = bar.map_or(side, |rect| match self.direction {
-            Direction::Horizontal => rect.height,
-            Direction::Vertical => rect.width,
-        });
-        key_radius(side, thickness, self.direction.end_radius(corners))
-    }
-}
-
-fn key_radius(side: f32, thickness: f32, radius: f32) -> f32 {
-    (radius.max(0.) * side / thickness.max(f32::EPSILON)).min(side * 0.25)
+fn key_radius(side: f32, end: f32) -> f32 {
+    if end > 0. { side * 0.25 } else { 0. }
 }
 
 /// A Legend displays a key for the chart's data series.
@@ -112,7 +94,7 @@ where
     /// Explicit bar, line and area colors use display roles. A square swatch alone
     /// cannot distinguish a bar from a pie slice or a map marker.
     pub(super) role_colors: Vec<bool>,
-    pub(super) bars: Vec<Option<Bar>>,
+    pub(super) bars: Vec<Option<Direction>>,
     anchor: Anchor,
     orientation: Orientation,
     text: crate::text::Style,
@@ -168,9 +150,18 @@ where
 
     fn key_width(&self, index: usize, font_size: f32) -> f32 {
         if self.bars.get(index).is_some_and(Option::is_some) {
-            font_size * SWATCH_SCALE
+            bar_side(font_size)
         } else {
             swatch_width(&self.entries[index].swatch, font_size)
+        }
+    }
+
+    fn row_height(&self, size: f32) -> f32 {
+        let line = size + PADDING_V * 2.;
+        if self.bars.iter().any(Option::is_some) {
+            line.max(bar_side(size) + 2.)
+        } else {
+            line
         }
     }
 
@@ -379,7 +370,7 @@ where
                 .collect()
         };
 
-        let row_height = font_size + PADDING_V * 2.0;
+        let row_height = self.row_height(font_size);
 
         let (size, box_width) = if self.is_horizontal() {
             // Horizontal wrapping layout
@@ -440,7 +431,7 @@ where
         let mut entry_rects: Vec<Option<Rectangle>> = vec![None; self.entries.len()];
         for (row_idx, row) in state.rows.iter().enumerate() {
             let row_width = state.row_widths.get(row_idx).copied().unwrap_or(0.0);
-            let row_y = row_idx as f32 * row_height + PADDING_V;
+            let row_y = row_idx as f32 * row_height + (row_height - font_size) / 2.;
             let row_start_x = if self.is_horizontal() {
                 (box_width - row_width).max(0.0) * alignment
             } else {
@@ -454,11 +445,16 @@ where
                     let text_width = state.widths.get(entry_idx).copied().unwrap_or(0.0);
                     sw + SWATCH_TEXT_GAP + text_width
                 };
+                let height = if self.bars.get(entry_idx).is_some_and(Option::is_some) {
+                    sw.max(font_size)
+                } else {
+                    font_size
+                };
                 entry_rects[entry_idx] = Some(Rectangle {
                     x: row_start_x + x_offset,
-                    y: row_y,
+                    y: row_y + (font_size - height) / 2.,
                     width,
-                    height: font_size,
+                    height,
                 });
             }
         }
@@ -490,7 +486,6 @@ where
             design,
             design.corners(),
             layout,
-            None,
             viewport,
             palette,
             hidden_series,
@@ -505,7 +500,6 @@ where
         design: &Theme,
         corners: Radius,
         layout: crate::core::Layout,
-        plot: Option<&Tree>,
         viewport: &Rectangle,
         palette: &crate::palette::Resolved,
         hidden_series: &HashSet<String>,
@@ -526,14 +520,13 @@ where
         let legend_default = design.legend_text();
         let font = self.text.resolved_font(legend_default.resolved_font(design.font()));
         let font_size = self.text.resolved_size(legend_default.resolved_size(DEFAULT_FONT_SIZE));
-        let square_size = font_size * SWATCH_SCALE;
         let text_color = design.text_color().resolve(background, text_pair, &seed, None);
-        let row_height = font_size + PADDING_V * 2.0;
+        let row_height = self.row_height(font_size);
         let alignment = self.alignment();
 
         for (row_idx, row) in state.rows.iter().enumerate() {
             let row_width = state.row_widths.get(row_idx).copied().unwrap_or(0.0);
-            let row_y = bounds.y + row_idx as f32 * row_height + PADDING_V;
+            let row_y = bounds.y + row_idx as f32 * row_height + (row_height - font_size) / 2.;
 
             let row_start_x = if self.is_horizontal() {
                 bounds.x + (bounds.width - row_width).max(0.0) * alignment
@@ -573,7 +566,7 @@ where
                     .get(entry_idx)
                     .copied()
                     .flatten()
-                    .map_or(2., |bar| bar.radius::<Renderer::Paragraph>(sw, corners, plot));
+                    .map_or(2., |direction| key_radius(sw, direction.end_radius(corners)));
 
                 match &entry.swatch {
                     LegendSwatch::Square => {
@@ -581,9 +574,9 @@ where
                             crate::core::renderer::Quad {
                                 bounds: crate::core::Rectangle {
                                     x,
-                                    y: row_y + (font_size - square_size) / 2.0,
-                                    width: square_size,
-                                    height: square_size,
+                                    y: row_y + (font_size - sw) / 2.0,
+                                    width: sw,
+                                    height: sw,
                                 },
                                 border: crate::core::Border {
                                     radius: radius.into(),
@@ -798,11 +791,13 @@ fn draw_symbol<Renderer: geometry::Renderer>(
 }
 
 #[test]
-fn automatic_bar_keys_follow_thickness_but_keep_a_square_silhouette() {
-    assert_eq!(key_radius(10., 20., 0.), 0.);
-    assert_eq!(key_radius(10., 20., 4.), 2.);
-    assert_eq!(key_radius(10., 40., 4.), 1.);
-    assert_eq!(key_radius(10., 6., 4.), 2.5);
+fn automatic_bar_keys_keep_visible_corners_at_small_sizes() {
+    assert_eq!(bar_side(10.), 12.);
+    assert_eq!(bar_side(13.), 13. * 1.1);
+    assert_eq!(bar_side(24.), 16.);
+    assert_eq!(key_radius(12., 0.), 0.);
+    assert_eq!(key_radius(12., 1.), 3.);
+    assert_eq!(key_radius(16., 20.), 4.);
     let key = |size, hatch| {
         let series = crate::bar([12., 8.])
             .with_name("Plan")

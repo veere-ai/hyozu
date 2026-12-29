@@ -114,7 +114,6 @@ where
                 design,
                 style.corners,
                 layout,
-                None,
                 &clip,
                 &palette,
                 &Default::default(),

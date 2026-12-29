@@ -160,12 +160,12 @@ impl Data {
                 },
                 LegendSwatch::Pattern(pattern) => {
                     let ink = pattern::Ink::resolve(&pattern, color, background, text, &seed);
-                    let scale = if bars[index].is_some() {
-                        super::SWATCH_SCALE
+                    let side = if bars[index].is_some() {
+                        super::bar_side(size)
                     } else {
-                        super::PATTERN_SWATCH_SCALE
+                        size * super::PATTERN_SWATCH_SCALE
                     };
-                    let swatch = super::hatch(&pattern, size * scale)
+                    let swatch = super::hatch(&pattern, side)
                         .foreground(ink.foreground)
                         .background(ink.background);
                     Sample::Pattern(swatch)

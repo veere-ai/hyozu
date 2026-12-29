@@ -1747,3 +1747,35 @@ The same series can share a legend across differently sized charts. The hatch, c
 ### Followups
 
 None.
+
+## D57 — Keep rounded bar keys legible at normal sizes
+
+**Date** 2026-12-29 · **Context** dev, legend sizing · **Status** decided
+
+### Issue
+
+With 10px legend text, the software renderer drew an 8.5px bar key. Rounded bars could have square-looking keys.
+
+### Investigation
+
+At 73546d9, `src/chart/legend.rs` lines 87–103 scaled the corner by plotted thickness. A 40px bar with a 4px corner gave its 8.5px key a radius smaller than one pixel. A shared legend applied a different radius as it had no plot layout.
+
+### Options
+
+| | **A — Scale with text and clamp** | B — Scale with plot thickness | C — Fixed size |
+|---|---|---|---|
+| Default size | 12px | 8.5px | 14px |
+| Rounded corner | Quarter of the side | Can fall below one pixel | Always the same |
+| Shared legends | Consistent | May differ from chart | Consistent |
+
+### Decision
+
+**Adopt A**, superseding D56's radius calculation. Use 1.1 times the font size clamped to 12–16px for automatic bar keys. Square bars keep sharp corners. Give rounded bars a quarter-side corner radius. Measure, hit-test and clip hatches to the same key.
+
+### Why
+
+Hatching and rounded edges stay recognizable at ordinary sizes. One chart and a shared panel can render identical keys without inspecting a plot layout. Other marks and explicit legend entries retain their own dimensions.
+
+### Followups
+
+None.
