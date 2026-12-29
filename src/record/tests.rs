@@ -491,6 +491,57 @@ fn a_recorded_chart_keeps_its_axis_labels_as_text() {
 }
 
 #[test]
+fn callout_leader_contrasts_with_the_plot_while_the_title_keeps_its_color() {
+    let fill = Color::from_rgb8(28, 87, 202);
+    let gray = Color::from_rgb8(136, 136, 136);
+    for (theme, ink) in [
+        (Theme::Light, Color::WHITE),
+        (Theme::Dark, Color::WHITE),
+        (Theme::Light, gray),
+    ] {
+        let note = crate::annotation::entry(0, 0, 1)
+            .offset(108., -20.)
+            .background(fill)
+            .color(ink)
+            .title("Dispatch +15,310");
+        let data = crate::data(vec![crate::line([1., 2., 3.]).into(), note.into()]).animate(false);
+        let chart = crate::chart::<(), Theme, Recorder>(&data)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .boxed();
+        let recording = Recording::new(chart, &theme, Size::new(640., 300.));
+        let title = runs(&recording)
+            .into_iter()
+            .find(|run| run.text() == "Dispatch +15,310")
+            .expect("title");
+        assert_eq!(title.color(), ink);
+        let leader = recording
+            .primitives()
+            .iter()
+            .find_map(|primitive| {
+                let Primitive::Path(path) = primitive else { return None };
+                let Paint::Stroke(stroke) = path.paint() else {
+                    return None;
+                };
+                let Style::Solid(color) = stroke.style() else {
+                    return None;
+                };
+                let bounds = path.bounds();
+                ((bounds.width - 108.).abs() < 0.01 && (bounds.height - 20.).abs() < 0.01).then_some(*color)
+            })
+            .expect("connector to the badge");
+        let plot = crate::design::Design::background_color(&theme);
+        assert!(
+            leader.relative_contrast(plot) >= 3.,
+            "{leader:?} disappears on {plot:?}"
+        );
+        if ink.relative_contrast(plot) >= 3. {
+            assert_eq!(leader, ink);
+        }
+    }
+}
+
+#[test]
 fn annotation_icon_and_title_fit_the_same_plate_at_the_plot_edge() {
     for (size, stroke) in [(12., None), (15., Some(2.))] {
         let symbol = vec![

@@ -367,7 +367,8 @@ impl Annotation {
     }
 
     /// Sets the color of the subject, connector, icon and title. Defaults to the
-    /// design's text color.
+    /// design's text color. With a filled note, the subject and connector adapt
+    /// if this ink has less than 3:1 contrast against the plot.
     pub fn color(mut self, color: impl Into<Color>) -> Self {
         self.color = Some(color.into());
         self

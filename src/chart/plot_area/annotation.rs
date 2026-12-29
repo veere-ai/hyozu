@@ -12,6 +12,7 @@
 //! have mostly drawn, and on a data change they glide from their previous
 //! anchor to the new one (see [`Motion`]).
 use super::{Domain, Series, to_pixel};
+use crate::chart::labels;
 use crate::core::text::{self, paragraph};
 use crate::core::widget::{Tree, tree};
 use crate::core::{Point, Rectangle, Size, Vector};
@@ -386,13 +387,24 @@ where
         let background = theme.background_color();
         let text_pair = theme.text_pair();
         let seed = theme.seed();
-        let text_color = theme
-            .text_color()
-            .resolve(background, text_pair, &seed, None)
-            .scale_alpha(motion.alpha);
-        let color = self.data.color.map_or(text_color, |c| {
-            c.resolve(background, text_pair, &seed, None).scale_alpha(motion.alpha)
-        });
+        let text_color = theme.text_color().resolve(background, text_pair, &seed, None);
+        let color = self
+            .data
+            .color
+            .map_or(text_color, |c| c.resolve(background, text_pair, &seed, None));
+        // The title sits on the note, but its inherited stroke sits on the plot.
+        // Resolve contrast before the entrance fade so the color stays stable.
+        let stroke = if self.data.note.background.is_some()
+            && color.a > 0.
+            && labels::over(color, background).relative_contrast(background) < 3.
+        {
+            labels::point_ink(color, background, None, text_pair)
+        } else {
+            color
+        };
+        let stroke = stroke.scale_alpha(motion.alpha);
+        let color = color.scale_alpha(motion.alpha);
+        let text_color = text_color.scale_alpha(motion.alpha);
 
         let bounds = layout.bounds();
         let translation = Vector::new(bounds.x, bounds.y) + motion.offset;
@@ -401,7 +413,7 @@ where
         // while the annotation glides.
         if let Some(clip) = (placement.content + Vector::new(bounds.x, bounds.y)).intersection(viewport) {
             let mut frame = Frame::new(renderer, bounds.size());
-            draw_subject(&mut frame, &placement, color);
+            draw_subject(&mut frame, &placement, stroke);
             let geometry = frame.into_geometry();
             renderer.with_layer(clip, |renderer| {
                 renderer.with_translation(translation, |renderer| renderer.draw_geometry(geometry));
@@ -414,7 +426,7 @@ where
         };
         let mut frame = Frame::new(renderer, bounds.size());
         if let Some(route) = placement.route {
-            draw_route(&mut frame, route, self.data.end, color);
+            draw_route(&mut frame, route, self.data.end, stroke);
         }
         if let Some(fill) = self.data.note.background {
             let fill = fill

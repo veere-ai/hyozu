@@ -1811,3 +1811,34 @@ The guide follows the same data across different display widths, without borrowi
 ### Followups
 
 None.
+
+## D59 — Resolve callout leaders against the plot
+
+**Date** 2026-12-29 · **Context** dev, annotation contrast · **Status** decided
+
+### Issue
+
+A white title on a blue badge had a white leader on a white chart. Only the dark appearance showed the connection to its observation.
+
+### Investigation
+
+In 409228b, `src/chart/plot_area/annotation.rs` lines 393–449 reused the title ink for the subject and connector. Recording a 108 × 20 px leader confirmed white on white. There is no separate connector or subject ink setting.
+
+### Options
+
+| | **A — Plot contrast fallback** | B — Independent ink fields | C — Inherit badge border |
+|---|---|---|---|
+| Authoring | Existing palette | Additional fields to discover | Existing palette |
+| Visibility | Adapts to each plot | Requires a default | Translucent edge can disappear |
+
+### Decision
+
+**Adopt A.** Only for a filled note, adapt visible inherited subject and connector ink below 3:1 contrast using the point label resolver. Keep the original title, icon, border and background. Apply entrance animation after resolving contrast.
+
+### Why
+
+The subject and leader cross the plot. The label has its own surface. A readable stroke keeps its chosen color in either appearance.
+
+### Followups
+
+None.
