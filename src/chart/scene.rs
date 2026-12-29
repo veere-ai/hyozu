@@ -2,6 +2,7 @@ use crate::chart::guide::{self, Guide};
 use crate::chart::legend::{self, Legend};
 use crate::chart::plot_area::PlotArea;
 use crate::chart::title::{self, Title};
+use crate::chart::{hover, plot_area};
 use crate::core::widget::{Tree, tree};
 use crate::data::mark::Mark;
 use crate::design;
@@ -153,10 +154,10 @@ where
     tooltip: Option<&'a crate::data::tooltip::Tooltip>,
     /// Per-mark value-format closure: mark override → data scale; `None`
     /// at index `i` means walk to [`crate::scale::default_f64_format`].
-    /// Indexed by primary-area mark index. The pie tooltip overlay
+    /// Primary marks followed by secondary marks. The pie tooltip overlay
     /// reads this when [`Tooltip::format_is_default`] is true so the
     /// hover string stays consistent with the legend column.
-    primary_mark_value_format: Vec<Option<crate::scale::Format<f64>>>,
+    mark_value_format: Vec<Option<crate::scale::Format<f64>>>,
     /// Per-axis transform and direction of the primary plane: x from
     /// `Data::x_scale` and the bottom axis's order, y from `Data::y_scale`
     /// and the left axis's order. The matching guides carry the same
@@ -200,6 +201,65 @@ where
             }
         }
         None
+    }
+
+    /// Only a shared category has a heading. Point, strip and waterfall
+    /// tooltips carry their own context, as do explicit templates.
+    pub(super) fn tooltip_labels(&self, tooltip: &crate::Tooltip, entries: &[hover::Row]) -> Option<hover::Labels> {
+        use plot_area::{AxisSide, Series};
+        if !tooltip.format_is_default()
+            || !entries.iter().all(|row| {
+                matches!(
+                    self.plot_area.series.get(row.tooltip.mark_index),
+                    Some(Series::Line(_) | Series::Area(_) | Series::Bars(_))
+                )
+            })
+        {
+            return None;
+        }
+        let x = entries.first()?.tooltip.x;
+        let horizontal = self.plot_area.horizontal_values();
+        let categories = if horizontal { &self.left_axis } else { &self.bottom_axis };
+        // Guide formatting takes precedence over the underlying category strings.
+        let heading = categories
+            .as_ref()
+            .and_then(|guide| guide.axis().labels.format.as_ref())
+            .map(|format| format(x))
+            .or_else(|| self.category_name(x))
+            .filter(|name| !name.trim().is_empty());
+        let rows = entries
+            .iter()
+            .map(|row| {
+                let entry = &row.tooltip;
+                let secondary = self.plot_area.axis_side.get(entry.mark_index) == Some(&AxisSide::Secondary);
+                let value_axis = match (horizontal, secondary) {
+                    (false, false) => &self.left_axis,
+                    (false, true) => &self.right_axis,
+                    (true, false) => &self.bottom_axis,
+                    (true, true) => &self.top_axis,
+                };
+                let value = tooltip
+                    .values
+                    .as_ref()
+                    .and_then(|format| format(entry))
+                    .or_else(|| {
+                        value_axis
+                            .as_ref()?
+                            .axis()
+                            .labels
+                            .format
+                            .as_ref()
+                            .map(|format| format(entry.y))
+                    })
+                    .or_else(|| self.mark_value_format(entry.mark_index).map(|format| format(&entry.y)));
+                match (value, &entry.series_name) {
+                    (Some(value), Some(name)) => format!("{name}: {value}"),
+                    (Some(value), None) => value,
+                    (None, _) => row.format(tooltip),
+                }
+            })
+            .collect();
+        Some(hover::Labels { heading, rows })
     }
 
     /// Returns tree state for Scene's 7 children (like Content::state)
@@ -489,10 +549,9 @@ where
             scale_legends: Vec::new(),
             selection: &data.selection,
             tooltip: data.tooltip.as_ref(),
-            primary_mark_value_format: data
-                .primary
-                .marks()
+            mark_value_format: primary_marks
                 .iter()
+                .chain(secondary_marks)
                 .map(|mark| mark_value_format(mark).or_else(|| data.value_scale().format.clone()))
                 .collect(),
             mappings,
@@ -542,12 +601,12 @@ where
         (axis(&self.bottom_axis, 4), axis(&self.left_axis, 5))
     }
 
-    /// Returns the resolved value-format closure for the given primary
+    /// Returns the resolved value-format closure for the given
     /// mark index — `mark.value_scale.format` if set, else
     /// `Data::value_scale.format`. Returns `None` when neither is set
     /// (callers fall back to [`crate::scale::default_f64_format`]).
-    pub(crate) fn primary_mark_value_format(&self, mark_idx: usize) -> Option<&crate::scale::Format<f64>> {
-        self.primary_mark_value_format.get(mark_idx).and_then(|f| f.as_ref())
+    pub(crate) fn mark_value_format(&self, mark_idx: usize) -> Option<&crate::scale::Format<f64>> {
+        self.mark_value_format.get(mark_idx).and_then(|f| f.as_ref())
     }
 
     /// Returns the plot area offset within the scene (stored during layout).

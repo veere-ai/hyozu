@@ -17,6 +17,8 @@ pub struct TooltipEntry {
     pub color: crate::core::Color,
 }
 
+type Values = Arc<dyn Fn(&TooltipEntry) -> Option<String> + Send + Sync>;
+
 /// Tooltip configuration for a chart.
 ///
 /// Controls how hover tooltips are displayed, including the format
@@ -52,6 +54,8 @@ pub struct Tooltip {
     /// default; an explicit user override (`Tooltip::format`) clears
     /// this flag and the user's closure wins.
     pub(crate) format_is_default: bool,
+    /// A series-specific numeric display, beneath a custom row template.
+    pub(crate) values: Option<Values>,
     /// Whether to show a colored swatch circle before each entry.
     pub(crate) swatch: bool,
     /// Whether to render each entry's text in the series color.
@@ -97,6 +101,7 @@ impl Default for Tooltip {
         Self {
             format: Arc::new(default_format),
             format_is_default: true,
+            values: None,
             swatch: true,
             colored_text: false,
             tracking_line: true,
@@ -107,6 +112,14 @@ impl Default for Tooltip {
 }
 
 impl Tooltip {
+    /// Format line, area and bar values while keeping the category and series names.
+    /// Return None for entries that should use the chart's axis format.
+    /// A full row template supplied by [Self::format] always takes precedence.
+    pub fn format_values(mut self, f: impl Fn(&TooltipEntry) -> Option<String> + Send + Sync + 'static) -> Self {
+        self.values = Some(Arc::new(f));
+        self
+    }
+
     /// Set a custom format function for tooltip text.
     pub fn format(mut self, f: impl Fn(&TooltipEntry) -> String + Send + Sync + 'static) -> Self {
         self.format = Arc::new(f);

@@ -1498,3 +1498,35 @@ The projected paths already carry axis direction and missing values. The same pr
 ### Followups
 
 None.
+
+## D49 — Keep categories and units in Cartesian tooltips
+
+**Date** 2026-12-29 · **Context** dev at b57cccf · **Status** decided
+
+### Issue
+
+The axis can scroll out of view or sit behind a disclosure. A reader following several traces needs one period and the unit of each reading.
+
+### Investigation
+
+The built-in box at `src/chart.rs` consumed each row separately. The scene already tracks the category labels, value axes and series visibility. A custom template owns its entire row.
+
+### Options
+
+| | **A — Shared defaults** | B — Opt in per chart | C — Provide custom overlays |
+|---|---|---|---|
+| Coverage | Every built-in line, area and bar tooltip | Configured charts | Selected applications |
+| Number display | Series overrides fall back to their axis | Repeated settings | Each author resolves the scale |
+| Existing templates | Preserved | Preserved | Must supply the entire display |
+
+### Decision
+
+**Adopt A.** Show the category once and the visible series in legend colors. Resolve each number through an optional series formatter, then the matching value axis and chart scale. Keep row templates and custom overlays authoritative.
+
+### Why
+
+A single display rule covers mouse and keyboard inspection without changing the data, the selection or the axis labels.
+
+### Followups
+
+None.

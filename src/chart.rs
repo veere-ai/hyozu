@@ -3558,6 +3558,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
                     design,
                     tooltip_config,
                     &[entry],
+                    None,
                     anchor,
                     chart_bounds.x + chart_bounds.width,
                     chart_bounds,
@@ -3633,6 +3634,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
                     design,
                     &config,
                     &[entry],
+                    None,
                     anchor,
                     chart_bounds.x + chart_bounds.width,
                     chart_bounds,
@@ -4173,6 +4175,7 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
                 design,
                 tooltip_config,
                 &entries,
+                scene.tooltip_labels(tooltip_config, &entries),
                 Point::new(anchor_x, anchor_y),
                 right_limit_x,
                 chart_bounds,
@@ -4276,7 +4279,7 @@ fn draw_pie_tooltip_overlay<Message, Renderer>(
     // freedom and stays untouched.
     let chain_tooltip;
     let effective_tooltip: &crate::data::tooltip::Tooltip = if tooltip_config.format_is_default() {
-        let mark_format = scene.primary_mark_value_format(mark_idx).cloned();
+        let mark_format = scene.mark_value_format(mark_idx).cloned();
         chain_tooltip = tooltip_config.clone().format(move |entry: &TooltipEntry| {
             let formatted = match &mark_format {
                 Some(f) => f(&entry.y),
@@ -4334,6 +4337,7 @@ fn draw_pie_tooltip_overlay<Message, Renderer>(
                 design,
                 &effective_tooltip,
                 &entries,
+                None,
                 cursor_pos,
                 right_limit_x,
                 chart_bounds,
@@ -4430,7 +4434,7 @@ fn draw_geo_tooltip_overlay<Message, Renderer>(
     // with the legend.
     let chain_tooltip;
     let effective_tooltip: &crate::data::tooltip::Tooltip = if tooltip_config.format_is_default() {
-        let mark_format = scene.primary_mark_value_format(mark_idx).cloned();
+        let mark_format = scene.mark_value_format(mark_idx).cloned();
         let series_name = xy.data.name.clone();
         let label = point_label.clone();
         let value = point_value.unwrap_or(point.y);
@@ -4529,6 +4533,7 @@ fn draw_geo_tooltip_overlay<Message, Renderer>(
                 design,
                 effective_tooltip,
                 &entries,
+                None,
                 box_anchor,
                 right_limit_x,
                 chart_bounds,
@@ -4674,7 +4679,7 @@ fn draw_choropleth_tooltip_overlay<Message, Renderer>(
             .legend_config()
             .and_then(|l| l.value_format_ref().cloned())
             .or_else(|| c.data.color_scale_format())
-            .or_else(|| scene.primary_mark_value_format(mark_idx).cloned());
+            .or_else(|| scene.mark_value_format(mark_idx).cloned());
         let detail = hit.and_then(|entry| entry.inspection()).map(str::to_owned);
         chain_tooltip = tooltip_config.clone().format(move |entry: &TooltipEntry| {
             let name = entry.series_name.clone().unwrap_or_default();
@@ -4731,6 +4736,7 @@ fn draw_choropleth_tooltip_overlay<Message, Renderer>(
                 design,
                 effective_tooltip,
                 &entries,
+                None,
                 cursor_pos,
                 right_limit_x,
                 chart_bounds,
@@ -4758,6 +4764,7 @@ fn draw_tooltip_box<Renderer>(
     design: &dyn design::Design,
     tooltip_config: &crate::data::tooltip::Tooltip,
     entries: &[hover::Row],
+    labels: Option<hover::Labels>,
     anchor: Point,
     right_limit_x: f32,
     clamp_bounds: Rectangle,
@@ -4783,11 +4790,15 @@ fn draw_tooltip_box<Renderer>(
     let box_padding_right: f32 = box_padding + 4.0;
     let box_gap: f32 = 8.0;
 
-    let formatted: Vec<String> = entries.iter().map(|row| row.format(tooltip_config)).collect();
+    let hover::Labels { heading, rows } = labels.unwrap_or_else(|| hover::Labels {
+        heading: None,
+        rows: entries.iter().map(|row| row.format(tooltip_config)).collect(),
+    });
 
     let char_width = font_size * 0.58;
-    let max_text_width: f32 = formatted
+    let max_text_width: f32 = rows
         .iter()
+        .chain(&heading)
         .map(|s| s.len() as f32 * char_width)
         .fold(0.0f32, f32::max);
 
@@ -4796,8 +4807,20 @@ fn draw_tooltip_box<Renderer>(
     } else {
         0.0
     };
+    let grouped = heading.is_some();
+    let clamp_bounds = if grouped {
+        clamp_bounds.intersection(viewport).unwrap_or(clamp_bounds)
+    } else {
+        clamp_bounds
+    };
+    let max_text_width = if grouped {
+        max_text_width.min((clamp_bounds.width - 4. - box_padding - swatch_space - box_padding_right).max(0.))
+    } else {
+        max_text_width
+    };
     let box_width = box_padding + swatch_space + max_text_width + box_padding_right;
-    let box_height = box_padding * 2.0 + entries.len() as f32 * line_height_px;
+    let lines = rows.len() + usize::from(grouped);
+    let box_height = box_padding * 2.0 + lines as f32 * line_height_px;
 
     // Prefer placing the box just past the anchor (right of the bar tip /
     // cursor); flip it to the left only when its right edge would exceed
@@ -4844,13 +4867,16 @@ fn draw_tooltip_box<Renderer>(
         tooltip_bg,
     );
 
-    // Draw each entry line
-    for (i, (re, text)) in entries.iter().zip(formatted.iter()).enumerate() {
+    let heading = heading.into_iter().map(|title| (None, title));
+    let values = entries.iter().zip(rows).map(|(row, text)| (Some(row.color), text));
+    for (i, (color, text)) in heading.chain(values).enumerate() {
         let row_y = box_y + box_padding + i as f32 * line_height_px;
         let mut text_x = box_x + box_padding;
 
         // Colored swatch circle (if enabled)
-        if tooltip_config.swatch {
+        if tooltip_config.swatch
+            && let Some(color) = color
+        {
             let swatch_y = row_y + (line_height_px - swatch_size) / 2.0;
             renderer.fill_quad(
                 crate::core::renderer::Quad {
@@ -4866,22 +4892,25 @@ fn draw_tooltip_box<Renderer>(
                     },
                     ..Default::default()
                 },
-                re.color,
+                color,
             );
             text_x += swatch_size + swatch_gap;
         }
 
         // Text label — optionally colored to match series
-        let label_color = if tooltip_config.colored_text {
-            re.color
-        } else {
-            text_color
-        };
+        let label_color = color.filter(|_| tooltip_config.colored_text).unwrap_or(text_color);
 
         renderer.fill_text(
             crate::core::text::Text {
-                content: text.clone(),
-                bounds: Size::new(max_text_width + 10.0, line_height_px),
+                content: text,
+                bounds: Size::new(
+                    if color.is_none() {
+                        max_text_width + swatch_space
+                    } else {
+                        max_text_width + 10.0
+                    },
+                    line_height_px,
+                ),
                 size: font_size.into(),
                 font,
                 align_x: crate::core::alignment::Horizontal::Left.into(),
@@ -4889,12 +4918,16 @@ fn draw_tooltip_box<Renderer>(
                 line_height: crate::core::text::LineHeight::default(),
                 shaping: crate::core::text::Shaping::Basic,
                 wrapping: crate::core::text::Wrapping::None,
-                ellipsis: crate::core::text::Ellipsis::default(),
+                ellipsis: if grouped {
+                    crate::core::text::Ellipsis::End
+                } else {
+                    crate::core::text::Ellipsis::None
+                },
                 hint_factor: renderer.hint_factor(),
                 font_features: Vec::new(),
                 font_variations: Vec::new(),
                 letter_spacing: Default::default(),
-                weight: None,
+                weight: color.is_none().then_some(crate::core::font::Weight::Semibold),
             },
             Point::new(text_x, row_y + (line_height_px - font_size) / 2.0),
             label_color,
@@ -5524,6 +5557,46 @@ mod tests {
                 series: 2,
                 index: 5
             })));
+    }
+
+    #[test]
+    fn cartesian_guide_labels_keep_one_category_and_each_series_display() {
+        use crate::Tooltip;
+        let data = crate::data(crate::line([17_000_000.]).with_name("Forecast"))
+            .secondary(vec![crate::line([0.185]).with_name("Share").into()])
+            .x_axis_labels(["11"])
+            .x_axis(|axis| axis.labels(|_: f64| String::from("Nov")))
+            .y_axis(|axis| axis.labels(|value: f64| format!("€{:.1}M", value / 1e6)))
+            .right_axis(|axis| axis.labels(|value: f64| format!("{:.1}%", value * 100.)));
+        let scene = Scene::<(), Renderer>::new(&data);
+        let row = |mark_index, name: &str, y| hover::Row {
+            tooltip: TooltipEntry {
+                x: 0.,
+                y,
+                series_name: Some(name.to_owned()),
+                series_index: 0,
+                mark_index,
+                color: crate::core::Color::BLACK,
+            },
+            anchor: Point::ORIGIN,
+            color: crate::core::Color::BLACK,
+            highlight: hover::Highlight::None,
+        };
+        let entries = [row(0, "Forecast", 17_000_000.), row(1, "Share", 0.185)];
+        let tip = Tooltip::default();
+        let shown = scene.tooltip_labels(&tip, &entries).unwrap();
+        assert_eq!(shown.heading.as_deref(), Some("Nov"));
+        assert_eq!(shown.rows, ["Forecast: €17.0M", "Share: 18.5%"]);
+        let values = tip.format_values(|entry| (entry.mark_index == 0).then(|| format!("€{}", entry.y)));
+        let shown = scene.tooltip_labels(&values, &entries).unwrap();
+        assert_eq!(shown.rows, ["Forecast: €17000000", "Share: 18.5%"]);
+        let shown = scene.tooltip_labels(&values, &entries[1..]).unwrap();
+        assert_eq!(shown.rows, ["Share: 18.5%"]);
+        let custom = values.format(|_| String::from("From template"));
+        assert!(scene.tooltip_labels(&custom, &entries).is_none());
+        assert_eq!(entries[0].format(&custom), "From template");
+        let off = data.show_tooltip(false);
+        assert!(!Scene::<(), Renderer>::new(&off).has_tooltip());
     }
 
     #[test]

@@ -109,6 +109,12 @@ pub(crate) struct Row {
     pub highlight: Highlight,
 }
 
+/// A single heading and the visible series in the same order as the swatches.
+pub(super) struct Labels {
+    pub heading: Option<String>,
+    pub rows: Vec<String>,
+}
+
 impl Row {
     pub(super) fn format(&self, tooltip: &crate::Tooltip) -> String {
         let value = (tooltip.format)(&self.tooltip);
