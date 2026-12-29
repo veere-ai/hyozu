@@ -1,6 +1,35 @@
 /// Radius of the Cartesian hover marker in plot-local pixels.
 pub(crate) const POINT_RADIUS: f32 = 4.;
 
+/// Follow a connected run up to the midpoint between adjacent samples.
+/// Missing observations split the run even when a stroke bridges the gap.
+/// An isolated observation still owns the width of its hover marker.
+pub(super) fn nearest_x(points: &[crate::core::Point], cursor: f32, bounds: crate::core::Rectangle) -> Option<f32> {
+    let mut previous = None;
+    let mut nearest = None;
+    let mut distance = f32::INFINITY;
+    for point in points {
+        let x = point.x;
+        if !x.is_finite() || !point.y.is_finite() || x < bounds.x || x > bounds.x + bounds.width {
+            previous = None;
+            continue;
+        }
+        let start = previous.replace(x).unwrap_or(x);
+        let left = x.min(start);
+        let right = x.max(start);
+        if cursor < left - POINT_RADIUS || cursor > right + POINT_RADIUS {
+            continue;
+        }
+        let anchor = if cursor <= left.midpoint(right) { left } else { right };
+        let delta = (anchor - cursor).abs();
+        if delta < distance || (delta == distance && Some(anchor) < nearest) {
+            distance = delta;
+            nearest = Some(anchor);
+        }
+    }
+    nearest
+}
+
 /// Visual highlight drawn at a hovered data point.
 ///
 /// Each mark type produces a default variant when building tooltip

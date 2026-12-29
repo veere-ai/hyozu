@@ -1779,3 +1779,35 @@ Hatching and rounded edges stay recognizable at ordinary sizes. One chart and a 
 ### Followups
 
 None.
+
+## D58 — Track the nearest sample inside each continuous run
+
+**Date** 2026-12-29 · **Context** dev, shared Cartesian guides · **Status** decided
+
+### Issue
+
+Moving across a weekly line chart made the shared guide vanish between weeks on a wide plot. The same values stayed reachable on a narrower plot.
+
+### Investigation
+
+At 5bd0772, `src/chart.rs` lines 735–742 rejected a sample beyond 30 logical pixels, leaving an unresponsive interval whenever neighboring samples were more than 60 pixels apart. A software-rendered line and area plot reproduced the miss at x=1.4 between samples 1 and 2. The chart already retains projected samples and explicit gaps in its layout state.
+
+### Options
+
+| | A — Fixed radius | B — Nearest sample anywhere | **C — Nearest within coverage** |
+|---|---|---|---|
+| Wide intervals | Dead zones | Covered | Covered |
+| Gaps and padded domains | Can select nearby values | Bridges every gap | Stops at endpoints except for marker width |
+| Cost | Scan samples | Scan samples | Scan samples with one previous x |
+
+### Decision
+
+**Adopt C.** Partition each finite run of visible line and area samples at the midpoints of their projected x coordinates. Ties favor the left sample. A missing observation breaks the run. Keep direct marker hits at endpoints and isolated samples. Preserve category bands and independent point picking.
+
+### Why
+
+The guide follows the same data across different display widths, without borrowing values from a different x coordinate or extending a series across empty space.
+
+### Followups
+
+None.

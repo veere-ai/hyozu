@@ -514,8 +514,7 @@ fn pointer_cursor(event: &Event, cursor: mouse::Cursor) -> mouse::Cursor {
 /// Tighter geometries take priority over looser ones. Pie slices are
 /// the tightest (full polar bounds). Geo bubbles are next (Euclidean
 /// proximity to a projected point). The Cartesian "nearest pixel-x"
-/// snap is the fallback because it accepts any cursor inside its
-/// 30px x-snap threshold and would otherwise swallow precise hits.
+/// snap is the fallback because shared guides span whole chart intervals.
 fn find_nearest_hover<Message, Renderer>(
     local: Point,
     plot_area_tree: &Tree,
@@ -618,42 +617,30 @@ where
     let mut best_primary = 0.0f32;
     let mut best_category = None;
 
-    // Pass 1: find the globally nearest primary-axis coordinate. Treat
-    // non-finite pixel points as gaps (NaN-as-gap policy) so a
-    // `(finite_x, NaN_y)` datum can't become a hover target and feed a NaN
-    // center into the tessellator.
+    // Pass 1: find the nearest primary-axis coordinate in the covered runs.
     for (mark_idx, child) in plot_area_tree.children.iter().enumerate() {
+        let mut track = |points: &[Point]| {
+            let Some(x) = hover::nearest_x(points, cursor_primary, content_rect) else {
+                return;
+            };
+            let distance = (x - cursor_primary).abs();
+            if distance < best_dist || (distance == best_dist && best_category.is_none() && x < best_primary) {
+                best_dist = distance;
+                best_primary = x;
+                best_category = None;
+            }
+        };
         if !horizontal && child.tag == line_tag {
             let s = child
                 .state
                 .downcast_ref::<plot_area::line::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
-            for pt in &s.pixel_points {
-                if !pt.x.is_finite() || !pt.y.is_finite() {
-                    continue;
-                }
-                let d = (pt.x - cursor_primary).abs();
-                if d < best_dist {
-                    best_dist = d;
-                    best_primary = pt.x;
-                    best_category = None;
-                }
-            }
+            track(&s.pixel_points);
         } else if !horizontal && child.tag == area_tag {
             let s = child
                 .state
                 .downcast_ref::<plot_area::area::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
             for sub in &s.series_points {
-                for pt in sub {
-                    if !pt.x.is_finite() || !pt.y.is_finite() {
-                        continue;
-                    }
-                    let d = (pt.x - cursor_primary).abs();
-                    if d < best_dist {
-                        best_dist = d;
-                        best_primary = pt.x;
-                        best_category = None;
-                    }
-                }
+                track(sub);
             }
         } else if include_xy && child.tag == xy_tag && include_points(mark_idx) {
             let s = child.state.downcast_ref::<plot_area::xy::State>();
@@ -677,7 +664,7 @@ where
                     });
                 }
                 let d = (primary(*pt) - cursor_primary).abs();
-                if d < best_dist {
+                if (category.is_some() || d <= 30.0) && d < best_dist {
                     best_dist = d;
                     best_primary = primary(*pt);
                     best_category = category;
@@ -733,11 +720,6 @@ where
     }
 
     if best_dist == f32::INFINITY {
-        return None;
-    }
-
-    // Continuous points use a 30px snap threshold; bars fill category bands.
-    if best_category.is_none() && best_dist > 30.0 {
         return None;
     }
 
@@ -5597,6 +5579,51 @@ mod tests {
         assert_eq!(entries[0].format(&custom), "From template");
         let off = data.show_tooltip(false);
         assert!(!Scene::<(), Renderer>::new(&off).has_tooltip());
+    }
+
+    #[test]
+    fn shared_guide_tracks_sparse_intervals_but_stops_at_gaps() {
+        use crate::core::Theme;
+        use crate::core::renderer::{Headless, Settings};
+        use iced::futures::executor;
+
+        let renderer = executor::block_on(Renderer::new(Settings::default(), Some("software")))
+            .expect("software renderer is available for headless tests");
+        let data = crate::data(vec![
+            crate::line([(1., 5.), (2., 6.), (3., f64::NAN), (4., 3.)]).into(),
+            crate::areas(crate::area([(1., 1.), (2., 3.), (3., f64::NAN), (4., 2.), (6., 4.)])).into(),
+        ])
+        .x_axis_bounds(0., 7.)
+        .animate(false);
+        let mut chart = chart::<(), Theme, Renderer>(&data).width(980).height(300);
+        let mut tree = Tree::new(&chart);
+        chart.diff(&mut tree);
+        chart.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(980., 300.)),
+        );
+        let plot = &tree.children[0].children[6];
+        let state = plot.state.downcast_ref::<plot_area::State>();
+        let domain = state.domain.as_ref().expect("laid out plot");
+        let rect = state.content_rect;
+        let at = |x: f32| {
+            let cursor = Point::new(rect.x + rect.width * x / 7., rect.center_y());
+            find_nearest_hover(cursor, plot, chart.scene.plot_area(), domain, &HashSet::new(), false)
+        };
+        for (x, index) in [(1.4, 0), (1.6, 1)] {
+            let Some(hover::Geometry::Cartesian { entries, .. }) = at(x) else {
+                panic!("both series cover {x}");
+            };
+            assert_eq!(entries, [(0, 0, index), (1, 0, index)]);
+        }
+        let Some(hover::Geometry::Cartesian { entries, .. }) = at(5.1) else {
+            panic!("the area covers the longer interval");
+        };
+        assert_eq!(entries, [(1, 0, 4)]);
+        for x in [0.5, 3., 6.5] {
+            assert!(at(x).is_none(), "no series covers {x}");
+        }
     }
 
     #[test]
