@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::hover;
-use super::plot_area::{self, PlotArea, Series, bars, xy};
+use super::plot_area::{self, PlotArea, Series, bars, waterfall, xy};
 use crate::core::widget::Tree;
 use crate::core::{Point, Rectangle, Size, text};
 use crate::data::Datum;
@@ -103,18 +103,24 @@ impl Entry {
     where
         Renderer: text::Renderer + geometry::Renderer,
     {
-        let Series::Bars(bars) = plot.series.get(mark)? else {
-            return None;
-        };
         let bounds = tree.state.downcast_ref::<plot_area::State>().content_rect;
         if !bounds.contains(local) {
             return None;
         }
-        let state = tree
-            .children
-            .get(mark)?
-            .state
-            .downcast_ref::<bars::State<Renderer::Paragraph>>();
+        let state = &tree.children.get(mark)?.state;
+        let bars = match plot.series.get(mark)? {
+            Series::Bars(bars) => bars,
+            Series::Waterfall(_) => {
+                let state = state.downcast_ref::<waterfall::State<Renderer::Paragraph>>();
+                let index = state
+                    .rects
+                    .iter()
+                    .position(|rect| rect.width > 0. && rect.height > 0. && rect.contains(local))?;
+                return Some(Self::new(mark, 0, index));
+            }
+            _ => return None,
+        };
+        let state = state.downcast_ref::<bars::State<Renderer::Paragraph>>();
         state.series_rects.iter().enumerate().find_map(|(series, rects)| {
             if bars
                 .data

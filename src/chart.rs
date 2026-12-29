@@ -357,7 +357,7 @@ where
         self
     }
 
-    /// Reports the bar, pie or donut slice, or XY marker under the mouse or
+    /// Reports the bar, waterfall step, pie or donut slice, or XY marker under the mouse or
     /// finger, including geographic points with [entry targets](crate::Xy::entry_targets).
     ///
     /// The callback receives the same [entry](crate::Target::Entry) as a click,
@@ -369,7 +369,7 @@ where
         self
     }
 
-    /// Outlines an exact, visible bar, pie or donut slice, or XY entry without changing hit testing,
+    /// Outlines a visible bar, waterfall step, pie or donut slice, or XY entry without changing hit testing,
     /// the tooltip or the [shared X cursor](Self::sync). Use the entry in this
     /// chart after mapping the source observation to its local mark and index.
     /// An absent, hidden or invalid entry draws nothing.
@@ -2497,7 +2497,7 @@ where
                         .flatten();
                     // Second pass: hit-test shapes
                     for (mark_idx, mark_tree) in plot_area_tree.children.iter().enumerate() {
-                        if mark_tree.tag == bars_tag && point.is_none() {
+                        if (mark_tree.tag == bars_tag || mark_tree.tag == waterfall_tag) && point.is_none() {
                             if let Some(entry) = point::Entry::bar_at(
                                 local,
                                 mark_idx,
@@ -2506,25 +2506,6 @@ where
                                 &state.hidden_series,
                             ) {
                                 publish(shell, on_action(Action::Clicked(entry.target())));
-                                return;
-                            }
-                        } else if mark_tree.tag == waterfall_tag {
-                            let state = mark_tree.state.downcast_ref::<
-                                plot_area::waterfall::State<<Renderer as crate::core::text::Renderer>::Paragraph>,
-                            >();
-                            if let Some(index) = state
-                                .rects
-                                .iter()
-                                .position(|rect| rect.width > 0.0 && rect.height > 0.0 && rect.contains(local))
-                            {
-                                publish(
-                                    shell,
-                                    on_action(Action::Clicked(crate::Target::Entry {
-                                        mark: mark_idx,
-                                        series: 0,
-                                        index,
-                                    })),
-                                );
                                 return;
                             }
                         } else if mark_tree.tag == pie_tag {
@@ -5086,10 +5067,16 @@ mod tests {
                 (0., 4., 7.5, 17.5)
             }
         );
-        let mut chart = chart::<Action, Theme, Renderer>(&data)
+        #[derive(Debug, PartialEq)]
+        enum Message {
+            Hover(Option<crate::Target>),
+            Click(Action),
+        }
+        let mut chart = chart::<Message, Theme, Renderer>(&data)
             .width(460)
             .height(240)
-            .on_action(|action| action);
+            .on_action(Message::Click)
+            .on_point_hover(Message::Hover);
         let mut tree = Tree::new(&chart);
         chart.diff(&mut tree);
         chart.layout(
@@ -5145,9 +5132,12 @@ mod tests {
                 .expect("visible waterfall step")
                 .center();
             let mut bus = shell::Bus::new();
-            for event in [
-                mouse::Event::ButtonPressed(mouse::Button::Left),
-                mouse::Event::ButtonReleased(mouse::Button::Left),
+            let gap = missing + offset;
+            for (position, event) in [
+                (position, mouse::Event::CursorMoved { position }),
+                (position, mouse::Event::ButtonPressed(mouse::Button::Left)),
+                (position, mouse::Event::ButtonReleased(mouse::Button::Left)),
+                (gap, mouse::Event::CursorMoved { position: gap }),
             ] {
                 let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
                 chart.update(
@@ -5160,15 +5150,17 @@ mod tests {
                     &viewport,
                 );
             }
-            assert!(
-                bus.drain().any(|(action, _)| action
-                    == Action::Clicked(crate::Target::Entry {
-                        mark: 0,
-                        series: 0,
-                        index
-                    })),
-                "waterfall entry {index}"
-            );
+            let target = crate::Target::Entry {
+                mark: 0,
+                series: 0,
+                index,
+            };
+            let events: Vec<_> = bus.drain().map(|(event, _)| event).collect();
+            assert_eq!(events, [
+                Message::Hover(Some(target.clone())),
+                Message::Click(Action::Clicked(target)),
+                Message::Hover(None),
+            ]);
         }
     }
 

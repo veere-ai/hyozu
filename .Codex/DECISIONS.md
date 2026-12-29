@@ -1864,7 +1864,7 @@ In 3726a2b, `src/chart/point.rs` lines 20–69 constrained peers to series zero 
 
 ### Decision
 
-**Adopt B.** Use the same bar and slice geometry for pointer events and clicks. Add `highlight_points` for multiple peers and keep `highlight_point` for single entries. Draw peers and the current selection in one pass.
+**Adopt B.** Use the same bar and slice geometry for pointer events and clicks. Add `highlight_points` for multiple peers and keep `highlight_point` for single entries. Draw peers and the current selection in one pass. Waterfall steps use the same bar hit and outline paths with series zero in both orientations. Missing steps preserve their source index without publishing a hit.
 
 ### Why
 

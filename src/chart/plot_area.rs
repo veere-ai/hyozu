@@ -1763,7 +1763,18 @@ where
                     color_offset += 1;
                 }
                 Series::Waterfall(wf) => {
-                    wf.draw_with_labels(series_tree, renderer, design, style, layout, cursor, viewport, labels);
+                    wf.draw_with_labels(
+                        series_tree,
+                        renderer,
+                        design,
+                        style,
+                        layout,
+                        cursor,
+                        viewport,
+                        i,
+                        peers,
+                        labels,
+                    );
                     color_offset += 3;
                 }
                 Series::Xy(xy) => {

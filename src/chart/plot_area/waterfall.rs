@@ -313,7 +313,18 @@ where
         Theme: crate::design::Design + ?Sized,
     {
         let mut labels = crate::chart::labels::Layer::new(crate::chart::labels::Space::new(layout.bounds()));
-        self.draw_with_labels(tree, renderer, theme, _style, layout, _cursor, _viewport, &mut labels);
+        self.draw_with_labels(
+            tree,
+            renderer,
+            theme,
+            _style,
+            layout,
+            _cursor,
+            _viewport,
+            0,
+            &Default::default(),
+            &mut labels,
+        );
         labels.draw(renderer, _viewport);
     }
 
@@ -327,6 +338,8 @@ where
         layout: crate::core::Layout,
         _cursor: crate::core::mouse::Cursor,
         _viewport: &crate::core::Rectangle,
+        mark: usize,
+        peers: &crate::chart::point::Entries,
         labels: &mut crate::chart::labels::Layer<'p, Renderer::Paragraph>,
     ) where
         Theme: crate::design::Design + ?Sized,
@@ -410,7 +423,7 @@ where
             .collect();
 
         // Draw bars
-        for (rect, entry) in animated_rects.iter().zip(self.data.entries.iter()) {
+        for (index, (rect, entry)) in animated_rects.iter().zip(self.data.entries.iter()).enumerate() {
             let color = entry.fill().resolve(background, text_pair, &roles, None);
             bar_colors.push(color);
 
@@ -425,6 +438,13 @@ where
                 );
             });
             frame.fill(&path, color);
+            if !animating
+                && rect.width > 0.
+                && rect.height > 0.
+                && peers.contains(&crate::chart::point::Entry::new(mark, 0, index))
+            {
+                super::bars::outline(&mut frame, rect, Default::default(), horizontal, (false, false));
+            }
         }
 
         // Connector lines — suppressed mid-sweep so the running-total

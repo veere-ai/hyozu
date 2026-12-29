@@ -12,6 +12,37 @@ use crate::mark::bar::label::Position;
 use crate::widget::canvas::{Frame, Path};
 use crate::widget::renderer::geometry;
 
+const INNER: crate::core::Color = crate::core::Color {
+    a: 0.5,
+    ..crate::core::Color::BLACK
+};
+const OUTER: crate::core::Color = crate::core::Color {
+    a: 0.6,
+    ..crate::core::Color::WHITE
+};
+
+/// Trace the filled rectangle for selected or linked bars, including floating steps.
+pub(super) fn outline<R: geometry::Renderer>(
+    frame: &mut Frame<R>,
+    rect: &Rectangle,
+    corners: crate::core::border::Radius,
+    horizontal: bool,
+    (far, near): (bool, bool),
+) {
+    use crate::widget::canvas::Stroke;
+
+    let outer = Rectangle {
+        x: rect.x - 1.0,
+        y: rect.y - 1.0,
+        width: rect.width + 2.0,
+        height: rect.height + 2.0,
+    };
+    for (bounds, color) in [(&outer, OUTER), (rect, INNER)] {
+        let path = Path::new(|b| push_bar_path(b, bounds, corners, horizontal, far, near));
+        frame.stroke(&path, Stroke::default().with_color(color).with_width(1.0));
+    }
+}
+
 /// Builds a rectangle path with selectively rounded ends.
 ///
 /// A bar has two ends along its growth axis: the *value end* (top for
@@ -1303,11 +1334,6 @@ where
 
         if !animating && (selection.is_some() || !peers.is_empty()) {
             use crate::target::Target;
-            use crate::widget::canvas::Stroke;
-
-            let inner_color = crate::core::Color::from_rgba(0.0, 0.0, 0.0, 0.5);
-            let outer_color = crate::core::Color::from_rgba(1.0, 1.0, 1.0, 0.6);
-
             let should_highlight = |series_idx: usize, bar_idx: usize| -> bool {
                 match selection {
                     Some(Target::Mark(m)) => *m == mark_index,
@@ -1340,22 +1366,7 @@ where
                         && rect.height > 0.
                         && peers.contains(&crate::chart::point::Entry::new(mark_index, series_idx, bar_idx));
                     if (should_highlight(series_idx, bar_idx) || linked) && rect_finite {
-                        // Outer white stroke on expanded rect
-                        let outer_rect = Rectangle {
-                            x: rect.x - 1.0,
-                            y: rect.y - 1.0,
-                            width: rect.width + 2.0,
-                            height: rect.height + 2.0,
-                        };
-                        let (far, near) = rounded(rect);
-                        let outline =
-                            |bounds| Path::new(|b| push_bar_path(b, bounds, corners, is_horizontal, far, near));
-                        let outer_path = outline(&outer_rect);
-                        selection_frame.stroke(&outer_path, Stroke::default().with_color(outer_color).with_width(1.0));
-
-                        // Inner black stroke on exact rect
-                        let inner_path = outline(rect);
-                        selection_frame.stroke(&inner_path, Stroke::default().with_color(inner_color).with_width(1.0));
+                        outline(&mut selection_frame, rect, corners, is_horizontal, rounded(rect));
                     }
 
                     // Label selection highlight
@@ -1364,8 +1375,8 @@ where
                     {
                         labels.outline(
                             *lr + crate::core::Vector::new(layout_bounds.x, layout_bounds.y),
-                            outer_color,
-                            inner_color,
+                            OUTER,
+                            INNER,
                         );
                     }
                 }
