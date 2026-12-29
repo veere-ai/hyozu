@@ -1346,3 +1346,29 @@ The layout already resolved the labels, colors, positions and sizes. Consumers c
 ### Followups
 
 None.
+
+## D44 — Spread strip points across the category band
+
+**Date** 2026-12-28 · **Context** dev at 7a410ab · **Status** decided
+
+### Issue
+
+Packed strips can leave a large band of unused space while many observations nearly touch. The measured coordinate must stay exact.
+
+| | **A — Even lanes** | B — Farthest gap per observation | C — Keyed jitter |
+|---|---|---|---|
+| Separation | **Choose the largest guaranteed gap** | Depends on insertion order | Collisions possible |
+| Work after sorting | **Bounded sliding window passes** | Repeated neighbor searches | One pass |
+| Filtering | Reflow | Reflow | **Stable offsets** |
+
+### Decision
+
+**Adopt A for spread.** For each category find the largest feasible gap between dots within a lane and between adjacent lanes. Cycle through lanes by projected value with stable ties. Retain packing by default and offer keyed jitter when rows should keep their offsets across filters.
+
+### Why
+
+A single sliding window measures the number of lanes needed for any candidate gap. The count increases as the gap widens, so a bounded binary search handles dense ties without comparing every pair. Labels and hit testing use the same projected centers.
+
+### Followups
+
+None.
