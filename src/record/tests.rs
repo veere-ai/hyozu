@@ -676,8 +676,9 @@ fn measured_endpoint_stays_on_its_authored_side_after_chart_clipping() {
             Order::Forward => bounds.x - (line.x + line.width),
             Order::Reverse => line.x - (bounds.x + bounds.width),
         };
+        // A 7 px dot has a 2 px halo and 1 px clearance to the label.
         assert!(
-            (gap - 6.).abs() < 0.01,
+            (gap - 6.5).abs() < 0.01,
             "the endpoint keeps its gap: {line:?}, {bounds:?}"
         );
         assert!(bounds.x >= 0. && bounds.x + bounds.width <= recording.size().width + 0.01);
