@@ -1165,7 +1165,7 @@ where
         }
 
         strips.place();
-        self.layout_intervals(&mut tree.children, domains);
+        self.layout_intervals(&mut tree.children, domains, plot_rect);
 
         // Store the domains for draw(); cache the shared inset data-mapping
         // rect for the no-Layout hover path.

@@ -49,12 +49,19 @@ pub enum LineStyle {
     Custom { segments: Vec<f32> },
 }
 
-/// Comparison between two named paths on the same axes.
+/// Exactly one reference for the fill under a line.
 #[derive(Debug, Clone)]
-struct Fill {
-    target: String,
-    above: Color,
-    below: Color,
+pub(crate) enum Fill {
+    Peer {
+        target: String,
+        above: Color,
+        below: Color,
+    },
+    Zero {
+        above: Option<Color>,
+        below: Option<Color>,
+        fade: bool,
+    },
 }
 
 /// Line chart specification.
@@ -72,7 +79,7 @@ pub struct Line {
     /// Optional name for this line (used in legends).
     pub(crate) name: Option<String>,
     id: Option<String>,
-    fill: Option<Box<Fill>>,
+    pub(crate) fill: Option<Box<Fill>>,
     /// Dash pattern for the line stroke.
     pub(crate) style: LineStyle,
     /// Path shape between points.
@@ -237,7 +244,7 @@ impl Line {
     /// ]);
     /// ```
     pub fn fill_to(mut self, target: impl Into<String>, above: impl Into<Color>, below: impl Into<Color>) -> Self {
-        self.fill = Some(Box::new(Fill {
+        self.fill = Some(Box::new(Fill::Peer {
             target: target.into(),
             above: above.into(),
             below: below.into(),
@@ -247,9 +254,33 @@ impl Line {
 
     /// The target ID and the colors for higher and lower values, respectively.
     pub fn fill_to_value(&self) -> Option<(&str, Color, Color)> {
-        self.fill
-            .as_ref()
-            .map(|fill| (fill.target.as_str(), fill.above, fill.below))
+        match self.fill.as_deref()? {
+            Fill::Peer { target, above, below } => Some((target, *above, *below)),
+            Fill::Zero { .. } => None,
+        }
+    }
+
+    /// Shade a straight line down or up to zero. A missing color leaves
+    /// that side clear. With `fade`, the fill is transparent at zero and
+    /// reaches its chosen opacity at the corresponding end of the axis.
+    /// Logarithmic value axes have no zero and draw no fill.
+    /// This replaces any previous fill. Two absent colors clear it.
+    ///
+    /// ```
+    /// use hyozu::{Color, line};
+    /// let shortfall = line([3., -1., 2.]).fill_to_zero(None, Some(Color::Danger), true);
+    /// ```
+    pub fn fill_to_zero(mut self, above: Option<Color>, below: Option<Color>, fade: bool) -> Self {
+        self.fill = above.or(below).map(|_| Box::new(Fill::Zero { above, below, fade }));
+        self
+    }
+
+    /// The positive and negative colors and whether they fade toward zero.
+    pub fn fill_to_zero_value(&self) -> Option<(Option<Color>, Option<Color>, bool)> {
+        match self.fill.as_deref()? {
+            Fill::Zero { above, below, fade } => Some((*above, *below, *fade)),
+            Fill::Peer { .. } => None,
+        }
     }
 
     /// Sets the name for this line (used in legends).

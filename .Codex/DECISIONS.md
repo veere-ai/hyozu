@@ -1435,3 +1435,34 @@ The projected paths already incorporate gaps, axis transforms and direction. Sol
 ### Followups
 
 None.
+
+## D47 — Shade a signed line to zero
+
+**Date** 2026-12-29 · **Context** dev at 5534322, D46 · **Status** decided
+
+### Issue
+
+A shortfall starts between samples. A fill that fades toward the axis floor can color positive values and place its strongest tint at zero.
+
+### Investigation
+
+At 5534322, `src/chart/plot_area/line.rs` lines 399–410 prepare the projected zero and the visible runs. The interval renderer splits at crossings, while `src/chart/plot_area/area.rs` lines 525–538 anchor the area gradient at the axis floor.
+
+### Options
+
+| | **A — Add a zero target** | B — General threshold bands | C — A synthetic zero series |
+|---|---|---|---|
+| Geometry | **Reuse the line's zero and crossing calculation** | Project arbitrary thresholds | Generate a second set of points |
+| Compatibility | **Keep peer and area behavior** | Add a separate paint contract | Hide the extra legend entry and hits |
+
+### Decision
+
+**Adopt A.** Add `Line::fill_to_zero` alongside `fill_to`. Each side accepts an independent color or stays clear. The optional fade runs from transparent at zero to the authored opacity at the corresponding axis edge. Skip logarithmic value axes.
+
+### Why
+
+A shared axis scale keeps the tint consistent through gaps and across an actual-to-forecast boundary. The existing line path supplies the crossing positions and all interactive observations.
+
+### Followups
+
+None.

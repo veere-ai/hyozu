@@ -268,3 +268,64 @@ fn line_intervals_split_at_the_crossing_and_keep_gaps_and_observations() {
     let duplicate = plan.clone();
     assert!(marks(&record(&data(lines![plan, duplicate, filled]))).is_empty());
 }
+
+#[test]
+fn zero_fills_split_the_rendered_stroke_and_fade_on_the_selected_side() {
+    use super::{Paint, Primitive, Style, record};
+    use crate::widget::renderer::geometry::Gradient;
+    use crate::{data, line};
+
+    let above = Some(MARKS[1].into());
+    let below = Some(MARKS[0].into());
+    let source = line([3., -1., f64::NAN, 0., 0., -2.]);
+    let signed = source.clone().fill_to_zero(above, below, false);
+    assert!(signed.fill_to_value().is_none());
+    assert_eq!(signed.fill_to_zero_value(), Some((above, below, false)));
+    for reverse in [false, true] {
+        let render = |series| {
+            let mut chart = data(series).x_axis_bounds(0., 5.).y_axis_bounds(-2., 4.);
+            if reverse {
+                chart = chart.x_axis(|axis| axis.reverse()).y_axis(|axis| axis.reverse());
+            }
+            record(&chart)
+        };
+        let drawing = render(signed.clone());
+        let mut painted = marks(&drawing);
+        if reverse {
+            painted.reverse();
+        }
+        let [(up, first), (down, second), (again, last)] = painted.as_slice() else {
+            panic!("expected two sides of one crossing, a gap, a zero span and a final decline");
+        };
+        assert_eq!([*up, *down, *again], [MARKS[1], MARKS[0], MARKS[0]]);
+        let unit = drawing.plot_bounds()[0].width / 5.;
+        assert!((first.width - 0.75 * unit).abs() < 0.01);
+        assert!((second.width - 0.25 * unit).abs() < 0.01);
+        assert!((last.width - unit).abs() < 0.01);
+        let faded = render(source.clone().fill_to_zero(None, below, true));
+        let fills = faded
+            .primitives()
+            .iter()
+            .filter_map(|primitive| {
+                let Primitive::Path(path) = primitive else { return None };
+                let Paint::Fill(fill) = path.paint() else { return None };
+                let Style::Gradient(Gradient::Linear(linear)) = fill.style() else {
+                    return None;
+                };
+                Some(linear)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(fills.len(), 2);
+        assert_eq!(fills[0], fills[1]);
+        let fade = fills[0];
+        assert_eq!(fade.start.y < fade.end.y, !reverse);
+        assert!(((fade.end.y - fade.start.y).abs() - last.height).abs() < 0.01);
+        let [clear, ink] = fade.stops.as_slice() else {
+            panic!("two stops")
+        };
+        assert_eq!(clear.color.a, 0.);
+        assert_eq!(ink.color, MARKS[0]);
+    }
+    let positive = data(line([1., 2.]).fill_to_zero(above, None, false));
+    assert!(marks(&record(&positive.y_log())).is_empty());
+}
