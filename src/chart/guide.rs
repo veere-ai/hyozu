@@ -55,8 +55,11 @@ fn precision_for_step(step: f64) -> usize {
     if step <= 0.0 || !step.is_finite() {
         return 1;
     }
-    let p = (-step.log10()).ceil() as i32;
-    p.max(0) as usize
+    let exponent = step.log10().floor() as i32;
+    // A 2.5 step needs one extra digit relative to its decade. This
+    // includes 0.25 and 0.025, while 25 still uses whole numbers.
+    let extra = i32::from((step / 10_f64.powi(exponent) - 2.5).abs() < 1e-9);
+    (extra - exponent).max(0) as usize
 }
 
 /// Minimum pixel spacing between adjacent tick labels, in the axis's
@@ -77,7 +80,8 @@ fn min_label_spacing(kind: Kind, orientation: Orientation) -> f32 {
     }
 }
 
-/// Derive a target tick count from the axis's pixel extent.
+/// Estimate capacity from the axis's pixel extent. Numeric guides
+/// further limit the target to five intervals.
 ///
 /// Returns `6` (the historical default) when the extent is unknown,
 /// zero, non-finite, or negative — this is hit during `state`/`diff`,
@@ -528,11 +532,33 @@ fn nice_time_ticks(min: f64, max: f64, target_count: usize, alignment: Alignment
 /// index (`k * step`) rather than accumulate, so floating-point error
 /// doesn't drift along the axis.
 fn nice_ticks(min: f64, max: f64, target_count: usize, alignment: Alignment) -> (Vec<f64>, f64) {
+    let step = crate::scale::transform::nice_step(max - min, target_count);
+    ticks_at_step(min, max, step, alignment)
+}
+
+/// Round a numeric guide's step upward so it fits the interval budget.
+/// Bounds, legends, and named indices keep their own rounding policies.
+fn scalar_ticks(min: f64, max: f64, target_count: usize, alignment: Alignment) -> (Vec<f64>, f64) {
+    let raw = (max - min) / target_count as f64;
+    let decade = 10_f64.powi(raw.log10().floor() as i32);
+    let step = [1.0, 2.0, 2.5, 5.0, 10.0]
+        .into_iter()
+        .map(|factor| factor * decade)
+        .find(|step| step.next_up() >= raw)
+        .unwrap_or(raw);
+    let grid = ticks_at_step(min, max, step, alignment);
+    if grid.0.len() < 2 {
+        // A narrow view straddling zero can otherwise have a lone tick.
+        nice_ticks(min, max, target_count, alignment)
+    } else {
+        grid
+    }
+}
+
+fn ticks_at_step(min: f64, max: f64, step: f64, alignment: Alignment) -> (Vec<f64>, f64) {
     if min >= max {
         return (vec![min], 0.0);
     }
-
-    let step = crate::scale::transform::nice_step(max - min, target_count);
     // A tick within a thousandth of a step of either end still counts.
     let slack = 0.001;
     let count = ((max - min) / step + slack).floor() as usize + 1;
@@ -778,7 +804,11 @@ where
         let is_categorical = self.axis.is_categorical();
 
         let (axis_min, axis_max) = (bounds.min(), bounds.max());
-        let target = target_tick_count(axis_length, self.axis.kind(), self.axis.orientation());
+        let capacity = target_tick_count(axis_length, self.axis.kind(), self.axis.orientation());
+        let scalar = matches!(self.axis.kind(), Kind::Scalar | Kind::ScalarAnchored)
+            && self.axis.labels.values.is_none()
+            && !matches!(self.axis.ticks.frequency, Frequency::Custom(_));
+        let target = if scalar { capacity.min(5) } else { capacity };
         let alignment = self.axis.ticks.alignment;
         // A break spreads the kept values over the whole axis. Ask for
         // ticks as if it were longer, including when retrying a coarser step.
@@ -882,6 +912,9 @@ where
                 // helper uses None precision so the value is rendered
                 // as a clean integer (10, 100, 1000…).
                 (log_ticks(axis_min, axis_max), None)
+            } else if scalar {
+                let (ticks, step) = scalar_ticks(axis_min, axis_max, target, alignment);
+                (ticks, Some(step))
             } else if self.axis.labels.values.is_some() && self.axis.labels.format.is_none() {
                 // Named positions (`x_axis_labels(["Jan", …])` on a
                 // continuous axis) label whole indices only: a half step
@@ -998,7 +1031,7 @@ where
             && repeats(&label_info)
         {
             for count in (2..target).rev() {
-                let (ticks, _) = nice_ticks(axis_min, axis_max, adjusted(count), alignment);
+                let (ticks, _) = scalar_ticks(axis_min, axis_max, adjusted(count), alignment);
                 let ticks = self.outside_gap(ticks, axis_min, axis_max, axis_length);
                 if ticks.len() < 2 || ticks == tick_positions {
                     continue;
@@ -2436,11 +2469,28 @@ mod tests {
     }
 
     #[test]
+    fn automatic_scalar_ticks_use_at_most_five_intervals_and_keep_quarter_steps() {
+        let axis = Axis::new(Orientation::Bottom);
+        let guide = Guide::<(), ()>::new(&axis, &[]);
+        let bounds = Bounds::exact(0.0, 25.0);
+        assert_eq!(guide.ticks_and_labels(bounds, Some(770.0)).1, [
+            0., 5., 10., 15., 20., 25.
+        ]);
+        assert_eq!(guide.ticks_and_labels(bounds, Some(230.0)).1, [0., 10., 20.]);
+        let (labels, ticks) = guide.ticks_and_labels(Bounds::exact(0.0, 1.25), Some(450.0));
+        assert_eq!(ticks, [0., 0.25, 0.5, 0.75, 1., 1.25]);
+        assert_eq!(labels[1].1, "0.25");
+    }
+
+    #[test]
     fn whole_millions_keep_labels_and_grid_on_the_same_step() {
         let axis = Axis::new(Orientation::Left).labels(|value: f64| format!("{:.0}", value / 1_000_000.0));
         let guide = Guide::<(), ()>::new(&axis, &[]);
         let (labels, ticks) = guide.ticks_and_labels(Bounds::exact(14_000_000.0, 20_000_000.0), Some(432.0));
-        let expected: Vec<_> = (14..=20).map(|n| (f64::from(n) * 1_000_000.0, n.to_string())).collect();
+        let expected: Vec<_> = (14..=20)
+            .step_by(2)
+            .map(|n| (f64::from(n) * 1_000_000.0, n.to_string()))
+            .collect();
         assert_eq!(labels, expected);
         assert_eq!(ticks, expected.iter().map(|&(pos, _)| pos).collect::<Vec<_>>());
     }
