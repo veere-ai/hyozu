@@ -1,5 +1,6 @@
 use super::*;
 use iced::widget::column;
+use icedcn::widget::code_block;
 
 impl App {
     pub(super) fn detail(&self, id: ChartId) -> Element<'_, Message> {
@@ -35,10 +36,8 @@ impl App {
         }
         let content: Element<'_, Message> = if self.source {
             {
-                let code: Element<'_, Message> = icedcn::widget::code_block(v.source.as_ref())
-                    .language("rs")
-                    .copyable(false)
-                    .into();
+                let code: Element<'_, Message> =
+                    code_block(code_block::content(v.source.as_ref()).language("rust")).into();
                 scrollable(code).height(Fill).boxed()
             }
         } else {
