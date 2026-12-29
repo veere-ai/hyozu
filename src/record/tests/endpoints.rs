@@ -55,6 +55,37 @@ fn zero_points_fit_the_frame_and_stay_on_their_ticks() {
 }
 
 #[test]
+fn line_extrema_keep_their_outlines_inside_the_clip() {
+    use crate::line::marker;
+
+    let marker = Marker::new()
+        .size(8.)
+        .stroke(MARKS[1])
+        .stroke_width(2.)
+        .show(marker::Show::MinMaxFirst);
+    let series = crate::line(COMBINED).color(MARKS[0]).markers(marker);
+    let chart = record(&crate::data(series).animate(false));
+    let plot = chart.plot_bounds()[0];
+    let mut clip = None;
+    let mut dots = Vec::new();
+    for primitive in chart.primitives() {
+        match primitive {
+            Primitive::Clip(Clip::Push(bounds)) => clip = Some(*bounds),
+            Primitive::Clip(Clip::Pop) => clip = None,
+            Primitive::Path(path) if matches!(path.paint(), Paint::Stroke(s) if s.style() == &Style::Solid(MARKS[1])) =>
+            {
+                let bounds = path.bounds();
+                assert!(bounds.is_within(&clip.unwrap().expand(0.01)), "{bounds:?} in {clip:?}");
+                dots.push(bounds.center());
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(dots.len(), 2);
+    assert!((dots[0].x - plot.x).abs() < 0.01);
+}
+
+#[test]
 fn ticks_meet_their_spines_with_inset_marker_centers() {
     let dots = crate::xy([(0., 0.), (9., 9.)]).markers(Marker::new().size(12.));
     let data = crate::data(dots.clone())

@@ -364,10 +364,18 @@ where
             domain,
             |_| self.clearance(),
         );
-        if self.data.mark_labels && !zoomed {
-            let unit = Rectangle::with_size(Size::new(1., 1.));
+        if zoomed {
+            return insets;
+        }
+        let unit = Rectangle::with_size(Size::new(1., 1.));
+        if self.data.mark_labels {
             for &i in &state.label_indices {
                 insets.marker(size, to_pixel(domain, unit, self.data.points[i]), OUTER_RADIUS);
+            }
+        } else if let Some(marker) = &self.data.marker {
+            let radius = marker_radius(marker);
+            for (_, point) in selected(&self.data.points, marker_selection(marker.show)) {
+                insets.marker(size, to_pixel(domain, unit, *point), radius);
             }
         }
         insets
@@ -906,8 +914,8 @@ pub(super) fn radius(marker: &marker::Marker, diameter: f32) -> f32 {
     (diameter + stroke) / 2.
 }
 
-fn markers<'a>(pixels: &'a [Point], raw: &'a [Datum], config: &marker::Marker) -> impl Iterator<Item = Point> + 'a {
-    let show = match config.show {
+fn marker_selection(show: marker::Show) -> Show {
+    match show {
         marker::Show::Any => Show::Any,
         marker::Show::FirstOnly => Show::FirstOnly,
         marker::Show::LastOnly => Show::LastOnly,
@@ -915,8 +923,11 @@ fn markers<'a>(pixels: &'a [Point], raw: &'a [Datum], config: &marker::Marker) -
         marker::Show::MinMaxFirst => Show::MinMaxFirst,
         marker::Show::MinMaxAll => Show::MinMaxAll,
         marker::Show::MinMaxLast => Show::MinMaxLast,
-    };
-    selected(raw, show)
+    }
+}
+
+fn markers<'a>(pixels: &'a [Point], raw: &'a [Datum], config: &marker::Marker) -> impl Iterator<Item = Point> + 'a {
+    selected(raw, marker_selection(config.show))
         .filter_map(|(i, _)| pixels.get(i).copied())
         .filter(|p| p.x.is_finite() && p.y.is_finite())
 }
