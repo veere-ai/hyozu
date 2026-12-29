@@ -15,6 +15,12 @@ pub enum Property {
     ShowValue(bool),
     /// Spacing between value text and unit label
     Spacing(f32),
+    /// Gap before the tick marks in logical pixels.
+    TickGap(f32),
+    /// Major marks including both endpoints.
+    MajorTicks(u16),
+    /// Minor marks between each pair of major marks.
+    MinorTicks(u8),
     /// Whether to show tick labels
     ShowTickLabels(bool),
     /// Whether to use gradient arc mode
@@ -36,6 +42,9 @@ impl Property {
             Property::Thickness(v) => gauge.thickness = v.clamp(0.05, 0.5),
             Property::ShowValue(v) => gauge.show_value = *v,
             Property::Spacing(v) => gauge.label_spacing = *v,
+            Property::TickGap(v) => gauge.tick_gap = v.is_finite().then(|| v.max(0.)),
+            Property::MajorTicks(v) => gauge.major_ticks = Some((*v).max(2)),
+            Property::MinorTicks(v) => gauge.minor_ticks = Some(*v),
             Property::ShowTickLabels(v) => gauge.show_tick_labels = *v,
             Property::Gradient(v) => gauge.gradient = *v,
             Property::ShowNeedle(v) => gauge.show_needle = *v,
@@ -44,4 +53,7 @@ impl Property {
     }
 }
 
-pub use Property::{Gradient, NeedleWidth, ShowNeedle, ShowTickLabels, ShowValue, Spacing, Sweep, Thickness, Value};
+pub use Property::{
+    Gradient, MajorTicks, MinorTicks, NeedleWidth, ShowNeedle, ShowTickLabels, ShowValue, Spacing, Sweep, Thickness,
+    TickGap, Value,
+};

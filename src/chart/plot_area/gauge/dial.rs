@@ -1,3 +1,4 @@
+use super::graduation::Marks;
 use crate::core::Size;
 use crate::data::axis::tick;
 use crate::mark::gauge::Gauge;
@@ -10,10 +11,32 @@ pub(super) struct Dial {
     pub value: f32,
     pub unit: f32,
     pub subtitle: f32,
+    pub baseline: bool,
+    pub font_size: f32,
+    gap: f32,
 }
 
 impl Dial {
     pub const VALUE_SIZE: f32 = 0.35;
+    pub const CAPTION_SIZE: f32 = 0.35;
+
+    /// Stack fitted paragraphs upward from the baseline. Measured heights
+    /// account for long captions that had to shrink to fit the dial width.
+    pub fn align(&mut self, value: f32, unit: f32, subtitle: f32) {
+        if self.baseline {
+            let mut y = self.pivot;
+            for (position, height) in [
+                (&mut self.subtitle, subtitle),
+                (&mut self.unit, unit),
+                (&mut self.value, value),
+            ] {
+                if height > 0. {
+                    *position = y - height * 0.5;
+                    y -= height + self.gap;
+                }
+            }
+        }
+    }
 
     pub fn fit(data: &Gauge, size: Size, sweep: f32) -> Self {
         let inner = 1. - data.thickness;
@@ -41,24 +64,28 @@ impl Dial {
             value
         };
         let subtitle = if has_unit { unit + Self::VALUE_SIZE * 0.25 } else { unit };
-        let mut top = 1.;
-        let mut margin = 0.;
+        let rim = Marks::outside(data);
+        let mut top = 1. + rim.scale;
+        let horizontal = width * rim.pixels;
+        let lower = edge.max(0.) * rim.pixels;
+        width *= top;
+        bottom += edge.max(0.) * rim.scale;
+        let baseline =
+            !data.show_needle && (data.subtitle.is_some() || has_unit) && (sweep - std::f32::consts::PI).abs() < 1e-5;
         if let Some(ticks) = &data.ticks
             && matches!(ticks.style, tick::Style::Outset | tick::Style::Cross)
+            && data.show_tick_labels
         {
-            margin = ticks.mark_length.max(0.);
-            if data.show_tick_labels {
-                // The tick text is 10% of the radius, offset by 60% of that size.
-                width += 0.16;
-                top += 0.12;
-                bottom += 0.12;
-            }
+            // A label spans up to .24 radii and clears the stroke by .035.
+            width += 0.28;
+            top += 0.17;
+            bottom += 0.17;
         }
-        let height = (size.height - 2. * margin).max(0.);
+        let height = (size.height - rim.pixels - lower).max(0.);
         let spacing = data.label_spacing.clamp(0., height / 4.);
         let mut radius = height / (top + bottom);
         let mut text_bottom = None;
-        if data.show_value || data.subtitle.is_some() {
+        if !baseline && (data.show_value || data.subtitle.is_some()) {
             width = width.max(inner * 0.90);
             let (tail, gaps) = if data.subtitle.is_some() {
                 (subtitle + 0.07, usize::from(data.show_value) + usize::from(has_unit))
@@ -71,15 +98,35 @@ impl Dial {
             radius = radius.min((height - gaps) / (top + tail));
             text_bottom = Some((tail, gaps));
         }
-        let radius = radius.min((size.width / 2. - margin) / width).max(0.);
-        let mut below = bottom * radius;
+        let radius = radius.min((size.width / 2. - horizontal) / width).max(0.);
+        let mut below = bottom * radius + lower;
         if let Some((tail, gaps)) = text_bottom {
             below = below.max(radius * tail + gaps);
         }
-        let pivot = (size.height + top * radius - below) / 2.;
+        let pivot = (size.height + top * radius + rim.pixels - below) / 2.;
         let unit = pivot + unit * radius + if data.show_value { spacing } else { 0. };
+        // A semicircle's number has at most 1.4 inner radii of width.
+        // Its outer corners stay in the circle up to .7 radii above the base.
+        let mut font_size = radius * Self::VALUE_SIZE;
+        let gap = spacing.min(radius * inner * 0.07);
+        if baseline && data.show_value {
+            let mut ems = 1.;
+            let mut room = radius * inner * 0.7;
+            if has_unit {
+                room -= gap;
+                ems += 0.5;
+            }
+            if data.subtitle.is_some() {
+                room -= gap;
+                ems += Self::CAPTION_SIZE;
+            }
+            font_size = font_size.min(room / ems);
+        }
         Self {
             radius,
+            baseline,
+            font_size,
+            gap,
             pivot,
             value: pivot + value * radius,
             unit,
@@ -104,6 +151,10 @@ mod tests {
         let half = Dial::fit(&gauge, size, std::f32::consts::PI);
         assert!((half.radius - 200.).abs() < 0.01);
         assert!((half.pivot - 200.).abs() < 0.01);
+        let mut measured = half;
+        measured.align(70., 0., 24.);
+        assert_eq!(measured.subtitle + 12., measured.pivot);
+        assert!(measured.value + 35. < measured.subtitle - 12.);
         let full = Dial::fit(&gauge, size, std::f32::consts::TAU);
         assert_eq!((full.radius, full.pivot), (100., 100.));
         let dial = Dial::fit(&gauge.needle(true).unit("EUR"), size, std::f32::consts::PI);

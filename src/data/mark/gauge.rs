@@ -37,6 +37,9 @@ pub struct Gauge {
     pub(crate) label_spacing: f32,
     /// Optional tick marks
     pub(crate) ticks: Option<tick::Ticks>,
+    pub(crate) tick_gap: Option<f32>,
+    pub(crate) major_ticks: Option<u16>,
+    pub(crate) minor_ticks: Option<u8>,
     /// Whether to show tick labels (default true)
     pub(crate) show_tick_labels: bool,
     /// Whether to use gradient arc mode
@@ -75,6 +78,9 @@ impl std::fmt::Debug for Gauge {
             .field("unit", &self.unit)
             .field("label_spacing", &self.label_spacing)
             .field("ticks", &self.ticks)
+            .field("tick_gap", &self.tick_gap)
+            .field("major_ticks", &self.major_ticks)
+            .field("minor_ticks", &self.minor_ticks)
             .field("show_tick_labels", &self.show_tick_labels)
             .field("gradient", &self.gradient)
             .field("color_stops", &self.color_stops)
@@ -116,6 +122,9 @@ pub fn gauge(value: impl Into<f64>) -> Gauge {
         unit: None,
         label_spacing: 10.0,
         ticks: None,
+        tick_gap: None,
+        major_ticks: None,
+        minor_ticks: None,
         show_tick_labels: true,
         gradient: false,
         color_stops: 100,
@@ -233,6 +242,31 @@ impl Gauge {
     /// Adds tick marks to the gauge.
     pub fn ticks(mut self, ticks: impl Into<tick::Ticks>) -> Self {
         self.ticks = Some(ticks.into());
+        self
+    }
+
+    /// Space between the ring and tick marks in logical pixels. By default
+    /// the gap scales with the radius. Crossing ticks stay on the ring.
+    /// This setting alone does not enable ticks.
+    pub fn tick_gap(mut self, pixels: f32) -> Self {
+        self.tick_gap = pixels.is_finite().then(|| pixels.max(0.));
+        self
+    }
+
+    /// Number of evenly spaced major ticks, including both ends (at least
+    /// two). Explicit tick positions and intervals take precedence.
+    /// This setting alone does not enable ticks.
+    pub fn major_ticks(mut self, count: u16) -> Self {
+        self.major_ticks = Some(count.max(2));
+        self
+    }
+
+    /// Number of unlabelled subdivisions between adjacent major marks.
+    /// Set zero for major marks alone. Automatic ticks adapt to the arc
+    /// length. Explicitly positioned ticks default to no subdivisions.
+    /// This setting alone does not enable ticks.
+    pub fn minor_ticks(mut self, count: u8) -> Self {
+        self.minor_ticks = Some(count);
         self
     }
 

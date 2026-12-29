@@ -1685,3 +1685,34 @@ A common path for solid fills, hatches and overrides keeps their silhouettes con
 ### Followups
 
 None.
+
+## D55 — Fit gauge graduations and caption to the dial
+
+**Date** 2026-12-29 · **Context** dev, polar charts · **Status** decided
+
+### Issue
+
+Automatic marks touched the rim and used one length. A semicircular dial's caption ended well above the base even when the arc had room for it.
+
+### Investigation
+
+At 2a8e81e, the gauge drew roughly five equal intervals for every radius, calculated their positions twice and spaced the caption from an estimated value height. A watch face uses a rhythm of long and short marks. The tick halo, arc and measured caption have to fit together.
+
+### Options
+
+| | **A — Fit the dial** | B — Fixed positions | C — Manual annotations |
+|---|---|---|---|
+| Readability | Adapts to available arc length | Crowds small gauges | Depends on each author |
+| Control | Counts and gap adjustable independently | One density | Coordinates for every stroke |
+
+### Decision
+
+**Adopt A.** Fit outer marks with a proportional gap and choose automatic subdivisions by arc length. Keep authored major positions and allow an explicit minor count. Anchor measured captions to the base for semicircles without a needle.
+
+### Why
+
+Compact and wide dials use one layout and preserve their authored readings. A needle still needs the area around its pivot.
+
+### Followups
+
+None.

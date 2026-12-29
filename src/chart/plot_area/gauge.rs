@@ -1,4 +1,5 @@
 mod dial;
+mod graduation;
 
 use super::Domain;
 use crate::animation;
@@ -31,6 +32,7 @@ where
     /// rendered in [`Gauge::draw`] via
     /// [`crate::core::text::Renderer::fill_paragraph`].
     pub labels: Labels<P>,
+    marks: Vec<f64>,
     /// Per-frame entrance/transition lifecycle (progress, pending-start
     /// flag, latest captured `Instant`) advanced by the chart widget.
     pub tick: animation::Tick,
@@ -50,7 +52,7 @@ where
     /// Subtitle below the unit.
     pub subtitle: paragraph::Plain<P>,
     /// One paragraph per arc tick label, index-aligned with the tick
-    /// values [`compute_tick_values`] produces.
+    /// values [`graduation::values`] produces.
     pub ticks: Vec<paragraph::Plain<P>>,
 }
 
@@ -111,6 +113,7 @@ where
                 sweep_rad: 0.0,
                 previous_value_angle: 0.0,
                 labels: Labels::default(),
+                marks: Vec::new(),
                 tick: animation::Tick::new(),
             }),
             children: Vec::new(),
@@ -149,7 +152,7 @@ where
         state.value_angle = proportion * state.sweep_rad;
 
         let dial = Dial::fit(self.data, limits.bounds(), state.sweep_rad);
-        self.shape_labels(state, renderer, dial.radius, range, design);
+        self.shape_labels(state, renderer, &dial, range, design);
     }
 
     /// Shape labels at the fitted radius before painting the dial.
@@ -157,7 +160,7 @@ where
         &self,
         state: &mut State<Renderer::Paragraph>,
         renderer: &Renderer,
-        radius: f32,
+        dial: &Dial,
         range: f64,
         design: Option<&dyn crate::design::Design>,
     ) {
@@ -168,13 +171,18 @@ where
             .map(|d| d.data_label_text().resolved_font(renderer.font()))
             .unwrap_or_else(|| renderer.font());
         let hint_factor = renderer.hint_factor();
+        let radius = dial.radius;
 
         let shape = |paragraph: &mut paragraph::Plain<Renderer::Paragraph>, content: &str, px: f32| {
             let _ = paragraph.update(text::Text {
                 content,
                 bounds: crate::core::Size::INFINITE,
                 size: crate::core::Pixels(px),
-                line_height: text::LineHeight::default(),
+                line_height: if dial.baseline {
+                    text::LineHeight::Relative(1.)
+                } else {
+                    text::LineHeight::default()
+                },
                 font: default_font,
                 align_x: text::Alignment::Left,
                 align_y: crate::core::alignment::Vertical::Top,
@@ -197,7 +205,7 @@ where
             }
         };
         let inner = radius * (1. - self.data.thickness);
-        let font_size = radius * Dial::VALUE_SIZE;
+        let font_size = dial.font_size;
 
         // Center value, unit, subtitle.
         if self.data.show_value {
@@ -213,25 +221,30 @@ where
             }
         }
         if let Some(subtitle) = &self.data.subtitle {
-            fit(&mut state.labels.subtitle, subtitle, font_size * 0.3, 1.8 * inner);
+            fit(
+                &mut state.labels.subtitle,
+                subtitle,
+                font_size * if dial.baseline { Dial::CAPTION_SIZE } else { 0.3 },
+                1.8 * inner,
+            );
         }
 
         // Tick labels — one paragraph per tick value, index-aligned with
-        // `compute_tick_values`. Shaped whenever ticks + labels are enabled,
+        // `graduation::values`. Shaped whenever ticks + labels are enabled,
         // regardless of tick `style` (draw skips the `None` style per tick).
         let tick_font_size = radius * 0.1;
-        if let Some(ticks) = &self.data.ticks
-            && self.data.show_tick_labels
-            && range > 0.0
-        {
-            let tick_values = compute_tick_values(self.data, ticks, range);
+        state.marks = self.data.ticks.as_ref().map_or_else(Vec::new, |ticks| {
+            graduation::values(self.data, ticks, radius * state.sweep_rad)
+        });
+        if self.data.show_tick_labels && range > 0. {
+            let tick_values = &state.marks;
             while state.labels.ticks.len() < tick_values.len() {
                 state.labels.ticks.push(paragraph::Plain::default());
             }
             state.labels.ticks.truncate(tick_values.len());
             for (i, v) in tick_values.iter().enumerate() {
                 let content = format_tick_value(*v);
-                shape(&mut state.labels.ticks[i], &content, tick_font_size);
+                fit(&mut state.labels.ticks[i], &content, tick_font_size, radius * 0.24);
             }
         } else {
             state.labels.ticks.clear();
@@ -299,7 +312,24 @@ where
         let mut frame = Frame::new(renderer, layout_bounds.size());
 
         let cx = layout_bounds.width / 2.0;
-        let dial = Dial::fit(self.data, layout_bounds.size(), state.sweep_rad);
+        let mut dial = Dial::fit(self.data, layout_bounds.size(), state.sweep_rad);
+        dial.align(
+            if self.data.show_value {
+                state.labels.value.min_bounds().height
+            } else {
+                0.
+            },
+            if self.data.show_value && self.data.unit.is_some() {
+                state.labels.unit.min_bounds().height
+            } else {
+                0.
+            },
+            if self.data.subtitle.is_some() {
+                state.labels.subtitle.min_bounds().height
+            } else {
+                0.
+            },
+        );
         let cy = dial.pivot;
         let radius = dial.radius;
         let thickness = radius * self.data.thickness;
@@ -490,6 +520,7 @@ where
                 self.data,
                 ticks,
                 &state.labels.ticks,
+                &state.marks,
                 cx,
                 cy,
                 inner_radius,
@@ -861,51 +892,6 @@ fn draw_gradient_arc<R: geometry::Renderer>(
     seg(frame, end, start_angle + sweep_rad, 0.0, corner);
 }
 
-/// Compute tick positions as data values.
-fn compute_tick_values(data: &crate::mark::gauge::Gauge, ticks: &tick::Ticks, range: f64) -> Vec<f64> {
-    match &ticks.frequency {
-        tick::Frequency::Interval(_) => ticks
-            .interval(data.min, data.max)
-            .map_or_else(|| vec![data.min, data.max], |(values, _)| values),
-        tick::Frequency::Custom(vals) => vals.clone(),
-        tick::Frequency::FirstAndLast => vec![data.min, data.max],
-        tick::Frequency::EveryNthItem(n) => {
-            let step = *n as f64;
-            let mut vals = Vec::new();
-            let mut v = data.min;
-            while v <= data.max + 1e-9 {
-                vals.push(v);
-                v += step;
-            }
-            vals
-        }
-        tick::Frequency::EveryItem => {
-            // Auto nice ticks: ~5 ticks
-            let raw_step = range / 5.0;
-            let magnitude = 10.0_f64.powf(raw_step.log10().floor());
-            let residual = raw_step / magnitude;
-            let nice_step = if residual <= 1.5 {
-                magnitude
-            } else if residual <= 3.5 {
-                2.0 * magnitude
-            } else if residual <= 7.5 {
-                5.0 * magnitude
-            } else {
-                10.0 * magnitude
-            };
-
-            let mut vals = Vec::new();
-            let start = (data.min / nice_step).ceil() * nice_step;
-            let mut v = start;
-            while v <= data.max + 1e-9 {
-                vals.push(v);
-                v += nice_step;
-            }
-            vals
-        }
-    }
-}
-
 /// Format a tick value compactly.
 fn format_tick_value(v: f64) -> String {
     if v == v.floor() {
@@ -926,6 +912,7 @@ fn draw_ticks<R, P>(
     data: &crate::mark::gauge::Gauge,
     ticks: &tick::Ticks,
     tick_labels: &[paragraph::Plain<P>],
+    tick_values: &[f64],
     cx: f32,
     cy: f32,
     inner_radius: f32,
@@ -939,64 +926,69 @@ fn draw_ticks<R, P>(
     R: geometry::Renderer,
     P: text::Paragraph,
 {
-    let tick_values = compute_tick_values(data, ticks, range);
-    let mark_len = ticks.mark_length;
-    // Tick label font size scales with radius, matching [`Gauge::shape_labels`].
-    let tick_font_size = outer_radius * 0.1;
-
-    let tick_color = crate::core::Color {
-        a: 0.40,
-        ..text_pair.on_light
+    if ticks.style == tick::Style::None || outer_radius <= 0. || !range.is_finite() || range <= 0. {
+        return;
+    }
+    let marks = graduation::Marks::of(data, ticks);
+    let gap = marks.gap.at(outer_radius);
+    let mark_len = marks.major.at(outer_radius);
+    let mut previous = None;
+    let mut stroke = |angle: f32, major: bool| {
+        let len = mark_len * if major { 1. } else { 0.57 };
+        let (from, to) = match ticks.style {
+            tick::Style::Outset => (outer_radius + gap, outer_radius + gap + len),
+            tick::Style::Inset => ((inner_radius - gap - len).max(0.), (inner_radius - gap).max(0.)),
+            tick::Style::Cross => (inner_radius - len / 2., outer_radius + len / 2.),
+            tick::Style::None => return,
+        };
+        let (sin, cos) = angle.sin_cos();
+        let point = |radius| crate::core::Point::new(cx + radius * cos, cy + radius * sin);
+        let path = Path::line(point(from), point(to));
+        let color = crate::core::Color {
+            a: if major { 0.42 } else { 0.23 },
+            ..text_pair.on_light
+        };
+        frame.stroke(&path, crate::widget::canvas::Stroke {
+            width: if major { 1.5 } else { 1.25 },
+            style: crate::widget::canvas::Style::Solid(color),
+            ..Default::default()
+        });
     };
-
     for (i, v) in tick_values.iter().enumerate() {
         let proportion = ((v - data.min) / range).clamp(0.0, 1.0) as f32;
         let angle = start_angle + proportion * sweep_rad;
+        if let Some(prev) = previous
+            && angle > prev
+        {
+            let count = graduation::minors(data, ticks, (angle - prev) * outer_radius);
+            for step in 1..=count {
+                stroke(prev + (angle - prev) * f32::from(step) / (f32::from(count) + 1.), false);
+            }
+        }
+        stroke(angle, true);
+        previous = Some(angle);
 
-        // Compute radial line endpoints based on tick style
-        let (r_start, r_end) = match ticks.style {
-            tick::Style::Outset => (outer_radius, outer_radius + mark_len),
-            tick::Style::Inset => (inner_radius - mark_len, inner_radius),
-            tick::Style::Cross => (inner_radius - mark_len / 2.0, outer_radius + mark_len / 2.0),
-            tick::Style::None => continue,
-        };
-
-        let p0 = crate::core::Point::new(cx + r_start * angle.cos(), cy + r_start * angle.sin());
-        let p1 = crate::core::Point::new(cx + r_end * angle.cos(), cy + r_end * angle.sin());
-
-        let path = Path::new(|builder| {
-            builder.move_to(p0);
-            builder.line_to(p1);
-        });
-
-        frame.stroke(&path, crate::widget::canvas::Stroke {
-            width: 1.5,
-            style: crate::widget::canvas::Style::Solid(tick_color),
-            ..Default::default()
-        });
-
-        // Tick label
-        if data.show_tick_labels {
-            let label_r = match ticks.style {
-                tick::Style::Outset | tick::Style::Cross => outer_radius + mark_len + tick_font_size * 0.6,
-                tick::Style::Inset => inner_radius - mark_len - tick_font_size * 0.6,
+        if let Some(paragraph) = tick_labels.get(i) {
+            // Translate by the radial support of the measured label, so
+            // axis-aligned and oblique ticks leave the same clear space.
+            let (sin, cos) = angle.sin_cos();
+            let bounds = paragraph.min_bounds();
+            let clearance = 0.035 * outer_radius + 0.5 * (bounds.width * cos.abs() + bounds.height * sin.abs());
+            let offset = match ticks.style {
+                tick::Style::Outset => outer_radius + gap + mark_len + clearance,
+                tick::Style::Cross => outer_radius + mark_len * 0.5 + clearance,
+                tick::Style::Inset => inner_radius - gap - mark_len - clearance,
                 tick::Style::None => continue,
             };
-            let label_pos = crate::core::Point::new(cx + label_r * angle.cos(), cy + label_r * angle.sin());
-
-            // `fill_text` centered the glyph box on `label_pos`; shift by half
-            // the cached paragraph's `min_bounds` so `fill_paragraph`'s
-            // top-left origin reproduces Center/Center.
-            if let Some(paragraph) = tick_labels.get(i) {
-                let bounds = paragraph.min_bounds();
-                let anchor =
-                    crate::core::Point::new(label_pos.x - bounds.width / 2.0, label_pos.y - bounds.height / 2.0);
-                let color = crate::core::Color {
-                    a: 0.5,
-                    ..text_pair.on_light
-                };
-                label_draws.push((i, anchor, color));
-            }
+            let anchor = crate::core::Point::new(
+                cx + offset * cos - bounds.width / 2.,
+                cy + offset * sin - bounds.height / 2.,
+            );
+            let color = crate::core::Color {
+                a: 0.58,
+                ..text_pair.on_light
+            };
+            label_draws.push((i, anchor, color));
         }
     }
 }
