@@ -55,6 +55,48 @@ fn zero_points_fit_the_frame_and_stay_on_their_ticks() {
 }
 
 #[test]
+fn line_markers_follow_visible_labels_unless_overridden() {
+    use crate::line::marker::{self, Shape};
+
+    let draw = |line| {
+        record(
+            &crate::data(line)
+                .x_axis_bounds(0., 2.)
+                .y_axis_bounds(0., 2.)
+                .animate(false),
+        )
+    };
+    let plain = crate::line([0., 1., 2.]).color(MARKS[0]);
+    assert!(marks(&draw(plain.clone())).is_empty());
+    let named = plain.data_labels((Position::Right + Show::LastOnly).format(|_| "Series A".into()));
+    let shown = draw(named.clone());
+    label(&shown, "Series A", |_| true);
+    let plot = shown.plot_bounds()[0];
+    let dots = marks(&shown);
+    assert_eq!(dots.len(), 1);
+    let (color, dot) = dots[0];
+    assert_eq!(color, MARKS[0]);
+    assert!(dot.center().distance(Point::new(plot.x + plot.width, plot.y)) < 0.01);
+    assert!(marks(&draw(named.clone().markers(None))).is_empty());
+    let first = Marker::new()
+        .shape(Shape::Square)
+        .show(marker::Show::FirstOnly)
+        .size(10.);
+    let squares = marks(&draw(named.markers(first)));
+    assert_eq!(squares.len(), 1);
+    assert_eq!(squares[0].1.width, 10.);
+    assert!(squares[0].1.center_x() < plot.center_x());
+
+    let clustered = crate::line([(0., 1.), (0.001, 1.), (1., 1.), (2., 2.), (3., 1.)])
+        .color(MARKS[0])
+        .data_labels((Position::Above + Show::Any).format(|y| if y == 2. { String::new() } else { "One".into() }));
+    let shown = draw(clustered);
+    let dots = marks(&shown);
+    assert_eq!(dots.len(), 1, "skip overlapping, blank and clipped anchors");
+    assert!(dots[0].1.center().distance(shown.plot_bounds()[0].center()) < 0.01);
+}
+
+#[test]
 fn sparse_xy_labels_the_selected_point_below_its_marker() {
     let dots: Vec<_> = (0..=40)
         .map(|i| (i as f64, if i == 10 { 30000. } else { f64::NAN }))

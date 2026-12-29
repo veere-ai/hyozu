@@ -59,6 +59,8 @@ pub struct Line {
     pub(crate) label: Option<label::Label>,
     /// Marker configuration
     pub(crate) marker: Option<marker::Marker>,
+    /// Only an untouched line infers anchors from its placed labels.
+    pub(crate) mark_labels: bool,
     /// Optional name for this line (used in legends).
     pub(crate) name: Option<String>,
     /// Dash pattern for the line stroke.
@@ -99,6 +101,7 @@ pub fn line(data: impl IntoDatums) -> Line {
         width: 2.0,
         label: None,
         marker: None,
+        mark_labels: true,
         name: None,
         style: LineStyle::Solid,
         interpolation: Interpolation::Linear,
@@ -220,7 +223,10 @@ impl Line {
         self.label.as_mut()
     }
 
-    /// Configure markers for the line points.
+    /// Configure markers for the line points. By default, visible labels
+    /// get a circle in the line color where adjacent anchors have room.
+    /// An explicit configuration replaces this behavior. Pass `None` to
+    /// hide markers even at labeled points.
     ///
     /// # Examples
     ///
@@ -235,6 +241,7 @@ impl Line {
     /// let mark = line([1, 2, 3, 4]).markers(Shape::Diamond + Show::FirstAndLast);
     /// ```
     pub fn markers(mut self, marker: impl Into<Option<marker::Marker>>) -> Self {
+        self.mark_labels = false;
         self.marker = marker.into();
         self
     }

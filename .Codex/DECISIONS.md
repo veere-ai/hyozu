@@ -1061,3 +1061,34 @@ The guide, projected centers and hit targets continue to use the same coordinate
 ### Followups
 
 Revisit if another mark needs a different clearance than its hit radius.
+
+## D35 — Anchor sparse line labels at their samples
+
+**Date** 2026-12-28 · **Context** be9693e · **Status** decided
+
+### Issue
+
+An end label can move to clear another series. Readers need to see which sample it identifies.
+
+### Investigation
+
+At be9693e, `src/chart/plot_area/line.rs` lines 214–271 retained the original indices of placed labels. The marker builder at `src/data/mark/line.rs` line 237 treated an explicit hide like an untouched line.
+
+### Options
+
+| | A — Explicit only | **B — Anchor visible labels** | C — Mark all samples |
+|---|---|---|---|
+| Sparse labels | Requires manual pairing | **Follows placement and clipping** | Adds dots to unlabeled samples |
+| Density | Author decides | **Check distances in pixels** | Dots can merge into a stroke |
+
+### Decision
+
+**Use B.** A line with no marker override draws a circle in its series color at each labeled observation. Omit both automatic dots when adjacent labeled centers are less than one diameter apart. An explicit marker configuration, including `None`, replaces this default.
+
+### Why
+
+Layout knows which labels survived projection and where their samples sit. It can keep an isolated endpoint visible even on a dense line. Legend swatches continue to reflect only explicit markers.
+
+### Followups
+
+Revisit if a future series label has no associated sample.

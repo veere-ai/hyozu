@@ -1,6 +1,6 @@
-use crate::core::Rectangle;
 use crate::core::layout::Limits;
 use crate::core::widget::{Tree, tree};
+use crate::core::{Point, Rectangle, Size};
 use crate::data::Datum;
 
 use crate::widget::renderer::geometry;
@@ -221,6 +221,17 @@ pub struct Insets {
 }
 
 impl Insets {
+    /// Seat the whole marker in the frame without moving its center off the tick.
+    fn marker(&mut self, size: Size, point: Point, radius: f32) {
+        if !(0.0..=1.0).contains(&point.x) || !(0.0..=1.0).contains(&point.y) {
+            return;
+        }
+        self.left = self.left.max(required(size.width, 1. - point.x, radius));
+        self.right = self.right.max(required(size.width, point.x, radius));
+        self.top = self.top.max(required(size.height, 1. - point.y, radius));
+        self.bottom = self.bottom.max(required(size.height, point.y, radius));
+    }
+
     fn include(&mut self, other: Self) {
         self.left = self.left.max(other.left);
         self.right = self.right.max(other.right);
@@ -925,7 +936,7 @@ where
                 }
                 Series::Line(line) if !line.data.name().is_some_and(|name| hidden.contains(name)) => {
                     let domain = domains.for_side(self.axis_side[i]);
-                    fixed.include(line.min_insets(state.downcast_ref(), plot_size, domain));
+                    fixed.include(line.min_insets(state.downcast_ref(), plot_size, domain, zoomed));
                 }
                 Series::Xy(xy) if !xy.data.name().is_some_and(|name| hidden.contains(name)) => {
                     let domain = domains.for_side(self.axis_side[i]);

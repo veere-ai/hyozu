@@ -42,6 +42,8 @@ where
     pub label_texts: Vec<String>,
     /// Original datum for each measured label, including noncontiguous selections.
     pub label_indices: Vec<usize>,
+    /// Anchors for placed line labels that have clear space at the sample.
+    label_markers: Vec<Point>,
     /// Connectors for labels displaced from their natural anchor.
     pub leaders: Vec<(Point, Point)>,
     /// Data-label paragraphs, shaped once in `layout` and rendered in `draw`
@@ -107,6 +109,7 @@ impl<P: text::Paragraph + 'static> State<P> {
                 bar_width: 0.0,
                 label_texts: Vec::new(),
                 label_indices: Vec::new(),
+                label_markers: Vec::new(),
                 leaders: Vec::new(),
                 labels: Vec::new(),
                 label_positions: Vec::new(),
@@ -130,6 +133,7 @@ impl<P: text::Paragraph + 'static> State<P> {
     ) {
         self.label_texts.clear();
         self.label_indices.clear();
+        self.label_markers.clear();
         self.leaders.clear();
         self.label_positions.clear();
         self.label_rects.clear();
@@ -149,8 +153,11 @@ impl<P: text::Paragraph + 'static> State<P> {
         let hint_factor = renderer.hint_factor();
 
         for (datum, point) in selected(points, label_config.show) {
-            self.label_indices.push(datum);
             let label_text = (label_config.format)(point.y);
+            if label_text.trim().is_empty() {
+                continue;
+            }
+            self.label_indices.push(datum);
             let index = self.label_texts.len();
             if index == self.labels.len() {
                 self.labels.push(paragraph::Plain::default());
@@ -336,14 +343,28 @@ where
         state.shape_labels(&self.data.points, self.data.label.as_ref(), renderer, design);
     }
 
-    pub(super) fn min_insets(&self, state: &State<Renderer::Paragraph>, size: Size, domain: &Domain) -> super::Insets {
-        state.min_insets(
+    pub(super) fn min_insets(
+        &self,
+        state: &State<Renderer::Paragraph>,
+        size: Size,
+        domain: &Domain,
+        zoomed: bool,
+    ) -> super::Insets {
+        let mut insets = state.min_insets(
             |i| self.data.points[i],
             self.data.label.as_ref(),
             size,
             domain,
             |_| self.clearance(),
-        )
+        );
+        if self.data.mark_labels && !zoomed {
+            let unit = Rectangle::with_size(Size::new(1., 1.));
+            let radius = marker::Marker::default().size / 2.;
+            for &i in &state.label_indices {
+                insets.marker(size, to_pixel(domain, unit, self.data.points[i]), radius);
+            }
+        }
+        insets
     }
 
     /// Standalone marks shape their own labels. A chart shapes them before
@@ -404,6 +425,22 @@ where
 
     pub(super) fn place(&self, state: &mut State<Renderer::Paragraph>, field: &mut Field) {
         state.place(self.data.label.as_ref(), field, None, |_| self.clearance());
+        if !self.data.mark_labels {
+            return;
+        }
+        // Use surviving labels, not every observation. A lone endpoint
+        // stays readable even when its underlying series is very dense.
+        let diameter = marker::Marker::default().size;
+        let indices = &state.label_indices;
+        for (slot, &datum) in indices.iter().enumerate() {
+            let point = state.pixel_points[datum];
+            let overlaps = |&other: &usize| point.distance(state.pixel_points[other]) < diameter;
+            if indices[..slot].last().is_some_and(overlaps) || indices.get(slot + 1).is_some_and(overlaps) {
+                continue;
+            }
+            state.label_markers.push(point);
+            field.reserve(Rectangle::new(point, Size::ZERO).expand(diameter / 2.));
+        }
     }
 
     /// Draws the line using pre-calculated pixel coordinates
@@ -552,6 +589,9 @@ where
                     &Path::line(point, edge),
                     Stroke::default().with_color(color).with_width(1.),
                 );
+            }
+            for &point in &state.label_markers {
+                frame.fill(&Path::circle(point, marker::Marker::default().size / 2.), color);
             }
         }
 
