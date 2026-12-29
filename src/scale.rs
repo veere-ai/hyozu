@@ -165,6 +165,18 @@ impl Scale<f64> {
     }
 }
 
+/// Smallest common precision for a short run of numeric labels. Ignore
+/// floating-point noise from interpolation and round repeating fractions.
+pub(crate) fn tick_decimals(values: &[f64]) -> usize {
+    let exact = |decimals: i32| {
+        let scale = 10f64.powi(decimals);
+        values
+            .iter()
+            .all(|v| ((v * scale).round() - v * scale).abs() < 1e-6 * scale)
+    };
+    (0..=3).find(|&d| exact(d)).unwrap_or(3) as usize
+}
+
 /// Built-in `f64` formatter: integer-valued numbers render without a
 /// fractional part, otherwise one decimal. The fallback used when no
 /// chain layer supplies a format closure.

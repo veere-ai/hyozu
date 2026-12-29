@@ -242,9 +242,8 @@ where
                 state.labels.ticks.push(paragraph::Plain::default());
             }
             state.labels.ticks.truncate(tick_values.len());
-            for (i, v) in tick_values.iter().enumerate() {
-                let content = format_tick_value(*v);
-                fit(&mut state.labels.ticks[i], &content, tick_font_size, radius * 0.24);
+            for (label, content) in state.labels.ticks.iter_mut().zip(tick_labels(tick_values)) {
+                fit(label, &content, tick_font_size, radius * 0.24);
             }
         } else {
             state.labels.ticks.clear();
@@ -892,13 +891,26 @@ fn draw_gradient_arc<R: geometry::Renderer>(
     seg(frame, end, start_angle + sweep_rad, 0.0, corner);
 }
 
-/// Format a tick value compactly.
-fn format_tick_value(v: f64) -> String {
-    if v == v.floor() {
-        format!("{}", v as i64)
-    } else {
-        format!("{:.1}", v)
-    }
+/// Keep exact quarter marks and compact endpoints on the same dial.
+fn tick_labels(values: &[f64]) -> impl Iterator<Item = String> {
+    let decimals = crate::scale::tick_decimals(values);
+    values.iter().map(move |value| {
+        let mut label = format!("{value:.decimals$}");
+        if decimals > 0 {
+            label.truncate(label.trim_end_matches('0').trim_end_matches('.').len());
+        }
+        if label == "-0" {
+            label.remove(0);
+        }
+        label
+    })
+}
+
+#[test]
+fn quarter_marks_read_their_values_without_padding_the_ends() {
+    let labels = tick_labels(&[-0., 0.25, 0.5, 0.75, 1.]).collect::<Vec<_>>();
+    assert_eq!(labels, ["0", "0.25", "0.5", "0.75", "1"]);
+    assert_eq!(tick_labels(&[0., 50., 100.]).collect::<Vec<_>>(), ["0", "50", "100"]);
 }
 
 /// Draw tick mark lines into `frame` and collect the Center/Center anchors

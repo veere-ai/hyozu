@@ -59,13 +59,7 @@ impl Label {
                 .map(|&v| crate::chart::plot_area::choropleth::format_legend_value(v))
                 .collect();
         }
-        let exact = |decimals: i32| {
-            let scale = 10f64.powi(decimals);
-            values
-                .iter()
-                .all(|v| ((v * scale).round() - v * scale).abs() < 1e-6 * scale.max(1.0))
-        };
-        let decimals = (0..=3).find(|&d| exact(d)).unwrap_or(3) as usize;
+        let decimals = scale::tick_decimals(values);
         values
             .iter()
             .map(|v| {
