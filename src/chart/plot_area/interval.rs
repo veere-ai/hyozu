@@ -1,4 +1,4 @@
-//! Fill a straight path to a peer or to zero. The original observations
+//! Fill a path to a peer, zero or the bottom edge. The original observations
 //! remain the only points available to labels and interaction.
 
 use super::{Domains, PlotArea, Series, line};
@@ -19,8 +19,14 @@ pub(super) struct Fill {
     paths: Vec<Region>,
 }
 
+#[derive(Clone, Copy)]
+enum Ink {
+    Color(Color),
+    Stroke(f32),
+}
+
 struct Region {
-    color: Color,
+    ink: Ink,
     path: Path,
     fade: Option<[f32; 2]>,
 }
@@ -32,7 +38,7 @@ impl<'a, Message: 'a, Renderer: text::Renderer + geometry::Renderer> PlotArea<'a
             let Some(fill) = source.data.fill.as_deref() else {
                 continue;
             };
-            if source.data.interpolation != Interpolation::Linear {
+            if source.data.interpolation != Interpolation::Linear && source.data.fade_to_bottom().is_none() {
                 continue;
             }
             let state = |j: usize| children[j].state.downcast_ref::<line::State<Renderer::Paragraph>>();
@@ -58,33 +64,37 @@ impl<'a, Message: 'a, Renderer: text::Renderer + geometry::Renderer> PlotArea<'a
                     (
                         Some(j),
                         regions(&source.path, &state(j).path),
-                        Some(*above),
-                        Some(*below),
-                        false,
+                        Some(Ink::Color(*above)),
+                        Some(Ink::Color(*below)),
+                        None,
                     )
                 }
                 crate::line::Fill::Zero { above, below, fade } => {
                     if mapping.transform == Transform::Log {
                         continue;
                     }
-                    let Some(first) = source.path.first().and_then(|run| run.first()) else {
-                        continue;
-                    };
-                    let Some(last) = source.path.last().and_then(|run| run.last()) else {
-                        continue;
-                    };
                     // Clip an off-screen zero to the plot, never to the
                     // extents of a run. The source gaps remain intact.
                     let zero = source.zero_y.clamp(rect.y, rect.y + rect.height);
-                    let baseline = [vec![Point::new(first.x, zero), Point::new(last.x, zero)]];
-                    (None, regions(&source.path, &baseline), *above, *below, *fade)
+                    (
+                        None,
+                        to_edge(&source.path, zero),
+                        above.map(Ink::Color),
+                        below.map(Ink::Color),
+                        fade.then_some(source.zero_y),
+                    )
+                }
+                crate::line::Fill::Bottom { opacity } => {
+                    let bottom = rect.y + rect.height;
+                    let ink = Some(Ink::Stroke(*opacity));
+                    (None, to_edge(&source.path, bottom), ink, ink, Some(bottom))
                 }
             };
             let paths = spans
                 .into_iter()
                 .filter_map(|region| {
                     let upper = region[0][0].y < region[0][1].y || region[1][0].y < region[1][1].y;
-                    let color = if upper != reversed { above } else { below }?;
+                    let ink = if upper != reversed { above } else { below }?;
                     let path = Path::new(|builder| {
                         builder.move_to(region[0][0]);
                         for pair in &region[1..] {
@@ -97,8 +107,8 @@ impl<'a, Message: 'a, Renderer: text::Renderer + geometry::Renderer> PlotArea<'a
                     });
                     // Share a scale across runs and forecast boundaries.
                     let edge = if upper { rect.y } else { rect.y + rect.height };
-                    let fade = (fade && source.zero_y != edge).then_some([source.zero_y, edge]);
-                    Some(Region { color, path, fade })
+                    let fade = fade.filter(|&base| base != edge).map(|base| [base, edge]);
+                    Some(Region { ink, path, fade })
                 })
                 .collect();
             children[i]
@@ -115,6 +125,7 @@ impl<'a, Message: 'a, Renderer: text::Renderer + geometry::Renderer> PlotArea<'a
         design: &D,
         bounds: Rectangle,
         hidden: &HashSet<String>,
+        palette: &crate::palette::Resolved,
     ) {
         let visible = |i: usize| {
             let Series::Line(line) = &self.series[i] else {
@@ -130,7 +141,8 @@ impl<'a, Message: 'a, Renderer: text::Renderer + geometry::Renderer> PlotArea<'a
             Some(state)
         };
         for (i, series) in self.series.iter().enumerate() {
-            if !matches!(series, Series::Line(line) if line.data.fill.is_some()) {
+            let Series::Line(line) = series else { continue };
+            if line.data.fill.is_none() {
                 continue;
             }
             let Some(fill) = visible(i).and_then(|state| state.interval.as_ref()) else {
@@ -140,13 +152,22 @@ impl<'a, Message: 'a, Renderer: text::Renderer + geometry::Renderer> PlotArea<'a
                 continue;
             }
             let mut frame = Frame::new(renderer, bounds.size());
-            let roles = design.semantic_seed(design.seed());
+            let seed = design.seed();
+            let roles = design.semantic_seed(seed);
+            let background = design.background_color();
+            let pair = design.text_pair();
+            let mut stroke = None;
             for region in &fill.paths {
-                let color = region
-                    .color
-                    .resolve(design.background_color(), design.text_pair(), &roles, None);
-                if let Some([zero, edge]) = region.fade {
-                    let gradient = Linear::new(Point::new(0., zero), Point::new(0., edge))
+                let color = match region.ink {
+                    Ink::Color(color) => color.resolve(background, pair, &roles, None),
+                    Ink::Stroke(opacity) => stroke
+                        .get_or_insert_with(|| {
+                            line.stroke_color(palette, self.color_offset_for(i, 0), background, pair, &seed, &roles)
+                        })
+                        .scale_alpha(opacity),
+                };
+                if let Some([base, edge]) = region.fade {
+                    let gradient = Linear::new(Point::new(0., base), Point::new(0., edge))
                         .add_stop(0., crate::core::Color { a: 0., ..color })
                         .add_stop(1., color);
                     frame.fill(&region.path, gradient);
@@ -160,6 +181,16 @@ impl<'a, Message: 'a, Renderer: text::Renderer + geometry::Renderer> PlotArea<'a
             });
         }
     }
+}
+
+fn to_edge(path: &[Vec<Point>], y: f32) -> Vec<Vec<[Point; 2]>> {
+    let Some(first) = path.first().and_then(|run| run.first()) else {
+        return Vec::new();
+    };
+    let Some(last) = path.last().and_then(|run| run.last()) else {
+        return Vec::new();
+    };
+    regions(path, &[vec![Point::new(first.x, y), Point::new(last.x, y)]])
 }
 
 // Order the stroke segments left to right, never joining across runs.

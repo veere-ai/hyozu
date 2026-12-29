@@ -1618,7 +1618,14 @@ where
         }
 
         // A comparison sits behind both of its strokes, in either order.
-        self.draw_intervals(&tree.children, renderer, design, layout.bounds(), hidden_series);
+        self.draw_intervals(
+            &tree.children,
+            renderer,
+            design,
+            layout.bounds(),
+            hidden_series,
+            palette,
+        );
 
         // Draw each series
         for (i, series) in self.series.iter().enumerate() {

@@ -57,6 +57,9 @@ pub(crate) enum Fill {
         above: Color,
         below: Color,
     },
+    Bottom {
+        opacity: f32,
+    },
     Zero {
         above: Option<Color>,
         below: Option<Color>,
@@ -256,7 +259,7 @@ impl Line {
     pub fn fill_to_value(&self) -> Option<(&str, Color, Color)> {
         match self.fill.as_deref()? {
             Fill::Peer { target, above, below } => Some((target, *above, *below)),
-            Fill::Zero { .. } => None,
+            Fill::Zero { .. } | Fill::Bottom { .. } => None,
         }
     }
 
@@ -279,7 +282,27 @@ impl Line {
     pub fn fill_to_zero_value(&self) -> Option<(Option<Color>, Option<Color>, bool)> {
         match self.fill.as_deref()? {
             Fill::Zero { above, below, fade } => Some((*above, *below, *fade)),
-            Fill::Peer { .. } => None,
+            Fill::Peer { .. } | Fill::Bottom { .. } => None,
+        }
+    }
+
+    /// Fade the stroke's own ink to transparent at the bottom of the plot.
+    /// The opacity at the top is a fraction of the stroke opacity. The axis
+    /// domain is unchanged, including when the line crosses zero.
+    /// This replaces any previous fill. Zero or non-finite opacity clears it.
+    pub fn set_fade_to_bottom(&mut self, opacity: f32) {
+        self.fill = (opacity.is_finite() && opacity > 0.).then(|| {
+            Box::new(Fill::Bottom {
+                opacity: opacity.min(1.),
+            })
+        });
+    }
+
+    /// The maximum opacity fraction of a fade to the bottom of the plot.
+    pub fn fade_to_bottom(&self) -> Option<f32> {
+        match self.fill.as_deref()? {
+            Fill::Bottom { opacity } => Some(*opacity),
+            _ => None,
         }
     }
 

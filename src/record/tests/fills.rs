@@ -329,3 +329,43 @@ fn zero_fills_split_the_rendered_stroke_and_fade_on_the_selected_side() {
     let positive = data(line([1., 2.]).fill_to_zero(above, None, false));
     assert!(marks(&record(&positive.y_log())).is_empty());
 }
+
+#[test]
+fn a_fade_uses_the_stroke_and_plot_bottom_across_zero_and_gaps() {
+    use super::{Paint, Primitive, Style, record};
+    use crate::widget::renderer::geometry::Gradient;
+    use crate::{data, line};
+
+    let mut source = line([3., -1., f64::NAN, -1., -2.]).color(MARKS[0]);
+    source.set_fade_to_bottom(0.3);
+    assert_eq!(source.fade_to_bottom(), Some(0.3));
+    assert!(source.fill_to_zero_value().is_none());
+    for reverse in [false, true] {
+        let chart = data(source.clone()).x_axis_bounds(0., 4.).y_axis_bounds(-3., 4.);
+        let chart = if reverse {
+            chart.y_axis(|axis| axis.reverse())
+        } else {
+            chart
+        };
+        let drawing = record(&chart);
+        let fills = drawing
+            .primitives()
+            .iter()
+            .filter_map(|primitive| {
+                let Primitive::Path(path) = primitive else { return None };
+                let Paint::Fill(fill) = path.paint() else { return None };
+                let Style::Gradient(Gradient::Linear(gradient)) = fill.style() else {
+                    return None;
+                };
+                Some(gradient)
+            })
+            .collect::<Vec<_>>();
+        let [left, right] = fills.as_slice() else {
+            panic!("one continuous fill on each side of the gap")
+        };
+        assert_eq!(left, right);
+        assert!((left.start.y - left.end.y - drawing.plot_bounds()[0].height).abs() < 0.01);
+        assert_eq!(left.stops.as_slice()[0].color.a, 0.);
+        assert_eq!(left.stops.as_slice()[1].color, MARKS[0].scale_alpha(0.3));
+    }
+}

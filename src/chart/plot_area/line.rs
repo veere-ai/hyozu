@@ -453,6 +453,22 @@ where
         }
     }
 
+    pub(super) fn stroke_color(
+        &self,
+        palette: &crate::palette::Resolved,
+        offset: usize,
+        background: crate::core::Color,
+        text_pair: crate::color::Pair,
+        seed: &crate::palette::Seed,
+        roles: &crate::palette::Seed,
+    ) -> crate::core::Color {
+        if let Some(color) = self.data.color {
+            color.resolve(background, text_pair, roles, None)
+        } else {
+            palette.get(offset).resolve(background, text_pair, seed, None)
+        }
+    }
+
     /// Draws the line using pre-calculated pixel coordinates
     #[allow(clippy::too_many_arguments)]
     pub fn draw<Theme>(
@@ -515,12 +531,7 @@ where
         // Get the layout bounds to offset the line to its actual screen position
         let layout_bounds = layout.bounds();
 
-        // Determine color for this line
-        let color = if let Some(data_color) = self.data.color {
-            data_color.resolve(background, text_pair, &roles, None)
-        } else {
-            palette.get(color_offset).resolve(background, text_pair, &seed, None)
-        };
+        let color = self.stroke_color(palette, color_offset, background, text_pair, &seed, &roles);
 
         // Sweep: with a previous-layout snapshot (data change), each
         // vertex lerps component-wise from its prev position to its cur
