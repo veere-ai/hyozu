@@ -117,7 +117,10 @@ impl Data {
             return None;
         }
         let scene::Entries {
-            entries, role_colors, ..
+            entries,
+            role_colors,
+            bars,
+            ..
         } = scene::legend_entries_for(self);
         if entries.is_empty()
             || entries
@@ -157,7 +160,12 @@ impl Data {
                 },
                 LegendSwatch::Pattern(pattern) => {
                     let ink = pattern::Ink::resolve(&pattern, color, background, text, &seed);
-                    let swatch = super::hatch(&pattern, size * super::PATTERN_SWATCH_SCALE)
+                    let scale = if bars[index].is_some() {
+                        super::SWATCH_SCALE
+                    } else {
+                        super::PATTERN_SWATCH_SCALE
+                    };
+                    let swatch = super::hatch(&pattern, size * scale)
                         .foreground(ink.foreground)
                         .background(ink.background);
                     Sample::Pattern(swatch)

@@ -87,9 +87,9 @@ where
         tree: &Tree,
         renderer: &mut Renderer,
         theme: &Theme,
-        style: &renderer::Style,
+        _style: &renderer::Style,
         layout: Layout,
-        cursor: mouse::Cursor,
+        _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
         let chart = &self.0;
@@ -97,7 +97,8 @@ where
             Some(d) => d,
             None => theme,
         };
-        super::draw_background(renderer, &(chart.style)(design), layout.bounds());
+        let style = (chart.style)(design);
+        super::draw_background(renderer, &style, layout.bounds());
         let Some(legend) = chart.scene.legend() else { return };
         let Some(clip) = layout.bounds().intersection(viewport) else {
             return;
@@ -107,13 +108,13 @@ where
         };
         let palette = chart.scene.resolve_palette(design);
         renderer.with_layer(clip, |renderer| {
-            legend.draw(
+            legend.draw_keys(
                 child,
                 renderer,
                 design,
-                style,
+                style.corners,
                 layout,
-                cursor,
+                None,
                 &clip,
                 &palette,
                 &Default::default(),

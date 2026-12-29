@@ -4,6 +4,7 @@ pub use key::Signature;
 
 use std::collections::HashSet;
 
+use crate::core::border::Radius;
 use crate::core::layout::Limits;
 use crate::core::text::paragraph;
 use crate::core::widget::{Tree, tree};
@@ -11,6 +12,7 @@ use crate::core::{Point, Rectangle, Size, text};
 use crate::data::legend::{Anchor, Orientation};
 use crate::data::mark::{LegendEntry, LegendSwatch};
 use crate::line::LineStyle;
+use crate::mark::bar::Direction;
 use crate::scale;
 use crate::widget::canvas::{Frame, LineCap, LineDash, Path, Stroke};
 use crate::widget::renderer::geometry;
@@ -73,6 +75,34 @@ where
     pub formatted_values: Vec<Option<String>>,
 }
 
+/// The plot child supplying an automatic bar key. Every series in one
+/// bar mark has the same thickness, including the unnamed series.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Bar {
+    pub index: usize,
+    pub direction: Direction,
+}
+
+impl Bar {
+    fn radius<P: text::Paragraph + 'static>(&self, side: f32, corners: Radius, plot: Option<&Tree>) -> f32 {
+        let bar = plot.and_then(|plot| plot.children.get(self.index)).and_then(|child| {
+            let state = child.state.downcast_ref::<super::plot_area::bars::State<P>>();
+            state.series_rects.iter().find_map(|series| series.first())
+        });
+        // Independent legends have no plot geometry. Use the unscaled
+        // corner there, still capped to retain a square silhouette.
+        let thickness = bar.map_or(side, |rect| match self.direction {
+            Direction::Horizontal => rect.height,
+            Direction::Vertical => rect.width,
+        });
+        key_radius(side, thickness, self.direction.end_radius(corners))
+    }
+}
+
+fn key_radius(side: f32, thickness: f32, radius: f32) -> f32 {
+    (radius.max(0.) * side / thickness.max(f32::EPSILON)).min(side * 0.25)
+}
+
 /// A Legend displays a key for the chart's data series.
 pub struct Legend<'a, Message, Renderer>
 where
@@ -82,6 +112,7 @@ where
     /// Explicit bar, line and area colors use display roles. A square swatch alone
     /// cannot distinguish a bar from a pie slice or a map marker.
     pub(super) role_colors: Vec<bool>,
+    pub(super) bars: Vec<Option<Bar>>,
     anchor: Anchor,
     orientation: Orientation,
     text: crate::text::Style,
@@ -123,6 +154,7 @@ where
         Self {
             entries,
             role_colors: Vec::new(),
+            bars: Vec::new(),
             anchor,
             orientation,
             text,
@@ -131,6 +163,14 @@ where
             legend_value_format,
             entry_value_format,
             _marker: std::marker::PhantomData,
+        }
+    }
+
+    fn key_width(&self, index: usize, font_size: f32) -> f32 {
+        if self.bars.get(index).is_some_and(Option::is_some) {
+            font_size * SWATCH_SCALE
+        } else {
+            swatch_width(&self.entries[index].swatch, font_size)
         }
     }
 
@@ -268,7 +308,7 @@ where
                 line_height: text::LineHeight::default(),
                 font: label_font,
                 align_x: text::Alignment::Left,
-                align_y: crate::core::alignment::Vertical::Top,
+                align_y: crate::core::alignment::Vertical::Center,
                 shaping: text::Shaping::Basic,
                 wrapping: text::Wrapping::None,
                 ellipsis: text::Ellipsis::default(),
@@ -298,7 +338,7 @@ where
                         line_height: text::LineHeight::default(),
                         font: label_font,
                         align_x: text::Alignment::Left,
-                        align_y: crate::core::alignment::Vertical::Top,
+                        align_y: crate::core::alignment::Vertical::Center,
                         shaping: text::Shaping::Basic,
                         wrapping: text::Wrapping::None,
                         ellipsis: text::Ellipsis::default(),
@@ -327,17 +367,15 @@ where
         let entry_widths: Vec<f32> = if table_mode {
             let name_col = state.name_column_width;
             let value_col = state.value_column_width;
-            self.entries
-                .iter()
-                .map(|entry| {
-                    swatch_width(&entry.swatch, font_size) + SWATCH_TEXT_GAP + name_col + COLUMN_GAP + value_col
-                })
+            (0..self.entries.len())
+                .map(|i| self.key_width(i, font_size) + SWATCH_TEXT_GAP + name_col + COLUMN_GAP + value_col)
                 .collect()
         } else {
-            self.entries
+            state
+                .widths
                 .iter()
-                .zip(state.widths.iter())
-                .map(|(entry, tw)| swatch_width(&entry.swatch, font_size) + SWATCH_TEXT_GAP + tw)
+                .enumerate()
+                .map(|(i, tw)| self.key_width(i, font_size) + SWATCH_TEXT_GAP + tw)
                 .collect()
         };
 
@@ -409,7 +447,7 @@ where
                 0.0
             };
             for &(entry_idx, x_offset) in row {
-                let sw = swatch_width(&self.entries[entry_idx].swatch, font_size);
+                let sw = self.key_width(entry_idx, font_size);
                 let width = if table_mode {
                     sw + SWATCH_TEXT_GAP + name_col + COLUMN_GAP + value_col
                 } else {
@@ -440,6 +478,35 @@ where
         layout: crate::core::Layout,
         _cursor: crate::core::mouse::Cursor,
         viewport: &crate::core::Rectangle,
+        palette: &crate::palette::Resolved,
+        hidden_series: &HashSet<String>,
+    ) where
+        Theme: crate::design::Design + ?Sized,
+        Renderer: crate::core::Renderer,
+    {
+        self.draw_keys(
+            tree,
+            renderer,
+            design,
+            design.corners(),
+            layout,
+            None,
+            viewport,
+            palette,
+            hidden_series,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_keys<Theme>(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        design: &Theme,
+        corners: Radius,
+        layout: crate::core::Layout,
+        plot: Option<&Tree>,
+        viewport: &Rectangle,
         palette: &crate::palette::Resolved,
         hidden_series: &HashSet<String>,
     ) where
@@ -500,7 +567,13 @@ where
                 };
                 let swatch_color = dim(raw_swatch);
 
-                let sw = swatch_width(&entry.swatch, font_size);
+                let sw = self.key_width(entry_idx, font_size);
+                let radius = self
+                    .bars
+                    .get(entry_idx)
+                    .copied()
+                    .flatten()
+                    .map_or(2., |bar| bar.radius::<Renderer::Paragraph>(sw, corners, plot));
 
                 match &entry.swatch {
                     LegendSwatch::Square => {
@@ -513,7 +586,7 @@ where
                                     height: square_size,
                                 },
                                 border: crate::core::Border {
-                                    radius: 2.0.into(),
+                                    radius: radius.into(),
                                     ..Default::default()
                                 },
                                 ..Default::default()
@@ -526,6 +599,7 @@ where
                             renderer,
                             Point::new(x, row_y + (font_size - sw) / 2.0),
                             sw,
+                            radius,
                             pattern,
                             raw_swatch,
                             background,
@@ -567,7 +641,7 @@ where
                         size: font_size.into(),
                         font,
                         align_x: crate::core::alignment::Horizontal::Left.into(),
-                        align_y: crate::core::alignment::Vertical::Top,
+                        align_y: crate::core::alignment::Vertical::Center,
                         line_height: crate::core::text::LineHeight::default(),
                         shaping: crate::core::text::Shaping::Basic,
                         wrapping: crate::core::text::Wrapping::None,
@@ -578,7 +652,7 @@ where
                         letter_spacing: Default::default(),
                         weight: None,
                     },
-                    crate::core::Point::new(x + sw + SWATCH_TEXT_GAP, row_y),
+                    crate::core::Point::new(x + sw + SWATCH_TEXT_GAP, row_y + font_size / 2.),
                     dim(text_color),
                     *viewport,
                 );
@@ -600,7 +674,7 @@ where
                             size: font_size.into(),
                             font,
                             align_x: crate::core::alignment::Horizontal::Right.into(),
-                            align_y: crate::core::alignment::Vertical::Top,
+                            align_y: crate::core::alignment::Vertical::Center,
                             line_height: crate::core::text::LineHeight::default(),
                             shaping: crate::core::text::Shaping::Basic,
                             wrapping: crate::core::text::Wrapping::None,
@@ -611,7 +685,7 @@ where
                             letter_spacing: Default::default(),
                             weight: None,
                         },
-                        crate::core::Point::new(value_right_x, row_y),
+                        crate::core::Point::new(value_right_x, row_y + font_size / 2.),
                         dim(text_color),
                         *viewport,
                     );
@@ -647,6 +721,7 @@ fn draw_pattern_swatch<Renderer>(
     renderer: &mut Renderer,
     origin: Point,
     size: f32,
+    radius: f32,
     pattern: &crate::pattern::Pattern,
     series: crate::core::Color,
     background: crate::core::Color,
@@ -657,7 +732,7 @@ fn draw_pattern_swatch<Renderer>(
     Renderer: geometry::Renderer,
 {
     let mut frame = Frame::new(renderer, Size::new(size, size));
-    let outline = Path::rounded_rectangle(Point::ORIGIN, Size::new(size, size), 2.0.into());
+    let outline = Path::rounded_rectangle(Point::ORIGIN, Size::new(size, size), radius.into());
     let swatch = hatch(pattern, size);
     let ink = crate::pattern::Ink::resolve(pattern, series, background, text_pair, seed);
     let ink = crate::pattern::Ink {
@@ -720,4 +795,24 @@ fn draw_symbol<Renderer: geometry::Renderer>(
     renderer.with_translation(crate::core::Vector::new(origin.x, origin.y), |renderer| {
         renderer.draw_geometry(geometry);
     });
+}
+
+#[test]
+fn automatic_bar_keys_follow_thickness_but_keep_a_square_silhouette() {
+    assert_eq!(key_radius(10., 20., 0.), 0.);
+    assert_eq!(key_radius(10., 20., 4.), 2.);
+    assert_eq!(key_radius(10., 40., 4.), 1.);
+    assert_eq!(key_radius(10., 6., 4.), 2.5);
+    let key = |size, hatch| {
+        let series = crate::bar([12., 8.])
+            .with_name("Plan")
+            .pattern(crate::pattern::Pattern::new(hatch));
+        crate::data(crate::bars([series]).with_size(size))
+            .legend(crate::legend::Config::above())
+            .legend_key(&crate::core::Theme::Light)
+            .expect("passive bar key")
+    };
+    use crate::pattern::Hatch;
+    assert_eq!(key(0.4, Hatch::Upward), key(0.9, Hatch::Upward));
+    assert_ne!(key(0.4, Hatch::Upward), key(0.4, Hatch::Downward));
 }

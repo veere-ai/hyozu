@@ -44,13 +44,21 @@ pub(super) struct Entries {
     pub entries: Vec<crate::data::mark::LegendEntry>,
     formats: Vec<Option<crate::scale::Format<f64>>>,
     pub role_colors: Vec<bool>,
+    pub bars: Vec<Option<legend::Bar>>,
 }
 
 pub(super) fn legend_entries_for(data: &crate::Data) -> Entries {
     let mut result = Entries::default();
-    for mark in data.primary.marks().iter().chain(data.secondary.marks()) {
+    for (index, mark) in data.primary.marks().iter().chain(data.secondary.marks()).enumerate() {
         let mark_format = mark_value_format(mark).or_else(|| data.value_scale().format.clone());
         for entry in mark.legend_entries() {
+            result.bars.push(match mark {
+                Mark::Bars(bars) => Some(legend::Bar {
+                    index,
+                    direction: bars.direction(),
+                }),
+                _ => None,
+            });
             result.role_colors.push(
                 entry.color.is_some()
                     && matches!(
@@ -400,6 +408,7 @@ where
                 entries,
                 formats,
                 role_colors,
+                bars,
             } = legend_entries_for(data);
             if entries.is_empty() {
                 return None;
@@ -415,6 +424,7 @@ where
                 formats,
             );
             legend.role_colors = role_colors;
+            legend.bars = bars;
             Some(legend)
         });
         let legend_edge = match data.legend.as_ref() {
@@ -1368,13 +1378,13 @@ where
         // Legend
         if let Some(legend) = &self.legend {
             let legend_layout = children_layouts[1];
-            legend.draw(
+            legend.draw_keys(
                 &tree.children[1],
                 renderer,
                 design,
-                style,
+                corners,
                 legend_layout,
-                cursor,
+                Some(&tree.children[6]),
                 viewport,
                 &resolved,
                 hidden_series,

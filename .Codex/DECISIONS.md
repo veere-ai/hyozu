@@ -1716,3 +1716,34 @@ Compact and wide dials use one layout and preserve their authored readings. A ne
 ### Followups
 
 None.
+
+## D56 — Draw a square legend key from the bar it represents
+
+**Date** 2026-12-29 · **Context** dev, series legends · **Status** decided
+
+### Issue
+
+Automatic bar keys had a two-pixel corner at every size. Hatching enlarged some keys, and the text sat lower than the mark.
+
+### Investigation
+
+At a509d0f the scene knows the source mark and the bar layout already stores its thickness. The independent legend has only the chart style. Shared legend signatures must remain independent of the chart viewport.
+
+### Options
+
+| | **A — Scale and cap** | B — Copy pixels | C — Fixed rounding |
+|---|---|---|---|
+| Wide bars | Keep the proportion | Exaggerate roundness | Ignore the bar |
+| Pill bars | Keep a small square | Can become circles | Ignore the bar |
+
+### Decision
+
+**Adopt A.** Scale the value-end radius by the ratio of key side to bar thickness. Cap the result at a quarter of the side. A standalone legend applies the same cap to the style radius. Use one footprint for both solid and hatched bars. Center labels and values on that row.
+
+### Why
+
+The same series can share a legend across differently sized charts. The hatch, color and line style retain their meaning. Explicit legend entries keep their chosen symbols.
+
+### Followups
+
+None.

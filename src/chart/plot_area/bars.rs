@@ -107,6 +107,16 @@ fn push_bar_path(
     }
     builder.close();
 }
+
+impl crate::mark::bar::Direction {
+    pub(crate) fn end_radius(self, corners: crate::core::border::Radius) -> f32 {
+        match self {
+            Self::Horizontal => corners.top_right.max(corners.bottom_right),
+            Self::Vertical => corners.top_left.max(corners.top_right),
+        }
+    }
+}
+
 /// State for Bars - stores positioned bar rectangles
 pub struct State<P>
 where
@@ -942,11 +952,7 @@ where
         // single resolved `Radius` flows in from the chart's `Style.corners`
         // (theme default, overridable per chart via `.style()`); only the
         // value-end pair applies to bars.
-        let max_end_radius = if is_horizontal {
-            corners.top_right.max(corners.bottom_right)
-        } else {
-            corners.top_left.max(corners.top_right)
-        };
+        let max_end_radius = self.data.direction.end_radius(corners);
 
         // Sweep: each bar's rectangle interpolates from its previous-layout
         // rect (or from a column-shared baseline on fresh mount) toward its
