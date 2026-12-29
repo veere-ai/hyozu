@@ -1344,6 +1344,7 @@ where
         cursor: crate::core::mouse::Cursor,
         viewport: &crate::core::Rectangle,
         hidden_series: &std::collections::HashSet<String>,
+        peers: &crate::chart::point::Entries,
         corners: crate::core::border::Radius,
         track: Option<crate::core::Color>,
     ) where
@@ -1492,6 +1493,7 @@ where
                 &resolved,
                 self.user_palette.as_ref(),
                 self.selection,
+                peers,
                 hidden_series,
                 corners,
                 track,

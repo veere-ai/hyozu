@@ -426,6 +426,8 @@ where
             palette,
             mark_index,
             selection,
+            &Default::default(),
+            &Default::default(),
             corners,
             &mut labels,
         );
@@ -446,6 +448,8 @@ where
         palette: &crate::palette::Resolved,
         mark_index: usize,
         selection: &Option<crate::target::Target>,
+        peers: &crate::chart::point::Entries,
+        hidden_series: &std::collections::HashSet<String>,
         corners: crate::core::border::Radius,
         labels: &mut crate::chart::labels::Layer<'p, Renderer::Paragraph>,
     ) where
@@ -648,27 +652,25 @@ where
         // grown into yet.
         let mut selection_frame = Frame::new(renderer, layout_bounds.size());
 
-        if let Some(target) = selection
-            && !animating
-        {
+        if !animating && (selection.is_some() || !peers.is_empty()) {
             use crate::target::Target;
 
             let inner_color = crate::core::Color::from_rgba(0.0, 0.0, 0.0, 0.5);
             let outer_color = crate::core::Color::from_rgba(1.0, 1.0, 1.0, 0.6);
 
             let should_highlight = |slice_idx: usize| -> bool {
-                match target {
-                    Target::Mark(m) => *m == mark_index,
-                    Target::Series { mark, .. } => *mark == mark_index,
-                    Target::Entry { mark, series: _, index } => *mark == mark_index && *index == slice_idx,
+                match selection {
+                    Some(Target::Mark(m)) => *m == mark_index,
+                    Some(Target::Series { mark, .. }) => *mark == mark_index,
+                    Some(Target::Entry { mark, series: _, index }) => *mark == mark_index && *index == slice_idx,
                     _ => false,
                 }
             };
 
             let should_highlight_label = |slice_idx: usize| -> bool {
-                match target {
-                    Target::SeriesLabel { mark, .. } => *mark == mark_index,
-                    Target::EntryLabel { mark, index, .. } => *mark == mark_index && *index == slice_idx,
+                match selection {
+                    Some(Target::SeriesLabel { mark, .. }) => *mark == mark_index,
+                    Some(Target::EntryLabel { mark, index, .. }) => *mark == mark_index && *index == slice_idx,
                     _ => false,
                 }
             };
@@ -687,7 +689,12 @@ where
             }
 
             for (i, (start_angle, end_angle)) in state.slice_angles.iter().enumerate() {
-                if !should_highlight(i) {
+                let linked = end_angle > start_angle
+                    && peers.contains(&crate::chart::point::Entry::new(mark_index, 0, i))
+                    && !self.data.slices[i]
+                        .get_name()
+                        .is_some_and(|name| hidden_series.contains(name));
+                if !should_highlight(i) && !linked {
                     continue;
                 }
 

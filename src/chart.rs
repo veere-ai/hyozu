@@ -82,7 +82,7 @@ pub struct Chart<
 }
 
 /// Pointer interactions a chart opts into beyond hover and click.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Interaction {
     /// Axes that wheel zoom and drag pan, when enabled.
     zoom: Option<zoom::Axes>,
@@ -90,8 +90,8 @@ struct Interaction {
     select: bool,
     /// The linked group's hover, when this chart joins one.
     sync: Option<crate::sync::Cursor>,
-    /// An exact peer entry to outline, independent of the local pointer.
-    highlight: Option<point::Entry>,
+    /// Exact peer entries to outline, independent of the local pointer.
+    highlights: point::Entries,
 }
 
 /// Pixels the pointer must travel with the button down before a press
@@ -357,24 +357,31 @@ where
         self
     }
 
-    /// Reports changes of the XY marker under the mouse or finger, including
-    /// geographic points with [entry targets](crate::Xy::entry_targets).
+    /// Reports the bar, pie or donut slice, or XY marker under the mouse or
+    /// finger, including geographic points with [entry targets](crate::Xy::entry_targets).
     ///
     /// The callback receives the same [entry](crate::Target::Entry) as a click,
     /// including its original sparse index, and `None` when the pointer leaves
-    /// the marker. A keyboard cursor or a highlight from another chart never
+    /// the mark. A keyboard cursor or a highlight from another chart never
     /// publishes an entry.
     pub fn on_point_hover(mut self, f: impl Fn(Option<crate::Target>) -> Message + 'a) -> Self {
         self.on_point_hover = Some(Box::new(f));
         self
     }
 
-    /// Outlines an exact, visible XY entry without changing hit testing,
+    /// Outlines an exact, visible bar, pie or donut slice, or XY entry without changing hit testing,
     /// the tooltip or the [shared X cursor](Self::sync). Use the entry in this
     /// chart after mapping the source observation to its local mark and index.
     /// An absent, hidden or invalid entry draws nothing.
-    pub fn highlight_point(mut self, target: Option<crate::Target>) -> Self {
-        self.interaction.highlight = target.and_then(point::Entry::from_target);
+    pub fn highlight_point(self, target: Option<crate::Target>) -> Self {
+        self.highlight_points(target)
+    }
+
+    /// Like [highlight_point](Self::highlight_point), for a source observation
+    /// represented by several entries, such as a pair of grouped bars.
+    /// Duplicate entries are outlined once. An empty iterator clears the group.
+    pub fn highlight_points(mut self, targets: impl IntoIterator<Item = crate::Target>) -> Self {
+        self.interaction.highlights = targets.into_iter().filter_map(point::Entry::from_target).collect();
         self
     }
 
@@ -853,7 +860,7 @@ fn pie_slice_at<Paragraph: crate::core::text::Paragraph>(
     pie_state
         .slice_angles
         .iter()
-        .position(|(start, end)| angle >= *start && angle <= *end)
+        .position(|(start, end)| end > start && angle >= *start && angle <= *end)
 }
 
 /// Hit-test the cursor against any pie marks in the plot area tree.
@@ -2374,7 +2381,13 @@ where
                         let changed = state.hover != new_hover || state.linked.is_some();
 
                         if self.on_point_hover.is_some() {
-                            let entry = point::Entry::picked(new_hover.as_ref(), self.scene.plot_area());
+                            let entry = point::Entry::picked(
+                                new_hover.as_ref(),
+                                local,
+                                plot_area_tree,
+                                self.scene.plot_area(),
+                                &state.hidden_series,
+                            );
                             self.report_point(state, entry, shell);
                         }
 
@@ -2485,22 +2498,15 @@ where
                     // Second pass: hit-test shapes
                     for (mark_idx, mark_tree) in plot_area_tree.children.iter().enumerate() {
                         if mark_tree.tag == bars_tag && point.is_none() {
-                            let bars_state = mark_tree.state.downcast_ref::<plot_area::bars::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
-
-                            for (series_idx, rects) in bars_state.series_rects.iter().enumerate() {
-                                for (bar_idx, rect) in rects.iter().enumerate() {
-                                    if rect.contains(local) {
-                                        publish(
-                                            shell,
-                                            on_action(Action::Clicked(crate::target::Target::Entry {
-                                                mark: mark_idx,
-                                                series: series_idx,
-                                                index: bar_idx,
-                                            })),
-                                        );
-                                        return;
-                                    }
-                                }
+                            if let Some(entry) = point::Entry::bar_at(
+                                local,
+                                mark_idx,
+                                plot_area_tree,
+                                self.scene.plot_area(),
+                                &state.hidden_series,
+                            ) {
+                                publish(shell, on_action(Action::Clicked(entry.target())));
+                                return;
                             }
                         } else if mark_tree.tag == waterfall_tag {
                             let state = mark_tree.state.downcast_ref::<
@@ -2525,15 +2531,15 @@ where
                             let pie_state = mark_tree
                                 .state
                                 .downcast_ref::<plot_area::pie::State<<Renderer as crate::core::text::Renderer>::Paragraph>>();
-                            if let Some(slice_idx) = pie_slice_at(local, pie_state) {
-                                publish(
-                                    shell,
-                                    on_action(Action::Clicked(crate::target::Target::Entry {
-                                        mark: mark_idx,
-                                        series: 0,
-                                        index: slice_idx,
-                                    })),
-                                );
+                            if let Some(slice_idx) = pie_slice_at(local, pie_state)
+                                && let Some(entry) = point::Entry::slice(
+                                    mark_idx,
+                                    slice_idx,
+                                    self.scene.plot_area(),
+                                    &state.hidden_series,
+                                )
+                            {
+                                publish(shell, on_action(Action::Clicked(entry.target())));
                                 return;
                             }
                         } else if mark_tree.tag
@@ -2698,6 +2704,7 @@ where
                 cursor,
                 viewport,
                 &state.hidden_series,
+                &self.interaction.highlights,
                 style.corners,
                 style.track,
             );
@@ -2725,13 +2732,13 @@ where
 
         // A peer ring follows the current marker, including during a sweep.
         // Keep it out of local hover, annotation and selection state.
-        if let Some(entry) = self.interaction.highlight
-            && let Some(ring) = entry.ring(
+        for ring in self.interaction.highlights.iter().filter_map(|entry| {
+            entry.ring(
                 &tree.children[0].children[6],
                 self.scene.plot_area(),
                 &state.hidden_series,
             )
-        {
+        }) {
             let bounds = compute_plot_bounds(layout.bounds(), self.padding, self.scene.plot_area_offset(), ring);
             if let Some(clip) = layout.bounds().intersection(viewport)
                 && clip.contains(bounds.center())
@@ -5259,6 +5266,116 @@ mod tests {
                 assert_eq!(data_x, datum.x);
                 assert_eq!(entries, [(mark, 0, index)]);
             }
+        }
+    }
+
+    #[test]
+    fn linked_bars_and_slices_publish_click_identity_only_inside_the_mark() {
+        use crate::core::renderer::{Headless, Settings};
+        use crate::core::{Theme, shell, text};
+        use iced::futures::executor;
+        type Paragraph = <Renderer as text::Renderer>::Paragraph;
+
+        #[derive(Debug, PartialEq)]
+        enum Message {
+            Hover(Option<crate::Target>),
+            Action(Action),
+        }
+        let renderer =
+            executor::block_on(Renderer::new(Settings::default(), Some("software"))).expect("software renderer");
+        let grouped = crate::data(crate::bars([
+            crate::bar([4., 8., 3.]),
+            crate::bar([1., 7., 2.]).with_name("Costs"),
+        ]))
+        .animate(false);
+        let radial = crate::data(crate::pie(vec![
+            crate::pie::slice(1.),
+            crate::pie::slice(0.),
+            crate::pie::slice(2.).name("Costs"),
+        ]))
+        .animate(false);
+        for (data, series) in [(&grouped, 1), (&radial, 0)] {
+            let target = crate::Target::Entry {
+                mark: 0,
+                series,
+                index: 2,
+            };
+            let mut widget = if series == 0 {
+                donut::<Message, Theme, Renderer>(data)
+            } else {
+                chart::<Message, Theme, Renderer>(data)
+            }
+            .on_action(Message::Action)
+            .on_point_hover(Message::Hover)
+            .highlight_point(Some(target.clone()));
+            let mut tree = Tree::new(&widget);
+            widget.diff(&mut tree);
+            let viewport = Rectangle::with_size(Size::new(640., 320.));
+            widget.layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, viewport.size()));
+            let layout = Layout::new(tree.size);
+            let (scene, scene_tree) = layout.iter(&tree.children).next().expect("scene");
+            let (plot, plot_tree) = scene.iter(&scene_tree.children).nth(6).expect("plot");
+            let shift = plot.bounds().position() - Point::ORIGIN;
+            let mark = &plot_tree.children[0].state;
+            let (hit, miss) = if series == 0 {
+                let pie = mark.downcast_ref::<plot_area::pie::State<Paragraph>>();
+                let center = Point::new(pie.center.0, pie.center.1);
+                let radius = pie.inner_radius.midpoint(pie.outer_radius);
+                (center - Vector::new(radius, 0.), center)
+            } else {
+                let bars = mark.downcast_ref::<plot_area::bars::State<Paragraph>>();
+                let rect = bars.series_rects[1][2];
+                (rect.center(), Point::new(rect.center_x(), rect.y - 10.))
+            };
+            let entry = point::Entry::new(0, series, 2);
+            assert!(widget.interaction.highlights.contains(&entry));
+            let geometry = if series == 0 {
+                hover::Geometry::Pie {
+                    mark_idx: 0,
+                    slice_idx: 2,
+                }
+            } else {
+                hover::Geometry::Cartesian {
+                    data_x: 2.,
+                    entries: vec![(0, series, 2)],
+                }
+            };
+            assert_eq!(
+                point::Entry::picked(
+                    Some(&geometry),
+                    hit,
+                    plot_tree,
+                    widget.scene.plot_area(),
+                    &HashSet::from(["Costs".to_owned()])
+                ),
+                None
+            );
+            let mut bus = shell::Bus::new();
+            let mut send = |event, position| {
+                let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
+                widget.update(
+                    &mut tree,
+                    &Event::Mouse(event),
+                    layout,
+                    mouse::Cursor::Available(position),
+                    &renderer,
+                    &mut shell,
+                    &viewport,
+                );
+            };
+            let hit = hit + shift;
+            let miss = miss + shift;
+            send(mouse::Event::CursorMoved { position: hit }, hit);
+            send(mouse::Event::ButtonPressed(mouse::Button::Left), hit);
+            send(mouse::Event::ButtonReleased(mouse::Button::Left), hit);
+            send(mouse::Event::CursorMoved { position: miss }, miss);
+            let events: Vec<_> = bus.drain().map(|(event, _)| event).collect();
+            assert_eq!(events, [
+                Message::Hover(Some(target.clone())),
+                Message::Action(Action::Clicked(target)),
+                Message::Hover(None),
+            ]);
+            assert_eq!(data.selection(), None);
         }
     }
 

@@ -1,5 +1,4 @@
-//! Pointer targeting for Cartesian and geographic XY markers. Keyboard and linked cursors
-//! have only a category, so they continue to use the shared-axis scan.
+//! Exact pointer and peer targets, independent of the shared-axis guide.
 
 use std::collections::HashSet;
 
@@ -16,17 +15,40 @@ const SLOP: f32 = 4.;
 
 pub(super) type Listener<'a, Message> = Box<dyn Fn(Option<crate::Target>) -> Message + 'a>;
 
-/// The single XY marker under a pointer, or selected by a peer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Entry {
+/// The single entry under a pointer, or highlighted by a peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Entry {
     mark: usize,
+    series: usize,
     index: usize,
 }
 
+pub(crate) type Entries = HashSet<Entry>;
+
 impl Entry {
+    pub(super) fn new(mark: usize, series: usize, index: usize) -> Self {
+        Self { mark, series, index }
+    }
+
+    pub(super) fn slice<Message, Renderer>(
+        mark: usize,
+        index: usize,
+        plot: &PlotArea<'_, Message, Renderer>,
+        hidden: &HashSet<String>,
+    ) -> Option<Self>
+    where
+        Renderer: text::Renderer + geometry::Renderer,
+    {
+        let Series::Pie(pie) = plot.series.get(mark)? else {
+            return None;
+        };
+        let name = pie.data.slices.get(index)?.get_name();
+        (!name.is_some_and(|name| hidden.contains(name))).then_some(Self::new(mark, 0, index))
+    }
+
     pub(super) fn from_target(target: crate::Target) -> Option<Self> {
         match target {
-            crate::Target::Entry { mark, series: 0, index } => Some(Self { mark, index }),
+            crate::Target::Entry { mark, series, index } => Some(Self { mark, series, index }),
             _ => None,
         }
     }
@@ -34,26 +56,33 @@ impl Entry {
     pub(super) fn target(self) -> crate::Target {
         crate::Target::Entry {
             mark: self.mark,
-            series: 0,
+            series: self.series,
             index: self.index,
         }
     }
 
-    /// The pointer path only puts XY entries first when the marker was hit.
-    /// Grouped companion readings and nearest-X fallbacks come from other marks.
+    /// Only XY geometry names an exact first entry. A Cartesian guide can
+    /// include several bars at the nearest X even over empty chart space.
     pub(super) fn picked<Message, Renderer>(
         geometry: Option<&hover::Geometry>,
+        local: Point,
+        tree: &Tree,
         plot: &PlotArea<'_, Message, Renderer>,
+        hidden: &HashSet<String>,
     ) -> Option<Self>
     where
         Renderer: text::Renderer + geometry::Renderer,
     {
         let (mark, index) = match geometry? {
             hover::Geometry::Cartesian { entries, .. } => {
-                let &(mark, 0, index) = entries.first()? else {
-                    return None;
-                };
+                let &(mark, _, index) = entries.first()?;
+                if !matches!(plot.series.get(mark), Some(Series::Xy(_))) {
+                    return (0..plot.series.len()).find_map(|i| Self::bar_at(local, i, tree, plot, hidden));
+                }
                 (mark, index)
+            }
+            hover::Geometry::Pie { mark_idx, slice_idx } => {
+                return Self::slice(*mark_idx, *slice_idx, plot, hidden);
             }
             hover::Geometry::Geographic { mark_idx, point_idx } => (*mark_idx, *point_idx),
             _ => return None,
@@ -61,7 +90,44 @@ impl Entry {
         let Series::Xy(xy) = plot.series.get(mark)? else {
             return None;
         };
-        xy.data.targets_entry(index).then_some(Self { mark, index })
+        xy.data.targets_entry(index).then_some(Self { mark, series: 0, index })
+    }
+
+    pub(super) fn bar_at<Message, Renderer>(
+        local: Point,
+        mark: usize,
+        tree: &Tree,
+        plot: &PlotArea<'_, Message, Renderer>,
+        hidden: &HashSet<String>,
+    ) -> Option<Self>
+    where
+        Renderer: text::Renderer + geometry::Renderer,
+    {
+        let Series::Bars(bars) = plot.series.get(mark)? else {
+            return None;
+        };
+        let bounds = tree.state.downcast_ref::<plot_area::State>().content_rect;
+        if !bounds.contains(local) {
+            return None;
+        }
+        let state = tree
+            .children
+            .get(mark)?
+            .state
+            .downcast_ref::<bars::State<Renderer::Paragraph>>();
+        state.series_rects.iter().enumerate().find_map(|(series, rects)| {
+            if bars
+                .data
+                .series
+                .get(series)?
+                .name()
+                .is_some_and(|name| hidden.contains(name))
+            {
+                return None;
+            }
+            let index = rects.iter().position(|rect| rect.contains(local))?;
+            Some(Self { mark, series, index })
+        })
     }
 
     /// Resolve the same geometry as a hit, directly by index. Never snap to X.
@@ -77,7 +143,7 @@ impl Entry {
         let Series::Xy(xy) = plot.series.get(self.mark)? else {
             return None;
         };
-        if !shown(xy.data, hidden) || !xy.data.targets_entry(self.index) {
+        if self.series != 0 || !shown(xy.data, hidden) || !xy.data.targets_entry(self.index) {
             return None;
         }
         let state = tree.children.get(self.mark)?.state.downcast_ref::<xy::State>();
@@ -137,11 +203,7 @@ pub(super) struct Hit {
 
 impl Hit {
     pub(super) fn target(self) -> crate::Target {
-        Entry {
-            mark: self.mark,
-            index: self.index,
-        }
-        .target()
+        Entry::new(self.mark, 0, self.index).target()
     }
 
     pub(super) fn hover<Message, Renderer>(
@@ -262,16 +324,7 @@ where
     // A tolerance-only hit must not steal a directly targeted bar.
     if kind == CoordKind::Cartesian
         && !hit.direct
-        && plot.series.iter().zip(&tree.children).any(|(series, child)| {
-            matches!(series, Series::Bars(_))
-                && child
-                    .state
-                    .downcast_ref::<bars::State<Renderer::Paragraph>>()
-                    .series_rects
-                    .iter()
-                    .flatten()
-                    .any(|rect| rect.contains(local))
-        })
+        && (0..plot.series.len()).any(|mark| Entry::bar_at(local, mark, tree, plot, hidden).is_some())
     {
         return None;
     }

@@ -893,6 +893,7 @@ where
             chart_user_palette,
             mark_index,
             selection,
+            &Default::default(),
             corners,
             track,
             baseline_exposed,
@@ -917,6 +918,7 @@ where
         chart_user_palette: Option<&crate::palette::Palette>,
         mark_index: usize,
         selection: &Option<crate::target::Target>,
+        peers: &crate::chart::point::Entries,
         corners: crate::core::border::Radius,
         track: Option<crate::core::Color>,
         baseline_exposed: bool,
@@ -1072,6 +1074,15 @@ where
             bar_frame.fill(&track_path, track_color);
         }
 
+        // The fill and its outline must agree on which ends of a stack are exposed.
+        let rounded = |rect: &Rectangle| {
+            if round_stack {
+                stack.corners(rect, is_horizontal, spine)
+            } else {
+                (true, baseline_exposed)
+            }
+        };
+
         // Draw each series
         for (series_idx, (series, rects)) in self.data.series.iter().zip(animated_series_rects.iter()).enumerate() {
             if hidden(series_idx) {
@@ -1112,11 +1123,7 @@ where
                 .collect();
 
             let push = |builder: &mut crate::widget::canvas::path::Builder, index: usize| {
-                let (far, near) = if round_stack {
-                    stack.corners(&state.series_rects[series_idx][index], is_horizontal, spine)
-                } else {
-                    (true, baseline_exposed)
-                };
+                let (far, near) = rounded(&state.series_rects[series_idx][index]);
                 push_bar_path(builder, &rects[index], corners, is_horizontal, far, near);
             };
 
@@ -1294,9 +1301,7 @@ where
         // haven't grown into their final positions yet.
         let mut selection_frame = Frame::new(renderer, layout_bounds.size());
 
-        if let Some(target) = selection
-            && !animating
-        {
+        if !animating && (selection.is_some() || !peers.is_empty()) {
             use crate::target::Target;
             use crate::widget::canvas::Stroke;
 
@@ -1304,10 +1309,10 @@ where
             let outer_color = crate::core::Color::from_rgba(1.0, 1.0, 1.0, 0.6);
 
             let should_highlight = |series_idx: usize, bar_idx: usize| -> bool {
-                match target {
-                    Target::Mark(m) => *m == mark_index,
-                    Target::Series { mark, series } => *mark == mark_index && *series == series_idx,
-                    Target::Entry { mark, series, index } => {
+                match selection {
+                    Some(Target::Mark(m)) => *m == mark_index,
+                    Some(Target::Series { mark, series }) => *mark == mark_index && *series == series_idx,
+                    Some(Target::Entry { mark, series, index }) => {
                         *mark == mark_index && *series == series_idx && *index == bar_idx
                     }
                     _ => false,
@@ -1315,9 +1320,9 @@ where
             };
 
             let should_highlight_label = |series_idx: usize, bar_idx: usize| -> bool {
-                match target {
-                    Target::SeriesLabel { mark, series } => *mark == mark_index && *series == series_idx,
-                    Target::EntryLabel { mark, series, index } => {
+                match selection {
+                    Some(Target::SeriesLabel { mark, series }) => *mark == mark_index && *series == series_idx,
+                    Some(Target::EntryLabel { mark, series, index }) => {
                         *mark == mark_index && *series == series_idx && *index == bar_idx
                     }
                     _ => false,
@@ -1331,7 +1336,10 @@ where
                 for (bar_idx, rect) in rects.iter().enumerate() {
                     let rect_finite =
                         rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite();
-                    if should_highlight(series_idx, bar_idx) && rect_finite {
+                    let linked = rect.width > 0.
+                        && rect.height > 0.
+                        && peers.contains(&crate::chart::point::Entry::new(mark_index, series_idx, bar_idx));
+                    if (should_highlight(series_idx, bar_idx) || linked) && rect_finite {
                         // Outer white stroke on expanded rect
                         let outer_rect = Rectangle {
                             x: rect.x - 1.0,
@@ -1339,21 +1347,14 @@ where
                             width: rect.width + 2.0,
                             height: rect.height + 2.0,
                         };
-                        let outer_path = Path::new(|b| {
-                            b.rectangle(
-                                crate::core::Point::new(outer_rect.x, outer_rect.y),
-                                crate::core::Size::new(outer_rect.width, outer_rect.height),
-                            );
-                        });
+                        let (far, near) = rounded(rect);
+                        let outline =
+                            |bounds| Path::new(|b| push_bar_path(b, bounds, corners, is_horizontal, far, near));
+                        let outer_path = outline(&outer_rect);
                         selection_frame.stroke(&outer_path, Stroke::default().with_color(outer_color).with_width(1.0));
 
                         // Inner black stroke on exact rect
-                        let inner_path = Path::new(|b| {
-                            b.rectangle(
-                                crate::core::Point::new(rect.x, rect.y),
-                                crate::core::Size::new(rect.width, rect.height),
-                            );
-                        });
+                        let inner_path = outline(rect);
                         selection_frame.stroke(&inner_path, Stroke::default().with_color(inner_color).with_width(1.0));
                     }
 

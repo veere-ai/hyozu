@@ -1842,3 +1842,34 @@ The subject and leader cross the plot. The label has its own surface. A readable
 ### Followups
 
 None.
+
+## D60 — Share exact chart entries across linked views
+
+**Date** 2026-12-29 · **Context** dev, linked chart highlights · **Status** decided
+
+### Issue
+
+A single table row can map to two grouped bars or to a donut slice. Hovering either view should identify the same row without changing the selected entry.
+
+### Investigation
+
+In 3726a2b, `src/chart/point.rs` lines 20–69 constrained peers to series zero and XY markers. Grouped bar guides also return neighboring readings over empty space. Clicks already resolve the exact bar rectangle and polar slice index.
+
+### Options
+
+| | A — Match the nearest category | **B — Reuse exact entry targets** | C — Add mark-specific callbacks |
+|---|---|---|---|
+| Identity | Ambiguous between bars | Same series and index as a click | Separate resolution per mark |
+| Host integration | Requires fallback logic | Existing listener and single or grouped outlines | One event per mark type |
+
+### Decision
+
+**Adopt B.** Use the same bar and slice geometry for pointer events and clicks. Add `highlight_points` for multiple peers and keep `highlight_point` for single entries. Draw peers and the current selection in one pass.
+
+### Why
+
+A host can link by source row without duplicating chart geometry. A set of addresses preserves sparse indices, ignores duplicates and lets an empty hover leave the committed selection intact.
+
+### Followups
+
+None.
