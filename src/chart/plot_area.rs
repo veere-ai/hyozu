@@ -1240,7 +1240,7 @@ where
     ) where
         D: crate::design::Design + ?Sized,
     {
-        use crate::widget::canvas::{Frame, Path, Stroke};
+        use crate::widget::canvas::Frame;
 
         let state = tree.state.downcast_ref::<State>();
         let Some(domain) = state.domain.as_ref() else {
@@ -1294,88 +1294,56 @@ where
             (y.round() + 0.5).clamp(0.5, hi)
         };
 
-        let minor_subdivs: usize = 4;
-
-        // --- Minor gridlines (drawn first, so majors render on top) ---
-        if shows_minor_x && x_ticks.len() >= 2 {
-            let color = x_axis
-                .and_then(|a| a.minor_grid_color())
-                .unwrap_or_else(|| design.minor_grid_color())
-                .resolve(bg, text_pair, &seed, None);
-            let y0 = snap_v(top);
-            let y1 = snap_v(bottom);
-            let path = Path::new(|b| {
-                for t in minor_ticks(x_ticks, domain.x_mapping.transform, minor_subdivs) {
-                    let px = to_pixel(domain, rect, crate::data::Datum::new(t, 0.0)).x;
-                    if px >= left && px <= right {
-                        let px = snap_h(px);
-                        b.move_to(crate::core::Point::new(px, y0));
-                        b.line_to(crate::core::Point::new(px, y1));
-                    }
+        // A dash pattern starts fresh at each gridline. Keep the solid
+        // case batched and share the same stroke path as data lines.
+        let mut draw = |vertical: bool, ticks: &[f64], color: crate::Color, style: &crate::LineStyle| {
+            let color = color.resolve(bg, text_pair, &seed, None);
+            let runs = ticks.iter().filter_map(|&t| {
+                if vertical {
+                    let px = to_pixel(domain, rect, Datum::new(t, 0.)).x;
+                    (px >= left && px <= right).then(|| {
+                        let x = snap_h(px);
+                        [Point::new(x, snap_v(top)), Point::new(x, snap_v(bottom))]
+                    })
+                } else {
+                    let py = to_pixel(domain, rect, Datum::new(0., t)).y;
+                    (py >= top && py <= bottom).then(|| {
+                        let y = snap_v(py);
+                        [Point::new(snap_h(left), y), Point::new(snap_h(right), y)]
+                    })
                 }
             });
-            frame.stroke(&path, Stroke::default().with_width(1.0).with_color(color));
+            line::stroke_runs(&mut frame, runs, line::stroke(color, 1., style));
+        };
+
+        // Draw the minor divisions first so majors land on top.
+        let axes = [(x_axis, x_ticks, true), (y_axis, y_ticks, false)];
+        if shows_minor_x || shows_minor_y {
+            let default = design.minor_grid_style();
+            for (axis, ticks, vertical) in axes {
+                let Some(axis) = axis.filter(|a| a.shows_minor_grid() && ticks.len() >= 2) else {
+                    continue;
+                };
+                let transform = if vertical {
+                    domain.x_mapping.transform
+                } else {
+                    domain.y_mapping.transform
+                };
+                let color = axis.minor_grid_color().unwrap_or_else(|| design.minor_grid_color());
+                let style = axis.minor_grid_style.as_ref().unwrap_or(&default);
+                draw(vertical, &minor_ticks(ticks, transform, 4), color, style);
+            }
         }
-
-        if shows_minor_y && y_ticks.len() >= 2 {
-            let color = y_axis
-                .and_then(|a| a.minor_grid_color())
-                .unwrap_or_else(|| design.minor_grid_color())
-                .resolve(bg, text_pair, &seed, None);
-            let x0 = snap_h(left);
-            let x1 = snap_h(right);
-            let path = Path::new(|b| {
-                for t in minor_ticks(y_ticks, domain.y_mapping.transform, minor_subdivs) {
-                    let py = to_pixel(domain, rect, crate::data::Datum::new(0.0, t)).y;
-                    if py >= top && py <= bottom {
-                        let py = snap_v(py);
-                        b.move_to(crate::core::Point::new(x0, py));
-                        b.line_to(crate::core::Point::new(x1, py));
-                    }
-                }
-            });
-            frame.stroke(&path, Stroke::default().with_width(1.0).with_color(color));
-        }
-
-        // --- Major gridlines ---
-        if shows_major_x {
-            let color = x_axis
-                .and_then(|a| a.grid_color())
-                .unwrap_or_else(|| design.grid_color())
-                .resolve(bg, text_pair, &seed, None);
-            let y0 = snap_v(top);
-            let y1 = snap_v(bottom);
-            let path = Path::new(|b| {
-                for &t in x_ticks {
-                    let px = to_pixel(domain, rect, crate::data::Datum::new(t, 0.0)).x;
-                    if px >= left && px <= right {
-                        let px = snap_h(px);
-                        b.move_to(crate::core::Point::new(px, y0));
-                        b.line_to(crate::core::Point::new(px, y1));
-                    }
-                }
-            });
-            frame.stroke(&path, Stroke::default().with_width(1.0).with_color(color));
-        }
-
-        if shows_major_y {
-            let color = y_axis
-                .and_then(|a| a.grid_color())
-                .unwrap_or_else(|| design.grid_color())
-                .resolve(bg, text_pair, &seed, None);
-            let x0 = snap_h(left);
-            let x1 = snap_h(right);
-            let path = Path::new(|b| {
-                for &t in y_ticks {
-                    let py = to_pixel(domain, rect, crate::data::Datum::new(0.0, t)).y;
-                    if py >= top && py <= bottom {
-                        let py = snap_v(py);
-                        b.move_to(crate::core::Point::new(x0, py));
-                        b.line_to(crate::core::Point::new(x1, py));
-                    }
-                }
-            });
-            frame.stroke(&path, Stroke::default().with_width(1.0).with_color(color));
+        if shows_major_x || shows_major_y {
+            let default = design.grid_style();
+            for (axis, ticks, vertical) in axes {
+                let Some(axis) = axis.filter(|a| a.shows_grid()) else {
+                    continue;
+                };
+                let color = axis.grid_color().unwrap_or_else(|| design.grid_color());
+                let style = axis.grid_style.as_ref().unwrap_or(&default);
+                draw(vertical, ticks, color, style);
+            }
         }
 
         let geometry = frame.into_geometry();

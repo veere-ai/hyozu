@@ -1250,3 +1250,35 @@ The category position survives reversal and tick thinning. Separate measurements
 ### Followups
 
 None.
+
+## D41 — Separate chart guide and summary styles
+
+**Date** 2026-12-28 · **Context** dev at 175dffb · **Status** decided
+
+### Issue
+
+A host needs quieter gridlines and distinct, readable summary ticks without changing its data lines, axis borders or captions.
+
+### Investigation
+
+At 175dffb, src/chart/plot_area.rs lines 1299–1378 batch gridlines as solid paths. In src/chart/plot_area/xy.rs line 404, strip summary captions and strokes share the text color. In src/chart/plot_area/line.rs lines 704–715, dashed lines already start a new stroke per run to avoid diagonal jumps. Reviewers in dashboard-components-20261227/proof/oracle193 favored theming each role separately.
+
+### Options
+
+| | **A — Theme by role** | B — Dash every stroke | C — Style each chart |
+|---|---|---|---|
+| Control | **Independent grid and tick styles** | Includes axes and data | Per-chart settings |
+| Defaults | **Host selects, chart overrides** | Replaces existing choices | Each host repeats work |
+| Drawing | **Reuse line patterns** | Subpaths can connect | Duplicate host logic |
+
+### Decision
+
+**Use A.** Add grid_style, minor_grid_style and summary_color to Design with per-axis and per-strip overrides. Keep the summary caption in the theme text color. Expose chart::point_ink so hosts can use the same contrast calculation for quiet axis labels. Use a shared 7 px default point diameter for markers and automatic line-label anchors while preserving authored shapes and sizes.
+
+### Why
+
+A major grid can be dashed without weakening the solid summary ticks, reference rules or data. Sharing the dash implementation keeps each gridline separate and the solid path batched. Sharing the point diameter keeps auto-label margins and visible fills in sync.
+
+### Followups
+
+None.

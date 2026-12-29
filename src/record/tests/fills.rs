@@ -35,6 +35,15 @@ impl Design for Roles {
     fn axis_color(&self) -> Color {
         Theme::Light.axis_color()
     }
+    fn grid_style(&self) -> crate::LineStyle {
+        crate::LineStyle::Custom { segments: vec![3., 3.] }
+    }
+    fn minor_grid_style(&self) -> crate::LineStyle {
+        crate::LineStyle::Dotted
+    }
+    fn summary_color(&self) -> Color {
+        MARKS[2].into()
+    }
     fn font(&self) -> core::Font {
         core::Font::default()
     }
@@ -46,6 +55,65 @@ impl Design for Roles {
 fn draw(data: &crate::Data) -> Recording {
     let chart = crate::chart::<(), Theme, Recorder>(data).design(&Roles).boxed();
     Recording::new(chart, &Theme::Light, Size::new(480., 320.))
+}
+
+#[test]
+fn strip_grid_and_summary_strokes_respect_theme_and_axis_overrides() {
+    use super::{Paint, Primitive, Style};
+    use crate::LineStyle;
+
+    let points = crate::xy([(0., 1.), (1., 4.)])
+        .strip(["East", "West"])
+        .strip_summaries([Some((2., "Mean".into()))])
+        .horizontal();
+    for custom in [false, true] {
+        let series = if custom {
+            points.clone().strip_summary_color(MARKS[3])
+        } else {
+            points.clone()
+        };
+        let data = crate::data(series).x_axis(|axis| {
+            let axis = axis
+                .show_grid(true)
+                .show_minor_grid(true)
+                .with_grid_color(MARKS[0])
+                .with_minor_grid(MARKS[1]);
+            if custom {
+                axis.with_grid_style(LineStyle::Solid)
+                    .with_minor_grid_style(LineStyle::Dashed)
+            } else {
+                axis
+            }
+        });
+        let image = draw(&data);
+        let strokes = |color| {
+            image.primitives().iter().filter_map(move |primitive| {
+                let Primitive::Path(path) = primitive else { return None };
+                let Paint::Stroke(stroke) = path.paint() else {
+                    return None;
+                };
+                (stroke.style() == &Style::Solid(color)).then_some((path, stroke))
+            })
+        };
+        let grid = strokes(MARKS[0]).collect::<Vec<_>>();
+        let minor = strokes(MARKS[1]).next().expect("minor grid").1;
+        let tick = strokes(if custom { MARKS[3] } else { MARKS[2] })
+            .next()
+            .expect("summary")
+            .1;
+        assert!(tick.dash().is_empty() && tick.width() > minor.width());
+        if custom {
+            assert!(grid[0].1.dash().is_empty());
+            assert_eq!(minor.dash(), &[8., 4.]);
+        } else {
+            assert!(grid.len() > 1);
+            assert!(
+                grid.iter()
+                    .all(|(path, stroke)| stroke.dash() == [3., 3.] && path.segments().len() == 2)
+            );
+            assert_eq!(minor.dash(), &[1., 3.]);
+        }
+    }
 }
 
 #[test]

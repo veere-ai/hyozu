@@ -31,6 +31,7 @@ use crate::data::tooltip::TooltipEntry;
 use crate::widget::renderer::geometry;
 
 use crate::{Action, Data, design};
+pub use labels::point_ink;
 use scene::Scene;
 
 const DEFAULT_PADDING: Padding = Padding::new(10.0);

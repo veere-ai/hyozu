@@ -226,6 +226,7 @@ impl<P: text::Paragraph + 'static> Summaries<P> {
         &'a self,
         frame: &mut Frame<R>,
         color: Color,
+        caption: Color,
         translation: Vector,
         labels: &mut labels::Layer<'a, P>,
     ) {
@@ -238,7 +239,7 @@ impl<P: text::Paragraph + 'static> Summaries<P> {
                 frame.stroke(&Path::line(from, to), stroke.clone());
             }
             if let Some(rect) = item.label {
-                labels.placed(item.caption.raw(), rect + translation, color, None);
+                labels.placed(item.caption.raw(), rect + translation, caption, None);
             }
         }
     }

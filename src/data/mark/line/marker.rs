@@ -1,5 +1,7 @@
 use crate::color::Color;
 
+pub(crate) const DEFAULT_SIZE: f32 = 7.;
+
 /// Shape of the marker drawn at each data point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Shape {
@@ -62,7 +64,7 @@ impl Default for Marker {
         Self {
             shape: Shape::Circle,
             show: Show::Any,
-            size: 6.0,
+            size: DEFAULT_SIZE,
             color: None,
             stroke: None,
             stroke_width: 1.5,

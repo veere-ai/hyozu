@@ -17,9 +17,9 @@ use crate::data::Datum;
 use crate::line::label::{Label, Position, Show};
 use crate::line::{Connector, Interpolation, Nulls, marker};
 
-// The centered surface stroke leaves a three-pixel core in the series color.
-const DOT_RADIUS: f32 = 4.;
+// Match the visible core to a default point after the centered surface stroke.
 const HALO_WIDTH: f32 = 2.;
+const DOT_RADIUS: f32 = (marker::DEFAULT_SIZE + HALO_WIDTH) / 2.;
 const OUTER_RADIUS: f32 = DOT_RADIUS + HALO_WIDTH / 2.;
 
 /// State for a Line - stores positioned line points and label info
@@ -687,10 +687,10 @@ pub(super) fn trace(points: &[Point], zero_y: f32, nulls: Nulls, interpolation: 
 }
 
 /// One open subpath per run.
-pub(super) fn polyline(runs: &[Vec<Point>]) -> Path {
+pub(super) fn polyline(runs: impl IntoIterator<Item = impl AsRef<[Point]>>) -> Path {
     Path::new(|builder| {
         for run in runs {
-            let Some((first, rest)) = run.split_first() else {
+            let Some((first, rest)) = run.as_ref().split_first() else {
                 continue;
             };
             builder.move_to(*first);
@@ -704,12 +704,16 @@ pub(super) fn polyline(runs: &[Vec<Point>]) -> Path {
 /// Strokes each run as its own subpath. A dashed stroke goes run by run:
 /// iced's dasher walks a path as one polyline and would otherwise draw the
 /// jump between subpaths.
-pub(super) fn stroke_runs<R: geometry::Renderer>(frame: &mut Frame<R>, runs: &[Vec<Point>], stroke: Stroke<'_>) {
+pub(super) fn stroke_runs<R: geometry::Renderer>(
+    frame: &mut Frame<R>,
+    runs: impl IntoIterator<Item = impl AsRef<[Point]>>,
+    stroke: Stroke<'_>,
+) {
     if stroke.line_dash.segments.is_empty() {
         frame.stroke(&polyline(runs), stroke);
     } else {
         for run in runs {
-            frame.stroke(&polyline(std::slice::from_ref(run)), stroke.clone());
+            frame.stroke(&polyline([run]), stroke.clone());
         }
     }
 }

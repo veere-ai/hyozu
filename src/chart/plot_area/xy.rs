@@ -401,7 +401,14 @@ where
             && (!self.animate || state.tick.progress() >= 1. - f32::EPSILON)
         {
             let translation = crate::core::Vector::new(layout_bounds.x, layout_bounds.y);
-            summaries.draw(&mut frame, resolve(theme.text_color()), translation, labels);
+            let color = self.data.summary_color().unwrap_or_else(|| theme.summary_color());
+            summaries.draw(
+                &mut frame,
+                resolve(color),
+                resolve(theme.text_color()),
+                translation,
+                labels,
+            );
         }
 
         if let Some(config) = self.data.data_label()

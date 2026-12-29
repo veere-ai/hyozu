@@ -32,6 +32,7 @@ pub(super) struct Strip {
     horizontal: bool,
     colors: Vec<Option<Color>>,
     summaries: Vec<Option<(f64, String)>>,
+    summary_color: Option<Color>,
 }
 
 /// XY scatter chart specification.
@@ -138,6 +139,7 @@ impl Xy {
             horizontal: false,
             colors: Vec::new(),
             summaries: Vec::new(),
+            summary_color: None,
         });
         self.coord_kind = CoordKind::Cartesian;
         self
@@ -203,6 +205,19 @@ impl Xy {
     pub fn strip_summary(&self, index: usize) -> Option<(f64, &str)> {
         let (value, caption) = self.summaries().get(index)?.as_ref()?;
         Some((*value, caption))
+    }
+
+    /// Override the design's summary stroke after [`strip`](Self::strip).
+    /// Keeps the caption and point colors independent.
+    pub fn strip_summary_color(mut self, color: impl Into<Color>) -> Self {
+        if let Some(strip) = &mut self.strip {
+            strip.summary_color = Some(color.into());
+        }
+        self
+    }
+
+    pub(crate) fn summary_color(&self) -> Option<Color> {
+        self.strip.as_ref()?.summary_color
     }
 
     pub(crate) fn summaries(&self) -> &[Option<(f64, String)>] {

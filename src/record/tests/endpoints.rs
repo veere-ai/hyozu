@@ -83,7 +83,7 @@ fn line_markers_follow_visible_labels_unless_overridden() {
         let shown = Recording::new(chart.boxed(), &theme, SIZES[0]);
         let (_, dot) = marks(&shown)[0];
         let surface = crate::design::Design::background_color(&theme);
-        assert!((dot.width - 8.).abs() < 0.01);
+        assert!((dot.width - 2. - Marker::default().size).abs() < 0.01);
         assert!(shown.primitives().iter().any(|primitive| {
             matches!(primitive, Primitive::Path(path)
                 if path.bounds() == dot && matches!(path.paint(), Paint::Stroke(stroke)

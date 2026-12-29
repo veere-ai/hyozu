@@ -1,6 +1,6 @@
 use crate::color::Color;
 use crate::core::{Font, Pixels, font};
-use crate::text;
+use crate::{LineStyle, text};
 
 pub mod breaks;
 pub mod label;
@@ -265,6 +265,8 @@ pub struct Axis {
     label_color: Option<Color>,
     grid_color: Option<Color>,
     minor_grid_color: Option<Color>,
+    pub(crate) grid_style: Option<LineStyle>,
+    pub(crate) minor_grid_style: Option<LineStyle>,
     /// Typography for tick labels. Any field left unset falls back to
     /// [`crate::Design::axis_text`].
     pub(crate) text: text::Style,
@@ -327,6 +329,8 @@ impl Axis {
             label_color: None,
             grid_color: None,
             minor_grid_color: None,
+            grid_style: None,
+            minor_grid_style: None,
             text: text::Style::new(),
         }
     }
@@ -543,6 +547,18 @@ impl Axis {
     /// Set the minor grid line color (overrides design system).
     pub fn with_minor_grid(mut self, color: impl Into<Color>) -> Self {
         self.minor_grid_color = Some(color.into());
+        self
+    }
+
+    /// Override the design's major gridline dash pattern on this axis.
+    pub fn with_grid_style(mut self, style: LineStyle) -> Self {
+        self.grid_style = Some(style);
+        self
+    }
+
+    /// Override the design's minor gridline dash pattern on this axis.
+    pub fn with_minor_grid_style(mut self, style: LineStyle) -> Self {
+        self.minor_grid_style = Some(style);
         self
     }
 

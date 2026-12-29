@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use crate::LineStyle;
 use crate::color::{Color, Pair};
 use crate::core::{Font, color, theme};
 use crate::palette::Seed;
@@ -76,6 +77,11 @@ pub trait Design {
         self.text_color()
     }
 
+    /// Stroke for strip-plot summary ticks. The caption keeps the text color.
+    fn summary_color(&self) -> Color {
+        self.text_color()
+    }
+
     /// Returns the fill color for "in-scope feature with no entry"
     /// regions on data-driven maps (the choropleth's `Missing` state).
     ///
@@ -137,6 +143,16 @@ pub trait Design {
     /// [`grid_color()`]: Self::grid_color
     fn minor_grid_color(&self) -> Color {
         Color::from_rgba(0.5, 0.5, 0.5, 0.06)
+    }
+
+    /// Dash pattern for major gridlines, independent of axis and data strokes.
+    fn grid_style(&self) -> LineStyle {
+        LineStyle::Solid
+    }
+
+    /// Dash pattern for minor gridlines. Inherits the major grid by default.
+    fn minor_grid_style(&self) -> LineStyle {
+        self.grid_style()
     }
 
     /// Returns the default font for chart text.
@@ -275,6 +291,10 @@ impl<T: Design> Design for &T {
         (*self).axis_label_color()
     }
 
+    fn summary_color(&self) -> Color {
+        (*self).summary_color()
+    }
+
     fn missing_fill(&self) -> crate::core::Color {
         (*self).missing_fill()
     }
@@ -289,6 +309,14 @@ impl<T: Design> Design for &T {
 
     fn minor_grid_color(&self) -> Color {
         (*self).minor_grid_color()
+    }
+
+    fn grid_style(&self) -> LineStyle {
+        (*self).grid_style()
+    }
+
+    fn minor_grid_style(&self) -> LineStyle {
+        (*self).minor_grid_style()
     }
 
     fn font(&self) -> Font {
