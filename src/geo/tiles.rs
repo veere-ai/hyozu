@@ -84,13 +84,14 @@ impl Tiles {
         let left = (size.width - columns * pitch + pitch - side) / 2.;
         let top = (size.height - rows * pitch + pitch - side) / 2.;
         let shape = outline(side, self.radius);
-        self.cells.iter().filter_map(move |(id, x, y)| {
-            atlas.id_index().contains_key(id).then(|| {
+        self.cells
+            .iter()
+            .filter(move |(id, _, _)| atlas.id_index().contains_key(id))
+            .map(move |(id, x, y)| {
                 let x = left + f32::from(*x) * pitch;
                 let y = top + f32::from(*y) * pitch;
                 (id.clone(), shape.iter().map(|(dx, dy)| (x + dx, y + dy)).collect())
             })
-        })
     }
 }
 
