@@ -1282,3 +1282,35 @@ A major grid can be dashed without weakening the solid summary ticks, reference 
 ### Followups
 
 None.
+
+## D42 — Exact coincidences in Cartesian scatter plots
+
+**Date** 2026-12-28 · **Context** dev at 3e2ac90 · **Status** decided
+
+### Issue
+
+A category can hide every other category at a shared x and y. The chart still needs to target each source record and show how many records a color represents.
+
+### Investigation
+
+At 3e2ac90, src/chart/plot_area/xy.rs lines 97–100 resolve point sizes before measuring labels. Lines 344–388 paint each row separately. In src/chart/point.rs lines 231–256 the last painted point wins an exact tie. The U10 controls in dashboard-components-20261227/proof/zero/controls139 and controls160 each draw one sector per manufacturer. The first gives each manufacturer an equal angle. The second weights the angle by its row count.
+
+### Options
+
+| | A — Collapse records | **B — Share geometry during layout** | C — Offset centers |
+|---|---|---|---|
+| Coordinates | Exact | **Exact on the same axis pair** | Changes displayed values |
+| Selection | One target per aggregate | **One angular range per source row** | One target per point |
+| Work | Rebuild row mappings | **Group opted-in markers once during layout** | Resolve collisions in pixels |
+
+### Decision
+
+**Use B.** Group finite, identical data coordinates on visible, compatible circular marks. Keep one painted sector per mark in mark order. Split each sector into invisible subranges for row selection. Let callers choose equal angles per mark or angles proportional to record counts. Reuse the pie path and the resolved marker diameters.
+
+### Why
+
+Matching before projection avoids merging neighbors that round to the same pixel. Sharing diameters keeps insets, labels, selection and painting aligned. Size encodings, strip plots, other shapes and geographic coordinates keep their own layouts.
+
+### Followups
+
+None.
