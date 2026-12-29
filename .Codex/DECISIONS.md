@@ -1935,3 +1935,34 @@ Host controls and chart marks retain their original hit areas. The same formatti
 ### Followups
 
 None.
+
+## D63 — Align horizontal bar values in a measured column
+
+**Date** 2026-12-29 · **Context** dev, horizontal bar labels · **Status** decided
+
+### Issue
+
+Signed bar labels at opposite ends of a plot are hard to scan together.
+
+### Investigation
+
+At 6cb148c, the bar renderer already shaped the formatted label for every point and measured outside insets. Labels at the tip of negative bars moved to the left, while positive labels moved to the right. The existing label rectangles also supplied hit targets.
+
+### Options
+
+| | **A — Add Column** | B — Move existing labels | C — Use a separate table |
+|---|---|---|---|
+| Alignment | One measured edge across signs | Changes signed tip semantics | Independent row layout |
+| Existing charts | Unchanged | Different labels on reopen | Requires another view |
+
+### Decision
+
+**Adopt A.** A single series or a group of horizontal bars can share a right-aligned column. Reserve the widest visible formatted label with its padding and gap. Retain at least that much space for the plot. Omit the column when there is insufficient width or when occupied rows would collide, and expose that condition through the recording.
+
+### Why
+
+Formatting, hit targets, and painting use the same measured geometry. Stacked and overlaid series lack a separate row per bar. A per-segment label cannot supply a row total.
+
+### Followups
+
+None.

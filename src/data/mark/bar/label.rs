@@ -4,7 +4,7 @@ use crate::core::{Font, Pixels};
 use crate::text;
 use std::sync::Arc;
 
-pub use Position::{Above, Base, Center, End};
+pub use Position::{Above, Base, Center, Column, End};
 
 // Re-export common font weight/style variants so label composition
 // reads naturally:  `Above + font("Inter") + Bold + Italic`
@@ -22,6 +22,9 @@ pub enum Position {
     Center,
     /// At the base (bottom for positive, top for negative bars) - inside the bar
     Base,
+    /// Right-align labels beyond the plot, one per horizontal grouped bar.
+    /// If the column would crowd the plot or rows overlap, the labels are omitted.
+    Column,
 }
 
 /// Data label configuration for bars.

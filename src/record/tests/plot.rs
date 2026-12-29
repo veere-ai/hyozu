@@ -248,3 +248,42 @@ fn projected_map_centers_follow_marker_geometry_and_exclude_clipped_points() {
         }
     }
 }
+
+#[test]
+fn signed_columns_measure_formatted_values_and_keep_their_rows() {
+    use crate::bar::Label;
+    use crate::bar::label::Column;
+
+    let values = Label::from(Column).with_format(|v| format!("{v:+.1} kg"));
+    let first = crate::bar([-21., 108.]).with_labels(values.clone());
+    let second = crate::bar([8., -7.]).with_labels(values);
+    let data = crate::data(crate::bars([first, second]).horizontal())
+        .x_axis_bounds(-21., 108.)
+        .y_axis_labels(["North", "South"]);
+    for size in [Size::new(263., 160.), Size::new(523., 244.)] {
+        let view = record_at(&data, size);
+        let labels = view.data_label_bounds();
+        assert!(!view.column_clipped());
+        assert_eq!(labels.len(), 4);
+        assert!(runs(&view).iter().any(|run| run.text() == "+108.0 kg"));
+        let plot = view.plot_bounds()[0];
+        let right = labels[0].x + labels[0].width;
+        assert!(right <= size.width);
+        for (label, hit) in labels.iter().zip(view.plot_hits()) {
+            assert!(label.x > plot.x + plot.width);
+            assert!((label.x + label.width - right).abs() < 1.);
+            assert!((label.center_y() - hit.bounds().center_y()).abs() < 1.);
+        }
+    }
+    for size in [Size::new(108., 160.), Size::new(360., 84.)] {
+        let small = record_at(&data, size);
+        assert!(
+            small.column_clipped(),
+            "{size:?} {:?} {:?}",
+            small.plot_bounds(),
+            small.data_label_bounds()
+        );
+        assert!(small.data_label_bounds().is_empty());
+        assert!(small.plot_bounds()[0].width > 0.);
+    }
+}

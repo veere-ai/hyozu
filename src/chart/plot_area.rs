@@ -889,7 +889,7 @@ where
         let mut overlaps = overlap::Layout::default();
         for (i, (series, child)) in self.series.iter().zip(&mut tree.children).enumerate() {
             match series {
-                Series::Bars(bars) => bars.shape_labels(child.state.downcast_mut(), renderer, design),
+                Series::Bars(bars) => bars.shape_labels(child.state.downcast_mut(), renderer, design, hidden),
                 Series::Line(line) => line.shape_labels(child.state.downcast_mut(), renderer, design),
                 Series::Xy(xy) => {
                     xy.shape_labels(child, renderer, design);

@@ -9,6 +9,7 @@ use crate::core::widget::{Tree, tree};
 use crate::core::{Point, Rectangle, Size};
 use crate::data::Datum;
 use crate::mark::bar::label::Position;
+use crate::mark::bar::{Direction, Layout};
 use crate::widget::canvas::{Frame, Path};
 use crate::widget::renderer::geometry;
 
@@ -182,6 +183,9 @@ where
     pub labels: Vec<Vec<paragraph::Plain<P>>>,
     /// Pixel rectangles for each label, outer vec is series, inner vec is bars
     pub label_rects: Vec<Vec<Option<Rectangle>>>,
+    /// Includes the gap from the value axis and the fill padding.
+    column: f32,
+    pub(crate) column_clipped: bool,
     /// A fixed value above a passing stroke needs its own surface under the glyphs.
     pub(super) crossed: std::collections::HashSet<(usize, usize)>,
     /// Theme-independent fill encoding plans, one per series. `None` for
@@ -249,6 +253,8 @@ where
                 series_rects: Vec::new(),
                 labels: Vec::new(),
                 label_rects: Vec::new(),
+                column: 0.,
+                column_clipped: false,
                 crossed: Default::default(),
                 series_fill_plans: Vec::new(),
                 previous_series_rects: Vec::new(),
@@ -280,8 +286,6 @@ where
         x_bounds: (f64, f64),
         y_bounds: (f64, f64),
     ) -> Insets {
-        use crate::mark::bar::Direction;
-
         let mut insets = Insets::default();
         let is_horizontal = self.data.direction == Direction::Horizontal;
 
@@ -304,7 +308,7 @@ where
             let Some(label_config) = &series.label else {
                 continue;
             };
-            if label_config.inside_only {
+            if label_config.inside_only || label_config.position == Position::Column {
                 continue;
             }
             let is_above = label_config.position == Position::Above;
@@ -360,6 +364,10 @@ where
             }
         }
 
+        // Leave at least as much width for the bars as for the values.
+        if insets.left + insets.right + 2. * state.column <= plot_size.width {
+            insets.right += state.column;
+        }
         insets
     }
 
@@ -368,15 +376,14 @@ where
         &self,
         tree: &mut Tree,
         _renderer: &Renderer,
-        _limits: &Limits,
+        limits: &Limits,
         domain: &Domain,
         rect: Rectangle,
         design: Option<&dyn crate::design::Design>,
     ) {
-        use crate::mark::bar::Direction;
-
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
 
+        state.column_clipped = false;
         if self.data.series.is_empty() {
             state.series_rects.clear();
             return;
@@ -410,7 +417,29 @@ where
 
         // Compute label rects for hit-testing
         state.crossed.clear();
-        state.label_rects = self.compute_label_rects(state, design);
+        let edge = limits.max.width;
+        state.column_clipped =
+            state.column > 0. && (rect.width < state.column || rect.x + rect.width + state.column > edge + 0.01);
+        state.label_rects = self.compute_label_rects(state, design, edge);
+        // Font sizes can vary by point. Check the actual occupied rows, not
+        // the bar thickness, which can be small even in an airy chart.
+        if state.column > 0. && !state.column_clipped {
+            let mut rows = Vec::new();
+            for (series, labels) in self.data.series.iter().zip(&state.label_rects) {
+                if series.label.as_ref().is_some_and(|l| l.position == Position::Column) {
+                    rows.extend(labels.iter().flatten().copied());
+                }
+            }
+            rows.sort_unstable_by(|a, b| a.y.total_cmp(&b.y));
+            if rows.windows(2).any(|pair| pair[0].y + pair[0].height > pair[1].y) {
+                state.column_clipped = true;
+                for (series, labels) in self.data.series.iter().zip(&mut state.label_rects) {
+                    if series.label.as_ref().is_some_and(|l| l.position == Position::Column) {
+                        labels.fill(None);
+                    }
+                }
+            }
+        }
 
         // The data-label paragraphs are shaped once in the measurement pass
         // (`PlotArea::shape_labels`, which `min_insets` then measures); this
@@ -431,8 +460,6 @@ where
     }
 
     fn layout_stacked(&self, domain: &Domain, rect: Rectangle, thickness: f32) -> Vec<Vec<Rectangle>> {
-        use crate::mark::bar::Direction;
-
         let mut stacks: Vec<_> = self
             .data
             .series
@@ -472,8 +499,6 @@ where
         bar_length: f32,
         spacing_prop: f32,
     ) {
-        use crate::mark::bar::Layout;
-
         // Calculate zero line position
         let zero_y = to_pixel(domain, rect, Datum::ORIGIN).y;
 
@@ -580,8 +605,6 @@ where
         bar_length: f32,
         spacing_prop: f32,
     ) {
-        use crate::mark::bar::Layout;
-
         // Calculate zero line position (x where value = 0)
         let zero_x = to_pixel(domain, rect, Datum::ORIGIN).x;
 
@@ -675,6 +698,7 @@ where
         &self,
         state: &State<Renderer::Paragraph>,
         design: Option<&dyn crate::design::Design>,
+        edge: f32,
     ) -> Vec<Vec<Option<Rectangle>>> {
         let is_horizontal = self.data.direction == crate::mark::bar::Direction::Horizontal;
 
@@ -750,6 +774,14 @@ where
                         let bounds = label.min_bounds();
                         let mut text_width = bounds.width + 6.;
                         let text_height = bounds.height + 4.;
+                        if label_config.position == Position::Column {
+                            return (!state.column_clipped && state.column > 0.).then_some(Rectangle {
+                                x: edge - text_width,
+                                y: rect.center_y() - text_height / 2.,
+                                width: text_width,
+                                height: text_height,
+                            });
+                        }
                         if label_config.inside_only {
                             if !widths.is_empty()
                                 && !label_config.custom_format
@@ -819,6 +851,7 @@ where
         state: &mut State<Renderer::Paragraph>,
         renderer: &Renderer,
         design: Option<&dyn crate::design::Design>,
+        hidden: &std::collections::HashSet<String>,
     ) {
         use crate::core::alignment;
 
@@ -835,6 +868,7 @@ where
             state.labels.push(Vec::new());
         }
         state.labels.truncate(self.data.series.len());
+        state.column = 0.;
 
         for (series_idx, series) in self.data.series.iter().enumerate() {
             let labels = &mut state.labels[series_idx];
@@ -843,6 +877,16 @@ where
                 labels.clear();
                 continue;
             };
+
+            let column = label_config.position == Position::Column;
+            if column
+                && (self.data.direction != Direction::Horizontal
+                    || self.data.layout != Layout::Grouped
+                    || series.name().is_some_and(|name| hidden.contains(name)))
+            {
+                labels.clear();
+                continue;
+            }
 
             // One paragraph per data point. Shaping depends only on the
             // point's value + the label font/size, not on bar geometry, so
@@ -899,6 +943,10 @@ where
                     letter_spacing: Default::default(),
                     weight: None,
                 });
+                if column {
+                    // Three pixels on each side of a painted label and a four-pixel gap.
+                    state.column = state.column.max(paragraph.min_width() + 10.);
+                }
             }
         }
     }
@@ -1218,6 +1266,7 @@ where
             {
                 let is_horizontal = self.data.direction == crate::mark::bar::Direction::Horizontal;
 
+                let fixed = label_config.inside_only || label_config.position == Position::Column;
                 for (bar_idx, (rect, point)) in rects.iter().zip(series.points.iter()).enumerate() {
                     let Some(slot) = state.label_rects[series_idx][bar_idx] else {
                         continue;
@@ -1225,13 +1274,13 @@ where
                     let paragraph = &state.labels[series_idx][bar_idx];
                     let bounds = paragraph.min_bounds();
                     let point_label = series.point_label(bar_idx);
-                    let (glyphs, position, anchor) = if label_config.inside_only {
+                    let (glyphs, position, anchor) = if fixed {
                         // Fit and picking use the same slot, including its padding.
                         let at = Point::new(
                             slot.center_x() - bounds.width / 2.,
                             slot.center_y() - bounds.height / 2.,
                         );
-                        (Rectangle::new(at, bounds) + translation, Position::Center, at)
+                        (Rectangle::new(at, bounds) + translation, label_config.position, at)
                     } else {
                         let (extent, cross) = if is_horizontal {
                             (bounds.width, bounds.height)
@@ -1270,7 +1319,9 @@ where
                     };
 
                     let mut crossed = state.crossed.contains(&(series_idx, bar_idx));
-                    let bar = if position != Position::Above {
+                    let bar = if position == Position::Column {
+                        None
+                    } else if position != Position::Above {
                         Some((series_idx, all_bar_colors[series_idx][bar_idx]))
                     } else if !is_stacked {
                         all_bar_colors
@@ -1485,7 +1536,7 @@ pub(super) fn anchor(
                 Vertical::Center,
                 effective,
             ),
-            Position::Above => (
+            Position::Above | Position::Column => (
                 rect.x + rect.width + OUTSIDE,
                 rect.y + rect.height / 2.0,
                 Horizontal::Left,
@@ -1523,7 +1574,7 @@ pub(super) fn anchor(
                 Vertical::Top,
                 effective,
             ),
-            Position::Above => (
+            Position::Above | Position::Column => (
                 rect.x + rect.width / 2.0,
                 rect.y - OUTSIDE,
                 Horizontal::Center,

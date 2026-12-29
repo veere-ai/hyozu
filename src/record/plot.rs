@@ -126,6 +126,7 @@ impl Strip {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Plots {
     pub bounds: Vec<Rectangle>,
+    pub column_clipped: bool,
     pub hits: Vec<Hit>,
     pub axes: Vec<NumericAxis>,
     pub categories: Vec<CategoryAxis>,
@@ -240,6 +241,7 @@ impl Plots {
                 }
                 Series::Bars(bars) => {
                     let state = child.state.downcast_ref::<bars::State<R::Paragraph>>();
+                    self.column_clipped |= state.column_clipped;
                     for (series, rects) in state.series_rects.iter().enumerate() {
                         if !shown(bars.data.series[series].name()) {
                             continue;

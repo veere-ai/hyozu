@@ -94,6 +94,11 @@ impl Recording {
         &self.labels
     }
 
+    /// A requested column of horizontal bar values did not fit in this viewport.
+    pub fn column_clipped(&self) -> bool {
+        self.plots.column_clipped
+    }
+
     /// Labeled scalar guides in draw order, one group per axis.
     /// Excludes time, index, category and explicitly named axes.
     pub fn numeric_axes(&self) -> &[NumericAxis] {
