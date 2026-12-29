@@ -28,6 +28,7 @@ pub enum CoordKind {
 #[derive(Debug, Clone)]
 pub(super) struct Strip {
     names: Vec<String>,
+    subtitles: Vec<Option<String>>,
     horizontal: bool,
     colors: Vec<Option<Color>>,
     summaries: Vec<Option<(f64, String)>>,
@@ -133,6 +134,7 @@ impl Xy {
     pub fn strip(mut self, categories: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.strip = Some(Strip {
             names: categories.into_iter().map(Into::into).collect(),
+            subtitles: Vec::new(),
             horizontal: false,
             colors: Vec::new(),
             summaries: Vec::new(),
@@ -144,6 +146,21 @@ impl Xy {
     /// Names in category order for a strip plot.
     pub fn strip_categories(&self) -> Option<&[String]> {
         self.strip.as_ref().map(|strip| strip.names.as_slice())
+    }
+
+    /// Add secondary category labels after [`strip`](Self::strip), in the
+    /// same order as the names. The lines follow the categories when
+    /// [`horizontal`](Self::horizontal) swaps the axes.
+    pub fn strip_subtitles(mut self, subtitles: impl IntoIterator<Item = Option<String>>) -> Self {
+        if let Some(strip) = &mut self.strip {
+            strip.subtitles = subtitles.into_iter().take(strip.names.len()).collect();
+        }
+        self
+    }
+
+    /// The secondary line for a zero-based strip category, if supplied.
+    pub fn strip_subtitle(&self, index: usize) -> Option<&str> {
+        self.strip.as_ref()?.subtitles.get(index)?.as_deref()
     }
 
     /// Set marker fills by category after [`strip`](Self::strip). A missing
@@ -220,10 +237,16 @@ impl Xy {
             return (Self::x_axis(), Self::y_axis());
         };
         let names = strip.names.iter().map(|name| Some(name.as_str()));
-        if strip.horizontal {
-            (Self::x_axis(), Axis::groups(Orientation::Left, names).reverse())
+        let orientation = if strip.horizontal {
+            Orientation::Left
         } else {
-            (Axis::groups(Orientation::Bottom, names), Self::y_axis())
+            Orientation::Bottom
+        };
+        let categories = Axis::groups(orientation, names).label_subtitles(strip.subtitles.iter().cloned());
+        if strip.horizontal {
+            (Self::x_axis(), categories.reverse())
+        } else {
+            (categories, Self::y_axis())
         }
     }
 

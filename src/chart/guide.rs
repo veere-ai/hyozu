@@ -4,6 +4,7 @@ use crate::core::text::{self, paragraph};
 use crate::core::widget::{Tree, tree};
 use crate::core::{Point, Rectangle, Size, Vector};
 
+mod subtitle;
 pub mod title;
 
 /// Wrapper for f64 to make it orderable (NaN compares as less than everything)
@@ -593,6 +594,8 @@ where
 {
     /// Paragraphs for each text label in the guide
     pub labels: Vec<paragraph::Plain<P>>,
+    /// Optional second lines for the visible categories.
+    pub subtitles: Vec<Option<paragraph::Plain<P>>>,
     /// Cached label info (position, text) - computed once at diff
     pub label_info: Vec<(f64, String)>,
     /// Cached tick positions - computed once at diff
@@ -1301,6 +1304,7 @@ where
             tag: tree::Tag::of::<State<Renderer::Paragraph>>(),
             state: tree::State::new(State::<Renderer::Paragraph> {
                 labels: Vec::new(),
+                subtitles: Vec::new(),
                 label_info: Vec::new(),
                 tick_positions: Vec::new(),
                 bounds: Bounds::exact(0.0, 1.0),
@@ -1407,7 +1411,18 @@ where
         state.label_offset = label_offset;
         let max_size = limits.bounds();
 
-        let (size, labels) = match self.axis.orientation() {
+        let base_font = design
+            .map(|d| d.axis_text().resolved_font(renderer.font()))
+            .unwrap_or_else(|| renderer.font());
+        let base_size = design.and_then(|d| d.axis_text().size).map(|p| p.0).unwrap_or(12.0);
+        let axis_text = self.axis.labels.text.or(self.axis.text());
+        let label_font = axis_text.resolved_font(base_font);
+        let label_size_px: crate::core::Pixels = axis_text.resolved_size(base_size).into();
+        state.label_font = label_font;
+        state.label_size = label_size_px;
+        state.measure_subtitles(self.axis, renderer.hint_factor());
+
+        let measure = |state: &mut State<Renderer::Paragraph>| match self.axis.orientation() {
             Orientation::Left | Orientation::Right => self.layout_vertical(
                 state,
                 renderer,
@@ -1419,7 +1434,6 @@ where
                 overflow,
                 min_inset,
                 self.wraps_categories(),
-                design,
             ),
             Orientation::Bottom | Orientation::Top => self.layout_horizontal(
                 state,
@@ -1431,9 +1445,14 @@ where
                 max_value,
                 overflow,
                 min_inset,
-                design,
             ),
         };
+
+        let (mut size, mut labels) = measure(state);
+        if !state.subtitles_fit(self.axis.orientation(), max_size, &labels) {
+            state.subtitles.clear();
+            (size, labels) = measure(state);
+        }
 
         tree.size = match self.axis.orientation() {
             Orientation::Left | Orientation::Right => Size::new(size.width + band, size.height),
@@ -1553,7 +1572,6 @@ where
         overflow: (f32, f32),
         min_inset: (f32, f32),
         wrap: bool,
-        design: Option<&dyn crate::design::Design>,
     ) -> (Size, Vec<Rectangle>) {
         // Use cached label info from state
         let label_data = &state.label_info;
@@ -1569,15 +1587,8 @@ where
         let mut max_label_width = 0.0f32;
 
         // First pass: measure all labels
-        let base_font = design
-            .map(|d| d.axis_text().resolved_font(renderer.font()))
-            .unwrap_or_else(|| renderer.font());
-        let base_size = design.and_then(|d| d.axis_text().size).map(|p| p.0).unwrap_or(12.0);
-        let axis_text = self.axis.labels.text.or(self.axis.text());
-        let label_font = axis_text.resolved_font(base_font);
-        let label_size_px: crate::core::Pixels = axis_text.resolved_size(base_size).into();
-        state.label_font = label_font;
-        state.label_size = label_size_px;
+        let label_font = state.label_font;
+        let label_size_px = state.label_size;
         // Give each categorical gutter a quarter of the free width as a soft
         // target. A word that cannot break still gets its full measured width.
         let (bounds, wrapping, align_x) = if wrap {
@@ -1617,7 +1628,7 @@ where
                 weight: None,
             });
 
-            max_label_width = max_label_width.max(paragraph.min_bounds().width);
+            max_label_width = max_label_width.max(state.label_bounds(i).width);
         }
 
         // Compute edge label insets (half-height of top/bottom center-aligned labels),
@@ -1639,12 +1650,12 @@ where
         let n = label_data.len();
         let (bottom_index, top_index) = self.edge_label_indices(label_data, min_value, max_value);
         let top_half = if n > 0 {
-            state.labels[top_index].min_bounds().height / 2.0
+            state.label_bounds(top_index).height / 2.0
         } else {
             0.0
         };
         let bottom_half = if n > 0 {
-            state.labels[bottom_index].min_bounds().height / 2.0
+            state.label_bounds(bottom_index).height / 2.0
         } else {
             0.0
         };
@@ -1681,7 +1692,6 @@ where
                     overflow,
                     min_inset,
                     false,
-                    design,
                 );
             }
         }
@@ -1690,10 +1700,9 @@ where
 
         // Second pass: position labels within the inset range
         for (i, (pos, _label)) in label_data.iter().enumerate() {
-            let label_width = state.labels[i].min_bounds().width;
-            let label_height = state.labels[i].min_bounds().height;
+            let size = state.label_bounds(i);
 
-            if max_size.height < label_height {
+            if max_size.height < size.height {
                 continue;
             }
 
@@ -1705,7 +1714,7 @@ where
                 max_size.height / 2.0
             };
 
-            children.push(Rectangle::new(Point::new(0.0, y), Size::new(label_width, label_height)));
+            children.push(Rectangle::new(Point::new(0.0, y), size));
         }
 
         let tick_space = if self.axis.shows_ticks() { tick_length } else { 0.0 };
@@ -1733,7 +1742,6 @@ where
         max_value: f64,
         overflow: (f32, f32),
         min_inset: (f32, f32),
-        design: Option<&dyn crate::design::Design>,
     ) -> (Size, Vec<Rectangle>) {
         // Use cached label info from state
         let label_data = &state.label_info;
@@ -1782,15 +1790,8 @@ where
         // shrinks to intrinsic (the bound is an upper limit). If intrinsic >
         // column_width, the paragraph either wraps or ellipsizes at
         // column_width.
-        let base_font = design
-            .map(|d| d.axis_text().resolved_font(renderer.font()))
-            .unwrap_or_else(|| renderer.font());
-        let base_size = design.and_then(|d| d.axis_text().size).map(|p| p.0).unwrap_or(12.0);
-        let axis_text = self.axis.labels.text.or(self.axis.text());
-        let label_font = axis_text.resolved_font(base_font);
-        let label_size_px: crate::core::Pixels = axis_text.resolved_size(base_size).into();
-        state.label_font = label_font;
-        state.label_size = label_size_px;
+        let label_font = state.label_font;
+        let label_size_px = state.label_size;
         for (i, (_pos, label)) in label_data.iter().enumerate() {
             let paragraph = &mut state.labels[i];
 
@@ -1841,7 +1842,7 @@ where
             // by half its width. A reversed axis swaps which label is which.
             None => {
                 let (start, end) = self.edge_label_indices(label_data, min_value, max_value);
-                let half = |i: usize| state.labels.get(i).map(|p| p.min_bounds().width / 2.0).unwrap_or(0.0);
+                let half = |i: usize| if n == 0 { 0. } else { state.label_bounds(i).width / 2. };
                 let (k_left, k_right) = if value_range > 0.0 && n > 0 {
                     (units[start], 1.0 - units[end])
                 } else {
@@ -1854,18 +1855,16 @@ where
             }
             // Rotated labels reach well past their tick on one side, so any
             // of them can set the inset; take the worst.
-            Some(angle) => {
-                units
-                    .iter()
-                    .zip(&state.labels)
-                    .fold((0.0f32, 0.0f32), |(left, right), (unit, paragraph)| {
-                        let footprint = Footprint::rotated(paragraph.min_bounds(), angle, self.axis.orientation());
-                        (
-                            left.max(footprint.before() - unit * max_size.width),
-                            right.max(footprint.after() - (1.0 - unit) * max_size.width),
-                        )
-                    })
-            }
+            Some(angle) => units
+                .iter()
+                .enumerate()
+                .fold((0.0f32, 0.0f32), |(left, right), (i, unit)| {
+                    let footprint = Footprint::rotated(state.label_bounds(i), angle, self.axis.orientation());
+                    (
+                        left.max(footprint.before() - unit * max_size.width),
+                        right.max(footprint.after() - (1.0 - unit) * max_size.width),
+                    )
+                }),
         };
         let left_inset = (left_need - overflow.0).max(0.0).max(min_inset.0);
         let right_inset = (right_need - overflow.1).max(0.0).max(min_inset.1);
@@ -1881,7 +1880,7 @@ where
 
         // Second pass: position labels within the inset range
         for (i, unit) in units.iter().enumerate() {
-            let measured = state.labels[i].min_bounds();
+            let measured = state.label_bounds(i);
             let size = match angle {
                 Some(angle) => Footprint::rotated(measured, angle, self.axis.orientation())
                     .bounds
@@ -2036,6 +2035,12 @@ where
             crate::record::Recorder::numeric_axis(renderer, self.axis, &label_data[..count]);
         }
 
+        let secondary = if state.subtitles.is_empty() || label_color.a == 0. {
+            label_color
+        } else {
+            super::labels::point_ink(label_color.scale_alpha(0.74), background, None, text_pair)
+        };
+
         // Rotated labels on horizontal axes draw as canvas text, which can
         // turn; shaped paragraphs can't.
         let rotation = match self.axis.orientation() {
@@ -2044,7 +2049,7 @@ where
         };
         if let Some(angle) = rotation {
             if self.axis.has_labels() {
-                self.draw_rotated_labels(tree, renderer, layout, angle, label_color);
+                self.draw_rotated_labels(tree, renderer, layout, angle, label_color, secondary);
             }
             return;
         }
@@ -2084,7 +2089,7 @@ where
                             TextAlign::Center => col_start + (col_w - w) / 2.0,
                             TextAlign::Right => col_start + col_w - w,
                         };
-                        Point::new(x, child_bounds.y - paragraph_bounds.height / 2.0)
+                        Point::new(x, child_bounds.y - child_bounds.height / 2.0)
                     }
                     Orientation::Right => {
                         let col_start = bounds.x + tick_space + label_offset;
@@ -2094,7 +2099,7 @@ where
                             TextAlign::Center => col_start + (col_w - w) / 2.0,
                             TextAlign::Right => col_start + col_w - w,
                         };
-                        Point::new(x, child_bounds.y - paragraph_bounds.height / 2.0)
+                        Point::new(x, child_bounds.y - child_bounds.height / 2.0)
                     }
                     Orientation::Top => {
                         let x = match text_align {
@@ -2104,12 +2109,22 @@ where
                         };
                         Point::new(
                             x,
-                            bounds.y + bounds.height - tick_space - label_offset - paragraph_bounds.height,
+                            bounds.y + bounds.height - tick_space - label_offset - child_bounds.height,
                         )
                     }
                 };
 
                 renderer.fill_paragraph(paragraph.raw(), anchor, label_color, *viewport);
+                if let Some(line) = state.subtitle(i) {
+                    let difference = w - line.min_bounds().width;
+                    let dx = match text_align {
+                        TextAlign::Left => 0.,
+                        TextAlign::Center => difference * 0.5,
+                        TextAlign::Right => difference,
+                    };
+                    let origin = anchor + Vector::new(dx, paragraph_bounds.height + subtitle::GAP);
+                    renderer.fill_paragraph(line.raw(), origin, secondary, *viewport);
+                }
             }
         }
     }
@@ -2197,6 +2212,7 @@ where
         layout: crate::core::Layout,
         angle: crate::axis::Angle,
         color: crate::core::Color,
+        secondary: crate::core::Color,
     ) where
         Renderer: crate::widget::renderer::geometry::Renderer,
     {
@@ -2209,11 +2225,8 @@ where
         // A canvas frame clips to its own size, but edge labels may overhang
         // the guide into the sibling axis gutters (the overflow budget the
         // layout granted), so widen the frame to cover every footprint.
-        let footprints: Vec<Footprint> = state
-            .labels
-            .iter()
-            .take(state.label_info.len())
-            .map(|paragraph| Footprint::rotated(paragraph.min_bounds(), angle, orientation))
+        let footprints: Vec<Footprint> = (0..state.label_info.len().min(state.labels.len()))
+            .map(|i| Footprint::rotated(state.label_bounds(i), angle, orientation))
             .collect();
         let reach = footprints.iter().fold(0.0f32, |reach, footprint| {
             reach.max(footprint.before()).max(footprint.after())
@@ -2221,12 +2234,7 @@ where
         let origin = Vector::new(bounds.x - reach, bounds.y);
         let mut frame = Frame::new(renderer, Size::new(bounds.width + 2.0 * reach, bounds.height));
 
-        for (((_pos, label), footprint), (child_layout, _)) in state
-            .label_info
-            .iter()
-            .zip(&footprints)
-            .zip(layout.iter(&tree.children))
-        {
+        for (i, (footprint, (child_layout, _))) in footprints.iter().zip(layout.iter(&tree.children)).enumerate() {
             let tick_x = child_layout.bounds().x - origin.x;
             let pivot_y = match orientation {
                 Orientation::Top => bounds.height - gap - (footprint.bounds.y + footprint.bounds.height),
@@ -2237,18 +2245,30 @@ where
                 // `Frame::rotate` turns clockwise on screen; label angles
                 // are counterclockwise-positive.
                 frame.rotate(-angle.as_radians());
-                frame.fill_text(Text {
-                    content: label.clone(),
-                    position: Point::new(-footprint.pivot.x, -footprint.pivot.y),
-                    color,
-                    size: state.label_size,
-                    line_height: text::LineHeight::default(),
-                    font: state.label_font,
-                    align_x: text::Alignment::Left,
-                    align_y: crate::core::alignment::Vertical::Top,
-                    shaping: text::Shaping::Basic,
-                    ..Text::default()
-                });
+                use text::Paragraph;
+                let mut paint = |line: &paragraph::Plain<Renderer::Paragraph>, dy, color| {
+                    let x = if footprint.pivot.x > 0. {
+                        -line.min_bounds().width
+                    } else {
+                        0.
+                    };
+                    frame.fill_text(Text {
+                        content: line.content().to_owned(),
+                        position: Point::new(x, dy - footprint.pivot.y),
+                        color,
+                        size: line.raw().size(),
+                        line_height: text::LineHeight::default(),
+                        font: line.raw().font(),
+                        align_x: text::Alignment::Left,
+                        align_y: crate::core::alignment::Vertical::Top,
+                        shaping: text::Shaping::Basic,
+                        ..Text::default()
+                    });
+                };
+                paint(&state.labels[i], 0., color);
+                if let Some(line) = state.subtitle(i) {
+                    paint(line, state.labels[i].min_bounds().height + subtitle::GAP, secondary);
+                }
             });
         }
 

@@ -1218,3 +1218,35 @@ The guide retains the original data positions and formatted strings before the r
 ### Followups
 
 None.
+
+## D40 — Secondary category labels
+
+**Date** 2026-12-28 · **Context** dev at 7ee5f2e · **Status** decided
+
+### Issue
+
+A category can have a short description or sample count that should read as a second line while keeping the primary name intact.
+
+### Investigation
+
+At 7ee5f2e, src/data/mark/xy.rs lines 218–228 create a category axis for either strip orientation. In src/chart/guide.rs lines 942–1002, the guide chooses ticks before formatting labels, retaining each data position. Reviewers in dashboard-components-20261227/proof/oracle192 favored separate secondary text with primary labels taking precedence.
+
+### Options
+
+| | **A — Native secondary lines** | B — Always stack counts | C — Embed newlines |
+|---|---|---|---|
+| Content | **Arbitrary category detail** | Counts only | Arbitrary strings |
+| Measurement | **Separate style and collision fallback** | Separate style | Same style for both lines |
+| Existing charts | **Opt in** | Changes inline counts | Caller handles wrapping |
+
+### Decision
+
+**Use A.** Axis::label_subtitles and Xy::strip_subtitles accept optional lines in category order. Fit both lines to the tick, then drop secondary lines together if they collide. Use the existing label contrast calculation for secondary text.
+
+### Why
+
+The category position survives reversal and tick thinning. Separate measurements keep primary names and axis spacing usable when the plot shrinks.
+
+### Followups
+
+None.

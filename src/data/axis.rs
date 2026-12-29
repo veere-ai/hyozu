@@ -230,6 +230,7 @@ pub struct Axis {
     // Tick configuration
     pub(crate) ticks: tick::Ticks,
     pub(crate) labels: label::Labels,
+    pub(crate) subtitles: Vec<Option<String>>,
 
     // Bounds (if set, override calculated bounds)
     pub(crate) lower_bound: Option<f64>,
@@ -308,6 +309,7 @@ impl Axis {
             kind: Kind::default(),
             ticks: tick::Ticks::default(),
             labels: label::Labels::default(),
+            subtitles: Vec::new(),
             lower_bound: None,
             upper_bound: None,
             order: Order::Forward,
@@ -388,6 +390,17 @@ impl Axis {
         if new_labels.angle.is_some() {
             self.labels.angle = new_labels.angle;
         }
+        self
+    }
+
+    /// Add a quieter second line to each category or named position.
+    ///
+    /// Use the original category order even on reversed or thinned axes.
+    /// Missing, empty, and `None` entries leave a single line. When space
+    /// runs out the axis drops the secondary lines together before fitting
+    /// the primary labels.
+    pub fn label_subtitles(mut self, subtitles: impl IntoIterator<Item = Option<String>>) -> Self {
+        self.subtitles = subtitles.into_iter().collect();
         self
     }
 

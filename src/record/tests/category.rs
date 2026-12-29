@@ -61,6 +61,43 @@ fn right_categories_wrap_flush_to_the_plot() {
 }
 
 #[test]
+fn strip_subtitles_follow_categories_when_the_axes_swap() {
+    let samples = crate::xy([(0., 3.), (1., 2.), (1., 5.)])
+        .strip(["West", "East"])
+        .strip_subtitles([None, Some("2 sites".into())]);
+    for series in [samples.clone(), samples.horizontal()] {
+        let horizontal = series.is_horizontal_strip();
+        let recording = record_at(&crate::data(series), Size::new(480., 320.));
+        let text = runs(&recording);
+        let primary = text.iter().find(|run| run.text() == "East").expect("category");
+        let detail = text.iter().find(|run| run.text() == "2 sites").expect("subtitle");
+        assert!(detail.size() < primary.size());
+        assert_ne!(detail.color(), primary.color());
+        let east = line(&recording, "East");
+        let sub = line(&recording, "2 sites");
+        assert!(east.y < sub.y && sub.y < east.y + 24.);
+        let west = line(&recording, "West");
+        if horizontal {
+            assert!(west.y < east.y && sub.x < east.x);
+        } else {
+            assert!(west.x < sub.x && sub.x < east.x);
+        }
+    }
+}
+
+#[test]
+fn crowded_categories_shed_only_the_secondary_lines() {
+    let chart = bars().y_axis(|axis| axis.label_subtitles([Some("1 site".into()), None, Some("2 sites".into())]));
+    let large = record_at(&chart, Size::new(460., 320.));
+    assert!(line(&large, "East").y < line(&large, "2 sites").y);
+    let small = record_at(&chart, Size::new(460., 140.));
+    let plain = record_at(&bars(), Size::new(460., 140.));
+    assert!(runs(&small).iter().all(|run| !run.text().contains("site")));
+    assert_eq!(marks(&small), marks(&plain));
+    assert_eq!(line(&small, "East"), line(&plain, "East"));
+}
+
+#[test]
 fn numeric_ticks_ignore_word_wrapping() {
     let data = super::bars([3., 5., 2., 4.]).y_axis_labels(|value| format!("Projected total {value}"));
     let size = Size::new(380., 280.);
