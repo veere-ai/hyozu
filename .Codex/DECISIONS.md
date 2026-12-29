@@ -1371,4 +1371,35 @@ A single sliding window measures the number of lanes needed for any candidate ga
 
 ### Followups
 
+Superseded by D45.
+
+## D45 — Keep spread strips clustered around their category
+
+**Date** 2026-12-28 · **Context** dev at c574880 · **Status** decided
+
+### Issue
+
+D44 filled most of each shelf even for sparse observations. The cereal plot lost its visible clusters.
+
+### Investigation
+
+At c574880, `src/chart/plot_area/strip.rs` lines 148–175 maximize spacing across the category. [Seaborn 0.13.2](https://github.com/mwaskom/seaborn/blob/v0.13.2/seaborn/categorical.py#L2965-L3139) favors positions near a centerline. [Observable Plot 0.6.17](https://github.com/observablehq/plot/blob/v0.6.17/src/transforms/dodge.js#L55-L111) computes tangent positions with padding.
+
+### Options
+
+| | A — Narrower fixed lanes | **B — Bounded swarm** | C — Center every free dot |
+|---|---|---|---|
+| Sparse points | Follow the densest stack | **Small, varied offsets** | Resemble packed strips |
+| Clearance | Fixed pitch | **Use both radii and the value difference** | Same tangency calculation |
+
+### Decision
+
+**Adopt B.** Alternate five targets within the central 8% of the band, capped at one radius from center. Choose the nearest free position along the category axis with 1 px of extra clearance. Drop that gap if necessary. Use symmetric lanes for equal stacks and as a fallback for crowded groups, compressing the spacing if the band cannot fit the markers.
+
+### Why
+
+At 214 × 402 px, the 65 cereal observations occupied 48, 63 and 39 px between the outermost centers of each shelf. All three medians fit. The minimum center distance was 12 px for 11 px outlined markers. Measured coordinates, packing and keyed jitter stay unchanged.
+
+### Followups
+
 None.

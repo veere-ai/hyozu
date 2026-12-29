@@ -16,7 +16,7 @@ use crate::widget::renderer::geometry;
 #[derive(Default)]
 pub(super) struct Layout<'a> {
     dots: Vec<Dot<'a>>,
-    wide: Vec<Dot<'a>>,
+    swarm: Vec<Dot<'a>>,
     series: usize,
 }
 
@@ -54,7 +54,7 @@ impl<'a> Layout<'a> {
                     continue;
                 }
                 let dots = if mark.is_strip_spread() {
-                    &mut self.wide
+                    &mut self.swarm
                 } else {
                     &mut self.dots
                 };
@@ -69,13 +69,13 @@ impl<'a> Layout<'a> {
     }
 
     pub fn place(mut self) {
-        self.wide.sort_by(|a, b| {
+        self.swarm.sort_by(|a, b| {
             a.category
                 .total_cmp(b.category)
                 .then_with(|| a.value.total_cmp(&b.value))
         });
-        for group in self.wide.chunk_by_mut(|a, b| a.category == b.category) {
-            separate(group);
+        for group in self.swarm.chunk_by_mut(|a, b| a.category == b.category) {
+            swarm(group);
         }
         // Stable ties follow series and source order. Each connected set
         // of overlapping spans on the value axis is packed independently.
@@ -97,7 +97,7 @@ impl<'a> Layout<'a> {
             }
             let (group, rest) = remaining.split_at_mut(end);
             if group.len() > 1 {
-                spread(group);
+                pack(group);
             }
             remaining = rest;
         }
@@ -135,7 +135,7 @@ fn distribute(dots: &mut [Dot<'_>], lanes: usize, step: f32) {
     }
 }
 
-fn spread(dots: &mut [Dot<'_>]) {
+fn pack(dots: &mut [Dot<'_>]) {
     dots.sort_by(|a, b| a.value.total_cmp(&b.value));
     let diameter = 2. * dots.iter().map(|d| d.radius).fold(0., f32::max);
     let lanes = required(dots, diameter);
@@ -145,34 +145,88 @@ fn spread(dots: &mut [Dot<'_>]) {
     }
 }
 
-fn separate(dots: &mut [Dot<'_>]) {
+fn swarm(dots: &mut [Dot<'_>]) {
     if dots.len() < 2 {
         return;
     }
-    let diameter = 2. * dots.iter().map(|d| d.radius).fold(0., f32::max);
-    let width = (dots[0].band * 0.8 - diameter).max(0.);
-    if width == 0. {
-        return;
-    }
-    // Maximise the smaller of the lane pitch and the same-lane clearance.
-    // A larger clearance requires at least as many lanes. The pitch can
-    // only decrease. Start with one lane per dot, which always fits.
-    let mut lanes = dots.len();
-    let mut low = width / (lanes - 1) as f32;
-    let mut high = width;
-    for _ in 0..16 {
-        let gap = (low + high) / 2.;
-        let count = required(dots, gap);
-        if (count - 1) as f32 * gap <= width {
-            low = gap;
-            lanes = count;
-        } else {
-            high = gap;
+    const GAP: f32 = 1.;
+    let radius = dots.iter().map(|dot| dot.radius).fold(0., f32::max);
+    let diameter = 2. * radius;
+    let center = *dots[0].category;
+    let mut blocked = Vec::new();
+    let mut rank = 0;
+    for group in dots.chunk_by_mut(|a, b| b.value - a.value < diameter + GAP) {
+        // An isolated stack has a direct symmetric solution. For other
+        // clusters, drop the extra gap before compressing any markers.
+        let stack = group.len() > 1 && group.iter().all(|d| d.value == group[0].value && d.radius == radius);
+        if stack
+            || ![GAP, 0.]
+                .into_iter()
+                .any(|gap| dodge(group, center, rank, radius, gap, &mut blocked))
+        {
+            for dot in &mut *group {
+                *dot.category = center;
+            }
+            let lanes = required(group, diameter);
+            if lanes > 1 {
+                let room = (group[0].band - diameter).max(0.) / (lanes - 1) as f32;
+                distribute(group, lanes, (diameter + GAP).min(room));
+            }
         }
+        rank += group.len();
     }
-    if lanes > 1 {
-        distribute(dots, lanes, width / (lanes - 1) as f32);
+}
+
+fn dodge(dots: &mut [Dot<'_>], center: f32, rank: usize, radius: f32, gap: f32, blocked: &mut Vec<(f32, f32)>) -> bool {
+    // Alternate evenly spaced targets in the middle 8% of the category.
+    // A tall strip never pushes a sparse dot more than one radius away.
+    const TARGETS: [f32; 5] = [0., 1., -0.5, 0.5, -1.];
+    for i in 0..dots.len() {
+        let (placed, rest) = dots.split_at_mut(i);
+        let dot = &mut rest[0];
+        let limit = (dot.band * 0.5 - dot.radius).max(0.);
+        let target = TARGETS[(rank + i) % TARGETS.len()] * (dot.band * 0.04).min(dot.radius).min(limit);
+        blocked.clear();
+        for other in placed.iter().rev() {
+            let dx = dot.value - other.value;
+            if dx >= dot.radius + radius + gap {
+                break;
+            }
+            // The value stays fixed. The two tangencies bound the open
+            // interval that this neighbor excludes on the category axis.
+            let distance = other.radius + dot.radius + gap;
+            if dx < distance {
+                let dy = (distance * distance - dx * dx).sqrt();
+                let offset = *other.category - center;
+                blocked.push((offset - dy, offset + dy));
+            }
+        }
+        // Walk out from the target in each direction. Use whichever
+        // exposed edge is closer, leaving a free target unchanged.
+        blocked.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut right = target;
+        for &(lo, hi) in blocked.iter() {
+            if lo < right {
+                right = right.max(hi);
+            }
+        }
+        let mut left = target;
+        for &(lo, hi) in blocked.iter().rev() {
+            if hi > left {
+                left = left.min(lo);
+            }
+        }
+        let offset = if right > limit || (left >= -limit && target - left <= right - target) {
+            left
+        } else {
+            right
+        };
+        if offset.abs() > limit {
+            return false;
+        }
+        *dot.category = center + offset;
     }
+    true
 }
 
 /// Category summaries are annotations, not extra data points. Their
@@ -431,9 +485,9 @@ mod tests {
     }
 
     #[test]
-    fn spread_uses_the_band_and_keeps_isolated_categories_centered() {
+    fn spread_centers_ties_and_keeps_free_targets_close_to_the_middle() {
         let mut centers = [50., 50., 50., 50., 150.];
-        let wide = centers
+        let swarm = centers
             .iter_mut()
             .zip([1., 1., 1., 90., 1.])
             .map(|(category, value)| Dot {
@@ -444,11 +498,54 @@ mod tests {
             })
             .collect();
         Layout {
-            wide,
+            swarm,
             ..Layout::default()
         }
         .place();
-        assert_eq!(centers, [15., 50., 85., 15., 150.]);
+        assert_eq!(centers, [39., 50., 61., 52., 150.]);
+    }
+
+    #[test]
+    fn spread_follows_tangencies_for_different_marker_sizes() {
+        let mut centers = [100.; 3];
+        let mut dots = centers
+            .iter_mut()
+            .zip([(0., 6.), (8., 4.), (10., 5.)])
+            .map(|(category, (value, radius))| Dot {
+                category,
+                value,
+                radius,
+                band: 200.,
+            })
+            .collect::<Vec<_>>();
+        swarm(&mut dots);
+        for (i, dot) in dots.iter().enumerate() {
+            for other in &dots[..i] {
+                let distance = (dot.value - other.value).hypot(*dot.category - *other.category);
+                assert!(distance >= dot.radius + other.radius + 1. - 0.001);
+            }
+        }
+        assert!((centers[1] - 100. - (11.0_f32.powi(2) - 8.0_f32.powi(2)).sqrt()).abs() < 0.001);
+        assert!(centers[2] < 100.);
+    }
+
+    #[test]
+    fn spread_uses_the_available_clearance_for_tight_stacks() {
+        for (band, step) in [(41.5, 10.5), (40., 10.), (34., 8.)] {
+            let mut centers = [30.; 4];
+            let mut dots = centers
+                .iter_mut()
+                .map(|category| Dot {
+                    category,
+                    value: 15.,
+                    radius: 5.,
+                    band,
+                })
+                .collect::<Vec<_>>();
+            swarm(&mut dots);
+            assert!(centers.windows(2).all(|pair| pair[1] - pair[0] == step));
+            assert!(centers.iter().all(|p| (*p - 30.).abs() + 5. <= band * 0.5));
+        }
     }
 
     #[test]

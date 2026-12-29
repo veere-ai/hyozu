@@ -220,7 +220,8 @@ impl Xy {
             .is_some_and(|strip| strip.placement == Placement::Jitter)
     }
 
-    /// Spread observations along the category axis of a [strip](Self::strip).
+    /// Swarm observations around the center of a [strip](Self::strip).
+    /// Keep measured values fixed and leave a small gap where space permits.
     /// Enabling spread replaces jitter, and vice versa.
     pub fn strip_spread(mut self, enabled: bool) -> Self {
         if let Some(strip) = &mut self.strip {
@@ -233,7 +234,7 @@ impl Xy {
         self
     }
 
-    /// Whether the strip spreads observations across the category.
+    /// Whether the strip forms a swarm around the category center.
     pub fn is_strip_spread(&self) -> bool {
         self.strip
             .as_ref()
