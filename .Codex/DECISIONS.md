@@ -1092,3 +1092,34 @@ Layout knows which labels survived projection and where their samples sit. It ca
 ### Followups
 
 Revisit if a future series label has no associated sample.
+
+## D36 — Separate automatic label dots from their lines
+
+**Date** 2026-12-28 · **Context** 8df67e8 · **Status** decided
+
+### Issue
+
+On a thick line the automatic dot from D35 blends into the last segment.
+
+### Investigation
+
+At 8df67e8, `src/chart/plot_area/line.rs` lines 580–596 draw both marks in the same ink. The renderer already receives the plot surface through `Design::background_color`, including on transparent frames with a known host surface.
+
+### Options
+
+| | A — Shorten the line | **B — Stroke the dot** | C — Increase padding |
+|---|---|---|---|
+| Separation | Visible gap | **Visible gap on known surfaces** | Still touches |
+| Geometry | Changes the trace | **Preserves the trace and dash phase** | Moves the plot |
+
+### Decision
+
+**Use B.** Draw automatic dots with a 4 px radius and a centered 2 px surface stroke. Reserve the outer 5 px radius for spacing. If the design reports a translucent surface, retain the original unstroked 3 px core.
+
+### Why
+
+The series keeps its original path and visible dot size. Explicit marker styles remain under author control.
+
+### Followups
+
+Revisit the translucent fallback if the renderer supports subtractive masks.

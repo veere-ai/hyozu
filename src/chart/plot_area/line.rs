@@ -17,6 +17,11 @@ use crate::data::Datum;
 use crate::line::label::{Label, Position, Show};
 use crate::line::{Connector, Interpolation, Nulls, marker};
 
+// The centered surface stroke leaves a three-pixel core in the series color.
+const DOT_RADIUS: f32 = 4.;
+const HALO_WIDTH: f32 = 2.;
+const OUTER_RADIUS: f32 = DOT_RADIUS + HALO_WIDTH / 2.;
+
 /// State for a Line - stores positioned line points and label info
 pub struct State<P>
 where
@@ -359,9 +364,8 @@ where
         );
         if self.data.mark_labels && !zoomed {
             let unit = Rectangle::with_size(Size::new(1., 1.));
-            let radius = marker::Marker::default().size / 2.;
             for &i in &state.label_indices {
-                insets.marker(size, to_pixel(domain, unit, self.data.points[i]), radius);
+                insets.marker(size, to_pixel(domain, unit, self.data.points[i]), OUTER_RADIUS);
             }
         }
         insets
@@ -419,7 +423,11 @@ where
     }
 
     fn clearance(&self) -> f32 {
-        let radius = self.data.marker.as_ref().map_or(0., marker_radius);
+        let radius = if self.data.mark_labels {
+            OUTER_RADIUS
+        } else {
+            self.data.marker.as_ref().map_or(0., marker_radius)
+        };
         (radius.max(self.data.width / 2.) + 1.).max(PADDING)
     }
 
@@ -430,16 +438,15 @@ where
         }
         // Use surviving labels, not every observation. A lone endpoint
         // stays readable even when its underlying series is very dense.
-        let diameter = marker::Marker::default().size;
         let indices = &state.label_indices;
         for (slot, &datum) in indices.iter().enumerate() {
             let point = state.pixel_points[datum];
-            let overlaps = |&other: &usize| point.distance(state.pixel_points[other]) < diameter;
+            let overlaps = |&other: &usize| point.distance(state.pixel_points[other]) < 2. * OUTER_RADIUS;
             if indices[..slot].last().is_some_and(overlaps) || indices.get(slot + 1).is_some_and(overlaps) {
                 continue;
             }
             state.label_markers.push(point);
-            field.reserve(Rectangle::new(point, Size::ZERO).expand(diameter / 2.));
+            field.reserve(Rectangle::new(point, Size::ZERO).expand(OUTER_RADIUS));
         }
     }
 
@@ -591,7 +598,15 @@ where
                 );
             }
             for &point in &state.label_markers {
-                frame.fill(&Path::circle(point, marker::Marker::default().size / 2.), color);
+                // A transparent chart can borrow its host's surface from
+                // the design. Never substitute an opaque color if unknown.
+                if background.a == 1. {
+                    let dot = Path::circle(point, DOT_RADIUS);
+                    frame.fill(&dot, color);
+                    frame.stroke(&dot, Stroke::default().with_color(background).with_width(HALO_WIDTH));
+                } else {
+                    frame.fill(&Path::circle(point, DOT_RADIUS - HALO_WIDTH / 2.), color);
+                }
             }
         }
 

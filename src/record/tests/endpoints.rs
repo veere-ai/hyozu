@@ -77,6 +77,19 @@ fn line_markers_follow_visible_labels_unless_overridden() {
     let (color, dot) = dots[0];
     assert_eq!(color, MARKS[0]);
     assert!(dot.center().distance(Point::new(plot.x + plot.width, plot.y)) < 0.01);
+    for theme in [Theme::Light, Theme::Dark] {
+        let data = crate::data(named.clone()).animate(false);
+        let chart = crate::chart::<(), Theme, Recorder>(&data).style(crate::chart::transparent);
+        let shown = Recording::new(chart.boxed(), &theme, SIZES[0]);
+        let (_, dot) = marks(&shown)[0];
+        let surface = crate::design::Design::background_color(&theme);
+        assert!((dot.width - 8.).abs() < 0.01);
+        assert!(shown.primitives().iter().any(|primitive| {
+            matches!(primitive, Primitive::Path(path)
+                if path.bounds() == dot && matches!(path.paint(), Paint::Stroke(stroke)
+                    if stroke.width() == 2. && stroke.style() == &Style::Solid(surface)))
+        }));
+    }
     assert!(marks(&draw(named.clone().markers(None))).is_empty());
     let first = Marker::new()
         .shape(Shape::Square)
