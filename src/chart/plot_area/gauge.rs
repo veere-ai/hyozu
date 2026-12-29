@@ -1,10 +1,12 @@
+mod dial;
+
 use super::Domain;
 use crate::animation;
-use crate::core::Size;
 use crate::core::layout::Limits;
 use crate::core::widget::{Tree, tree};
 use crate::data::axis::tick;
 use crate::widget::canvas::{Frame, Path};
+use dial::Dial;
 
 use crate::core::text::{self, paragraph};
 use crate::widget::renderer::geometry;
@@ -27,12 +29,7 @@ where
     /// Center value, unit, and subtitle label paragraphs plus the
     /// per-tick label paragraphs, shaped once in [`Gauge::layout`] and
     /// rendered in [`Gauge::draw`] via
-    /// [`crate::core::text::Renderer::fill_paragraph`]. The arc radius (and
-    /// hence every font size and tick label set) is derived from the same
-    /// `limits.bounds()` the draw pass derives from `layout.bounds()`, which
-    /// are equal for the polar gauge node, so the shaped paragraphs match
-    /// the draw geometry. Hidden / absent elements keep a default (empty)
-    /// paragraph; `draw` skips them with the same guards.
+    /// [`crate::core::text::Renderer::fill_paragraph`].
     pub labels: Labels<P>,
     /// Per-frame entrance/transition lifecycle (progress, pending-start
     /// flag, latest captured `Instant`) advanced by the chart widget.
@@ -151,22 +148,16 @@ where
         state.sweep_rad = if sweep_rad.is_finite() { sweep_rad } else { 0.0 };
         state.value_angle = proportion * state.sweep_rad;
 
-        self.shape_labels(state, renderer, limits.bounds(), range, design);
+        let dial = Dial::fit(self.data, limits.bounds(), state.sweep_rad);
+        self.shape_labels(state, renderer, dial.radius, range, design);
     }
 
-    /// Shapes the gauge's center value/unit/subtitle and tick labels,
-    /// theme-free (font from `renderer.font()`, sizes scaled from the
-    /// arc radius). The radius is derived from `limits.bounds()` via
-    /// [`arc_radius`], the same value `draw` derives from `layout.bounds()`
-    /// (equal for the polar gauge node), so the shaped glyph sizes match the
-    /// rendered geometry. Hidden / absent elements keep a default (empty)
-    /// paragraph; `draw` skips them with the same `show_value` / `unit` /
-    /// `subtitle` / `show_tick_labels` guards.
+    /// Shape labels at the fitted radius before painting the dial.
     fn shape_labels(
         &self,
         state: &mut State<Renderer::Paragraph>,
         renderer: &Renderer,
-        size: Size,
+        radius: f32,
         range: f64,
         design: Option<&dyn crate::design::Design>,
     ) {
@@ -181,7 +172,7 @@ where
         let shape = |paragraph: &mut paragraph::Plain<Renderer::Paragraph>, content: &str, px: f32| {
             let _ = paragraph.update(text::Text {
                 content,
-                bounds: Size::INFINITE,
+                bounds: crate::core::Size::INFINITE,
                 size: crate::core::Pixels(px),
                 line_height: text::LineHeight::default(),
                 font: default_font,
@@ -198,8 +189,15 @@ where
             });
         };
 
-        let radius = arc_radius(self.data, size);
-        let font_size = radius * 0.35;
+        let fit = |label: &mut paragraph::Plain<Renderer::Paragraph>, content: &str, size: f32, width: f32| {
+            shape(label, content, size);
+            let measured = label.min_bounds().width;
+            if measured > width && width > 0. {
+                shape(label, content, size * width / measured);
+            }
+        };
+        let inner = radius * (1. - self.data.thickness);
+        let font_size = radius * Dial::VALUE_SIZE;
 
         // Center value, unit, subtitle.
         if self.data.show_value {
@@ -208,14 +206,14 @@ where
             } else {
                 format!("{}", self.data.value)
             };
-            shape(&mut state.labels.value, &value_text, font_size);
+            fit(&mut state.labels.value, &value_text, font_size, 1.4 * inner);
 
             if let Some(unit) = &self.data.unit {
-                shape(&mut state.labels.unit, unit, font_size * 0.5);
+                fit(&mut state.labels.unit, unit, font_size * 0.5, 1.7 * inner);
             }
         }
         if let Some(subtitle) = &self.data.subtitle {
-            shape(&mut state.labels.subtitle, subtitle, font_size * 0.3);
+            fit(&mut state.labels.subtitle, subtitle, font_size * 0.3, 1.8 * inner);
         }
 
         // Tick labels — one paragraph per tick value, index-aligned with
@@ -301,20 +299,9 @@ where
         let mut frame = Frame::new(renderer, layout_bounds.size());
 
         let cx = layout_bounds.width / 2.0;
-        let cy = layout_bounds.height / 2.0;
-
-        // Reserve space for tick labels outside the arc
-        let half = layout_bounds.width.min(layout_bounds.height) / 2.0;
-        let tick_margin = if self.data.ticks.is_some() && self.data.show_tick_labels {
-            // Estimate: mark_length + scaled label size
-            let mark_len = self.data.ticks.as_ref().map_or(6.0, |t| t.mark_length);
-            mark_len + half * 0.09
-        } else if self.data.ticks.is_some() {
-            self.data.ticks.as_ref().map_or(6.0, |t| t.mark_length)
-        } else {
-            0.0
-        };
-        let radius = (half - tick_margin).max(half * 0.5);
+        let dial = Dial::fit(self.data, layout_bounds.size(), state.sweep_rad);
+        let cy = dial.pivot;
+        let radius = dial.radius;
         let thickness = radius * self.data.thickness;
         let inner_radius = radius - thickness;
 
@@ -532,27 +519,13 @@ where
             );
         }
 
-        // --- Center value text ---
-        let arc_top = cy - inner_radius;
-        let arc_bottom = cy + inner_radius * (gap_rad / 2.0).cos();
-        let text_cy = if self.data.show_needle {
-            // When needle is present, position text well below the pivot
-            cy + inner_radius * 0.35
-        } else {
-            // Center text in the arc bowl
-            (arc_top + arc_bottom) / 2.0
-        };
-
         let text_color = text_pair.on_light;
-        let font_size = radius * 0.35;
-        let mut label_bottom = text_cy;
 
         // Center value, unit, subtitle, and tick labels are drawn directly
         // via the cached paragraphs (`fill_paragraph`) after the geometry
         // frame, so the glyphs sit on top of the arc. Each entry pairs a
         // cached paragraph (`PieceText` discriminant) with its Center/Center
-        // anchor and color. The `label_bottom` advancement matches the
-        // previous `fill_text` layout exactly.
+        // anchor and color.
         let mut center_draws: Vec<(CenterPiece, crate::core::Point, crate::core::Color)> = Vec::new();
 
         // Computes the top-left anchor for a Center/Center-aligned paragraph
@@ -565,24 +538,18 @@ where
         // Center value, unit, and subtitle — suppressed mid-sweep so
         // text doesn't pop in before the arc reaches its final position.
         if self.data.show_value && !animating {
-            let anchor = center_anchor(&state.labels.value, cx, text_cy);
+            let anchor = center_anchor(&state.labels.value, cx, dial.value);
             center_draws.push((CenterPiece::Value, anchor, text_color));
 
-            label_bottom = text_cy + font_size * 0.5 + self.data.label_spacing;
-
-            // Unit label below value
             if self.data.unit.is_some() {
-                let unit_size = font_size * 0.5;
-                let anchor = center_anchor(&state.labels.unit, cx, label_bottom);
+                let anchor = center_anchor(&state.labels.unit, cx, dial.unit);
                 center_draws.push((CenterPiece::Unit, anchor, crate::core::Color { a: 0.6, ..text_color }));
-
-                label_bottom += unit_size * 0.5 + self.data.label_spacing;
             }
         }
 
         // --- Subtitle ---
         if self.data.subtitle.is_some() && !animating {
-            let anchor = center_anchor(&state.labels.subtitle, cx, label_bottom);
+            let anchor = center_anchor(&state.labels.subtitle, cx, dial.subtitle);
             center_draws.push((CenterPiece::Subtitle, anchor, crate::core::Color {
                 a: 0.5,
                 ..text_color
@@ -843,10 +810,26 @@ fn draw_gradient_arc<R: geometry::Renderer>(
         0.0
     };
 
+    // Adjacent antialiased wedges leave a hairline of the track visible.
+    // Overpaint at most one logical pixel into the previous opaque wedge.
+    // Do not change the sampled colors, outer caps or translucent blending.
+    let overlap = if stops.iter().all(|(_, color)| color.a == 1.) && inner_radius > 0. {
+        1. / outer_radius
+    } else {
+        0.
+    };
+    let start = start_angle + sd * cap_angle;
+    let end = start_angle + sweep_rad - sd * cap_angle;
     // Draws one mini-segment, sampling the gradient color at its midpoint.
     let seg = |frame: &mut Frame<R>, a0: f32, a1: f32, c0: f32, c1: f32| {
         let mid_prop = (((a0 + a1) * 0.5 - start_angle) / sweep_rad).clamp(0.0, 1.0);
         let color = interpolate_color(stops, mid_prop);
+        let a0 = a0 - sd * ((a0 - start) * sd).clamp(0., overlap);
+        let a1 = if c0 > 0. {
+            a1 + sd * ((end - a1) * sd).clamp(0., overlap)
+        } else {
+            a1
+        };
         draw_arc_segment(frame, cx, cy, inner_radius, outer_radius, a0, a1, color, c0, c1);
     };
 
@@ -868,16 +851,14 @@ fn draw_gradient_arc<R: geometry::Renderer>(
     }
 
     // Rounded start cap, interpolated middle, rounded end cap.
-    let mid_start = start_angle + sd * cap_angle;
-    let mid_end = start_angle + sweep_rad - sd * cap_angle;
-    let mid_sweep = mid_end - mid_start;
-    seg(frame, start_angle, mid_start, corner, 0.0);
+    let mid_sweep = end - start;
+    seg(frame, start_angle, start, corner, 0.0);
     for i in 0..segments {
-        let a0 = mid_start + (i as f32 / segments as f32) * mid_sweep;
-        let a1 = mid_start + ((i + 1) as f32 / segments as f32) * mid_sweep;
+        let a0 = start + (i as f32 / segments as f32) * mid_sweep;
+        let a1 = start + ((i + 1) as f32 / segments as f32) * mid_sweep;
         seg(frame, a0, a1, 0.0, 0.0);
     }
-    seg(frame, mid_end, start_angle + sweep_rad, 0.0, corner);
+    seg(frame, end, start_angle + sweep_rad, 0.0, corner);
 }
 
 /// Compute tick positions as data values.
@@ -923,26 +904,6 @@ fn compute_tick_values(data: &crate::mark::gauge::Gauge, ticks: &tick::Ticks, ra
             vals
         }
     }
-}
-
-/// The arc radius for a gauge of the given pixel `size`. The arc reserves a
-/// margin outside itself for the tick marks/labels, then takes the largest
-/// circle that fits, floored at half the available half-extent so a heavy
-/// tick reservation can't collapse the arc. Shared by [`Gauge::layout`] (to
-/// derive font sizes for label shaping) and [`Gauge::draw`] (to place the
-/// geometry), so the shaped paragraphs match the rendered arc — the gauge's
-/// `limits.bounds()` at layout equals `layout.bounds().size()` at draw.
-fn arc_radius(data: &crate::mark::gauge::Gauge, size: Size) -> f32 {
-    let half = size.width.min(size.height) / 2.0;
-    let tick_margin = if data.ticks.is_some() && data.show_tick_labels {
-        let mark_len = data.ticks.as_ref().map_or(6.0, |t| t.mark_length);
-        mark_len + half * 0.09
-    } else if data.ticks.is_some() {
-        data.ticks.as_ref().map_or(6.0, |t| t.mark_length)
-    } else {
-        0.0
-    };
-    (half - tick_margin).max(half * 0.5)
 }
 
 /// Format a tick value compactly.

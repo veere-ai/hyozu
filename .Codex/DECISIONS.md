@@ -1623,3 +1623,65 @@ The recording describes the rendered geometry. Each caller can choose a suitable
 ### Followups
 
 None.
+
+## D53 — Fit a gauge to its visible sweep
+
+**Date** 2026-12-29 · **Context** dev, polar charts · **Status** decided
+
+### Issue
+
+A semicircle used only the upper half of the plot. Adjacent opaque gradient wedges showed through to the track at their joins.
+
+### Investigation
+
+At a02f731, `src/chart/plot_area/gauge.rs` lines 304–317 and 928–946 reserved a full circle for every sweep. Lines 843–877 painted adjacent wedges with independently antialiased edges.
+
+### Options
+
+| | **A — Fit the visible extent** | B — Move the pivot | C — Handle semicircles separately |
+|---|---|---|---|
+| Fit | Sizes any sweep and reserves text space | Centers an undersized dial | Only improves one angle |
+| Complexity | One calculation for layout and drawing | Small offset | Adds a second geometry path |
+
+### Decision
+
+**Adopt A.** Use the sweep, ticks, needle and center labels to fit the dial. Bound overlap at opaque gradient joins to one logical pixel. Keep the endpoints and translucent blending unchanged.
+
+### Why
+
+A common geometry calculation keeps the shaped text and painted dial aligned without changing the public state. Full circles stay centered.
+
+### Followups
+
+None.
+
+## D54 — Round the exposed ends of each bar stack
+
+**Date** 2026-12-29 · **Context** dev, Cartesian charts · **Status** decided
+
+### Issue
+
+In alternating actual and forecast series, some columns rounded only at their base while adjacent ones rounded only at their top.
+
+### Investigation
+
+At a02f731, `src/chart/plot_area/bars.rs` lines 1058 and 1096 used series order for every category. Empty, zero and hidden marks could still suppress a visible corner.
+
+### Options
+
+| | **A — Find visible stack edges** | B — Flatten all bases | C — Reorder source data |
+|---|---|---|---|
+| Sparse or mixed signs | Finds both exposed ends | Leaves missing tips | Depends on category order |
+| Scope | One pass over visible stack geometry | Changes unrelated bars | Each caller must reconstruct the chart |
+
+### Decision
+
+**Adopt A.** Use the final layout rectangles and current legend visibility. Round exposed edges while keeping interior joins and visible baselines square.
+
+### Why
+
+A common path for solid fills, hatches and overrides keeps their silhouettes consistent through animation and axis reversal.
+
+### Followups
+
+None.

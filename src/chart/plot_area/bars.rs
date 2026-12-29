@@ -1,3 +1,5 @@
+mod stack;
+
 use super::{Domain, Insets, to_pixel};
 use crate::animation;
 use crate::chart::labels;
@@ -110,6 +112,8 @@ pub struct State<P>
 where
     P: text::Paragraph,
 {
+    /// Position of the zero baseline for signed stack ends.
+    zero: Point,
     /// Pixel rectangles for each series, outer vec is series, inner vec is bars
     pub series_rects: Vec<Vec<Rectangle>>,
     /// Data-label paragraphs, shaped once in `layout` and rendered in `draw`
@@ -184,6 +188,7 @@ where
         Tree {
             tag: tree::Tag::of::<State<Renderer::Paragraph>>(),
             state: tree::State::new(State::<Renderer::Paragraph> {
+                zero: Point::ORIGIN,
                 series_rects: Vec::new(),
                 labels: Vec::new(),
                 label_rects: Vec::new(),
@@ -344,6 +349,7 @@ where
         // Capture the plot extent so the draw pass can span the track rail
         // across the full value axis behind each bar.
         state.plot_bounds = rect;
+        state.zero = to_pixel(domain, rect, Datum::new(0., 0.));
 
         // Compute label rects for hit-testing
         state.crossed.clear();
@@ -995,10 +1001,21 @@ where
             })
             .collect();
 
-        // For stacked layout, only the topmost segment of each stack should
-        // round its end corners, so middle segments meet without gaps.
-        let total_series = self.data.series.len();
+        // Legend visibility is known at draw time. Use the final layout for
+        // adjacency so corners remain stable as the rectangles animate.
         let is_stacked = self.data.layout == crate::mark::bar::Layout::Stacked;
+        let round_stack = is_stacked && max_end_radius > 0.;
+        let mut stack = stack::Stack::default();
+        if round_stack {
+            for (index, rects) in state.series_rects.iter().enumerate() {
+                if !hidden(index) {
+                    for rect in rects {
+                        stack.include(rect, is_horizontal);
+                    }
+                }
+            }
+        }
+        let spine = (!baseline_exposed).then_some(if is_horizontal { state.zero.x } else { state.zero.y });
 
         // The design's palette seed is used by fill encodings to build a
         // categorical sub-palette sized to the distinct-key count. Theme is
@@ -1055,7 +1072,6 @@ where
                 all_bar_colors.push(Vec::new());
                 continue;
             }
-            let round_this_series = max_end_radius > 0.0 && (!is_stacked || series_idx + 1 == total_series);
             // Determine base color for this series
             let base_color = if let Some(series_color) = series.color {
                 series_color.resolve(background, text_pair, &roles, None)
@@ -1089,21 +1105,22 @@ where
                 })
                 .collect();
 
-            // Round the baseline end only when its axis spine is hidden — a
-            // visible spine means bars should sit flush against it, so they
-            // touch the line instead of floating as pills. In a stack only
-            // the baseline-most segment (the first) rounds its baseline end.
-            let round_baseline = max_end_radius > 0.0 && baseline_exposed && (!is_stacked || series_idx == 0);
+            let push = |builder: &mut crate::widget::canvas::path::Builder, index: usize| {
+                let (far, near) = if round_stack {
+                    stack.corners(&state.series_rects[series_idx][index], is_horizontal, spine)
+                } else {
+                    (true, baseline_exposed)
+                };
+                push_bar_path(builder, &rects[index], corners, is_horizontal, far, near);
+            };
 
             // Draw bars: per-bar fill if any per-point override OR any fill
             // encoding is present; otherwise batch into a single Path.
             if let Some(pattern) = &series.pattern {
                 // A hatch derives its colors from each bar's resolved color,
                 // so overrides and encodings still show through it.
-                for (rect, color) in rects.iter().zip(&mut bar_colors) {
-                    let path = Path::new(|builder| {
-                        push_bar_path(builder, rect, corners, is_horizontal, round_this_series, round_baseline);
-                    });
+                for (index, color) in bar_colors.iter_mut().enumerate() {
+                    let path = Path::new(|builder| push(builder, index));
                     let ink = crate::pattern::Ink::resolve(pattern, *color, background, text_pair, &seed);
                     pattern.fill(&mut bar_frame, &path, ink);
                     // The series color paints the strokes. The surface under a
@@ -1111,16 +1128,14 @@ where
                     *color = labels::over(ink.background, background);
                 }
             } else if series.has_point_colors() || series.color_by.is_some() {
-                for (rect, &color) in rects.iter().zip(bar_colors.iter()) {
-                    let path = Path::new(|builder| {
-                        push_bar_path(builder, rect, corners, is_horizontal, round_this_series, round_baseline);
-                    });
+                for (index, &color) in bar_colors.iter().enumerate() {
+                    let path = Path::new(|builder| push(builder, index));
                     bar_frame.fill(&path, color);
                 }
             } else {
                 let path = Path::new(|builder| {
-                    for rect in rects {
-                        push_bar_path(builder, rect, corners, is_horizontal, round_this_series, round_baseline);
+                    for index in 0..rects.len() {
+                        push(builder, index);
                     }
                 });
                 bar_frame.fill(&path, base_color);
