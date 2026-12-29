@@ -185,6 +185,7 @@ struct Summary<P: text::Paragraph> {
     value: Datum,
     caption: paragraph::Plain<P>,
     tick: Option<(Point, Point)>,
+    tip_space: f32,
     label: Option<Rectangle>,
 }
 
@@ -214,6 +215,7 @@ impl<P: text::Paragraph + 'static> Summaries<P> {
                     value,
                     caption: paragraph::Plain::default(),
                     tick: None,
+                    tip_space: 0.,
                     label: None,
                 });
             }
@@ -242,6 +244,7 @@ impl<P: text::Paragraph + 'static> Summaries<P> {
         let half = (band * 0.35).min(32.);
         for item in &mut self.items {
             item.label = None;
+            item.tip_space = band * 0.5 - half;
             let center = to_pixel(domain, rect, item.value);
             item.tick = (half >= 1. && rect.expand(0.01).contains(center)).then(|| {
                 let delta = if horizontal {
@@ -271,22 +274,45 @@ impl<P: text::Paragraph + 'static> Summaries<P> {
             let Some(clip) = field.clip(center).and_then(|clip| clip.intersection(&field.data)) else {
                 continue;
             };
-            // Prefer the leading end, then the other three corners. In
-            // crowded strips keep the tick even when no caption fits.
-            let candidates = if a.x == b.x {
-                [a.y, b.y, center.y].map(|y| {
-                    let y = (y - size.height / 2.).clamp(clip.y, (clip.y + clip.height - size.height).max(clip.y));
-                    [Point::new(a.x + 5., y), Point::new(a.x - 5. - size.width, y)]
-                })
-            } else {
-                [b.x, a.x, center.x].map(|x| {
-                    let x = (x - size.width / 2.).clamp(clip.x, (clip.x + clip.width - size.width).max(clip.x));
-                    [Point::new(x, a.y - 5. - size.height), Point::new(x, a.y + 5.)]
-                })
+            // Keep the usual six positions first, so uncrowded strips
+            // retain their placements.
+            let vertical = a.x == b.x;
+            let beside = |gap| {
+                if vertical {
+                    [a.y, b.y, center.y].map(|y| {
+                        let y = (y - size.height / 2.).clamp(clip.y, (clip.y + clip.height - size.height).max(clip.y));
+                        [Point::new(a.x + gap, y), Point::new(a.x - gap - size.width, y)]
+                    })
+                } else {
+                    [b.x, a.x, center.x].map(|x| {
+                        let x = (x - size.width / 2.).clamp(clip.x, (clip.x + clip.width - size.width).max(clip.x));
+                        [Point::new(x, a.y - gap - size.height), Point::new(x, a.y + gap)]
+                    })
+                }
             };
-            item.label = candidates
+            // Spread can fill both sides of the rule. Probe beyond each
+            // tip within this category, sliding the caption across it,
+            // before trying slightly wider gaps alongside the rule.
+            let extent = if vertical { size.height } else { size.width };
+            let beyond = [4., 8., 12., 16., 20.]
+                .into_iter()
+                .take_while(|gap| gap + extent <= item.tip_space)
+                .flat_map(|gap| {
+                    [0.5, 0.25, 0.75, 0., 1.].into_iter().flat_map(move |anchor| {
+                        if vertical {
+                            let x = a.x - anchor * size.width;
+                            [Point::new(x, a.y - gap - size.height), Point::new(x, b.y + gap)]
+                        } else {
+                            let y = a.y - anchor * size.height;
+                            [Point::new(b.x + gap, y), Point::new(a.x - gap - size.width, y)]
+                        }
+                    })
+                });
+            item.label = beside(5.)
                 .into_iter()
                 .flatten()
+                .chain(beyond)
+                .chain([9., 13., 17., 21.].into_iter().flat_map(beside).flatten())
                 .map(|p| Rectangle::new(p, size))
                 .find(|rect| field.available(*rect, clip));
             if let Some(rect) = item.label {
@@ -357,6 +383,34 @@ mod tests {
             layer.place(&mut field);
             let second = layer.items[0].label.expect("alternate");
             assert!(!first.intersects(&second));
+            // Block the full height or width of the rule, leaving only
+            // space beyond its tips in the same category.
+            let wide = Rectangle::with_size(Size::new(420., 340.));
+            layer.project(&domain, wide, horizontal);
+            let (from, to) = layer.items[0].tick.expect("wide summary");
+            let block = if horizontal {
+                Rectangle {
+                    y: from.y,
+                    height: to.y - from.y,
+                    ..wide
+                }
+            } else {
+                Rectangle {
+                    x: from.x,
+                    width: to.x - from.x,
+                    ..wide
+                }
+            };
+            let mut field = Field::new(wide, wide, vec![wide], &[]);
+            field.reserve(block);
+            layer.place(&mut field);
+            let above = layer.items[0].label.expect("beyond leading tip");
+            assert!(!above.intersects(&block));
+            if horizontal {
+                assert!(above.y + above.height <= from.y);
+            } else {
+                assert!(above.x >= to.x);
+            }
             let tiny = Rectangle::with_size(Size::new(12., 10.));
             layer.project(&domain, tiny, horizontal);
             layer.place(&mut Field::new(tiny, tiny, vec![tiny], &[]));

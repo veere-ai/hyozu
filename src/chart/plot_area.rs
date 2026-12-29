@@ -116,6 +116,12 @@ pub struct Mappings {
     pub y: crate::scale::Mapping,
 }
 
+/// Align ticks, gridlines and spines on the same half-pixel, clamped
+/// inside the frame even when it is narrower than one pixel.
+pub(super) fn snap(value: f32, span: f32) -> f32 {
+    (value.round() + 0.5).clamp(0.5, (span - 0.5).max(0.5))
+}
+
 /// Transform a data point (f64) to pixel coordinates (f32) within `rect`.
 pub fn to_pixel(domain: &Domain, rect: Rectangle, datum: Datum) -> crate::core::Point {
     let x = if domain.x.max > domain.x.min {
@@ -1297,20 +1303,8 @@ where
         let left = rect.x;
         let right = rect.x + rect.width;
 
-        // Pixel-snap a coordinate to the nearest half-pixel row so a 1 px
-        // stroke covers exactly one physical pixel (crisp line) and lands
-        // 0.5 px inside the frame edges. This is shared with
-        // `draw_axis_borders` so the extreme gridlines and the axis border
-        // lines render at *exactly* the same pixel coordinates. Guarded
-        // against degenerate frames (`size < 1.0`) so `clamp` never panics.
-        let snap_h = |x: f32| {
-            let hi = (size.width - 0.5).max(0.5);
-            (x.round() + 0.5).clamp(0.5, hi)
-        };
-        let snap_v = |y: f32| {
-            let hi = (size.height - 0.5).max(0.5);
-            (y.round() + 0.5).clamp(0.5, hi)
-        };
+        let snap_h = |x| snap(x, size.width);
+        let snap_v = |y| snap(y, size.height);
 
         // A dash pattern starts fresh at each gridline. Keep the solid
         // case batched and share the same stroke path as data lines.
@@ -1446,17 +1440,8 @@ where
         let text_pair = design.text_pair();
         let seed = design.seed();
 
-        // Same snap functions as `draw_gridlines` — this is what makes the
-        // border lines structurally coincide with the extreme gridlines.
-        // Guarded against degenerate frames so `clamp` never panics.
-        let snap_h = |x: f32| {
-            let hi = (size.width - 0.5).max(0.5);
-            (x.round() + 0.5).clamp(0.5, hi)
-        };
-        let snap_v = |y: f32| {
-            let hi = (size.height - 0.5).max(0.5);
-            (y.round() + 0.5).clamp(0.5, hi)
-        };
+        let snap_h = |x| snap(x, size.width);
+        let snap_v = |y| snap(y, size.height);
 
         let top = rect.y;
         let bottom = rect.y + rect.height;

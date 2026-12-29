@@ -55,6 +55,60 @@ fn zero_points_fit_the_frame_and_stay_on_their_ticks() {
 }
 
 #[test]
+fn ticks_meet_their_spines_with_inset_marker_centers() {
+    let dots = crate::xy([(0., 0.), (9., 9.)]).markers(Marker::new().size(12.));
+    let data = crate::data(dots.clone())
+        .secondary([dots.into()])
+        .x_axis(|axis| axis.show_line(true).with_axis_color(MARKS[0]))
+        .y_axis(|axis| axis.show_line(true).with_axis_color(MARKS[1]))
+        .top_axis(|axis| axis.show_line(true).with_axis_color(MARKS[2]))
+        .right_axis(|axis| axis.show_line(true).with_axis_color(MARKS[3]))
+        .animate(false);
+    let image = record(&data);
+    for (index, color) in MARKS.into_iter().enumerate() {
+        let paths: Vec<_> = image
+            .primitives()
+            .iter()
+            .filter_map(|primitive| {
+                let Primitive::Path(path) = primitive else { return None };
+                matches!(path.paint(), Paint::Stroke(stroke) if stroke.style() == &Style::Solid(color))
+                    .then(|| path.bounds())
+            })
+            .collect();
+        let [ticks, spine] = paths.as_slice() else {
+            panic!("axis {index}: {paths:?}")
+        };
+        let gap = match index {
+            0 => ticks.y - spine.y,
+            1 => spine.x - (ticks.x + ticks.width),
+            2 => spine.y - (ticks.y + ticks.height),
+            _ => ticks.x - spine.x,
+        };
+        assert!(gap.abs() < 0.01, "axis {index}: {ticks:?} vs {spine:?}");
+    }
+}
+
+#[test]
+fn strip_circles_use_a_two_pixel_surface_outline() {
+    let data = crate::data(crate::xy([(0., 5.), (0., 6.)]).strip(["A"]).color(MARKS[0])).animate(false);
+    for theme in [Theme::Light, Theme::Dark] {
+        let chart = crate::chart::<(), Theme, Recorder>(&data).style(crate::chart::transparent);
+        let image = Recording::new(chart.boxed(), &theme, SIZES[0]);
+        let surface = crate::design::Design::background_color(&theme);
+        let dots = marks(&image);
+        assert_eq!(dots.len(), 2);
+        for (_, dot) in dots {
+            assert!((dot.width - 9.).abs() < 0.01);
+            assert!(image.primitives().iter().any(|primitive| {
+                matches!(primitive, Primitive::Path(path)
+                    if path.bounds() == dot && matches!(path.paint(), Paint::Stroke(stroke)
+                        if stroke.width() == 2. && stroke.style() == &Style::Solid(surface)))
+            }));
+        }
+    }
+}
+
+#[test]
 fn line_markers_follow_visible_labels_unless_overridden() {
     use crate::line::marker::{self, Shape};
 

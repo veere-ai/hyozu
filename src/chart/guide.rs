@@ -656,6 +656,8 @@ where
     /// when that axis crosses at a value rather than sitting on its edge.
     /// Its label is dropped when [`Axis::shows_origin_label`] is off.
     origin: Option<f64>,
+    /// From the guide edge to the inset plot spine, without moving labels.
+    pub(super) tick_shift: Vector,
     _renderer: std::marker::PhantomData<(Message, Renderer)>,
 }
 
@@ -679,6 +681,7 @@ where
             nice: true,
             window: None,
             origin: None,
+            tick_shift: Vector::ZERO,
             _renderer: std::marker::PhantomData,
         }
     }
@@ -1951,20 +1954,10 @@ where
         let (inset_start, inset_end) = state.label_insets;
         if !tick_positions.is_empty() && self.axis.shows_ticks() {
             let mut frame = Frame::new(renderer, bounds.size());
-            // Pixel-snap perpendicular coordinates to a half-pixel row so a
-            // 1 px stroke renders as one crisp physical pixel (instead of
-            // straddling two rows at 50 % coverage) and clamp 0.5 px inside
-            // the frame. Guard against degenerate frames (`bounds < 1.0`)
-            // by floor-ing `hi` to `lo` so the clamp never panics with
-            // `min > max`.
-            let snap_h = |x: f32| {
-                let hi = (bounds.width - 0.5).max(0.5);
-                (x.round() + 0.5).clamp(0.5, hi)
-            };
-            let snap_v = |y: f32| {
-                let hi = (bounds.height - 0.5).max(0.5);
-                (y.round() + 0.5).clamp(0.5, hi)
-            };
+            let snap_h = |x| super::plot_area::snap(x, bounds.width);
+            let snap_v = |y| super::plot_area::snap(y, bounds.height);
+            // Each tick ends half a pixel beyond the guide. Its frame
+            // shifts as a unit to meet the inset spine.
             let path = Path::new(|builder| {
                 for &tick_pos in tick_positions {
                     let normalized = if value_range > 0.0 {
@@ -1977,46 +1970,24 @@ where
                         Orientation::Bottom => {
                             let usable = bounds.width - inset_start - inset_end;
                             let x = snap_h(inset_start + normalized * usable);
-                            // The plot area's bottom border is drawn at
-                            // scene y = plot_top + plot_height - 0.5,
-                            // which is `frame y = -0.5` here. Start the
-                            // tick at that border so it visually meets
-                            // it, not 0.5 px below.
                             builder.move_to(Point::new(x, -0.5));
                             builder.line_to(Point::new(x, tick_length - 0.5));
                         }
                         Orientation::Top => {
                             let usable = bounds.width - inset_start - inset_end;
                             let x = snap_h(inset_start + normalized * usable);
-                            // The plot area's top border is drawn at
-                            // scene y = plot_top + 0.5, which is
-                            // `frame y = bounds.height + 0.5` here (just
-                            // past the bottom edge of the top-axis
-                            // frame). The tick extends upward from the
-                            // border into the axis frame, away from the
-                            // plot area.
                             builder.move_to(Point::new(x, bounds.height + 0.5));
                             builder.line_to(Point::new(x, bounds.height - tick_length + 0.5));
                         }
                         Orientation::Left => {
                             let usable = bounds.height - inset_start - inset_end;
                             let y = snap_v(inset_start + usable - normalized * usable);
-                            // The plot area's left border is drawn at
-                            // scene x = content_left + 0.5, which is
-                            // `frame x = bounds.width + 0.5` here. Extend
-                            // the tick to that border so it visually
-                            // meets it, not 0.5 px short.
                             builder.move_to(Point::new(bounds.width - tick_length + 0.5, y));
                             builder.line_to(Point::new(bounds.width + 0.5, y));
                         }
                         Orientation::Right => {
                             let usable = bounds.height - inset_start - inset_end;
                             let y = snap_v(inset_start + usable - normalized * usable);
-                            // The plot area's right border is drawn at
-                            // scene x = content_left + plot_width - 0.5,
-                            // which is `frame x = -0.5` here (just past
-                            // the left edge of the right-axis frame).
-                            // Tick extends rightward from the border.
                             builder.move_to(Point::new(-0.5, y));
                             builder.line_to(Point::new(tick_length - 0.5, y));
                         }
@@ -2025,7 +1996,7 @@ where
             });
             frame.stroke(&path, Stroke::default().with_width(1.0).with_color(axis_color));
             let geometry = frame.into_geometry();
-            renderer.with_translation(crate::core::Vector::new(bounds.x, bounds.y), |renderer| {
+            renderer.with_translation(Vector::new(bounds.x, bounds.y) + self.tick_shift, |renderer| {
                 renderer.draw_geometry(geometry);
             });
         }

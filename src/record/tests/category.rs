@@ -95,6 +95,39 @@ fn strip_subtitles_follow_categories_when_the_axes_swap() {
 }
 
 #[test]
+fn spread_strip_summaries_fit_past_crowded_ticks() {
+    let samples = [(0., 12.), (1., 12.5)].into_iter().flat_map(|(category, median)| {
+        [-1., 0., 1.]
+            .into_iter()
+            .flat_map(move |delta| [(category, median + delta); 7])
+    });
+    let series = crate::xy(samples.collect::<Vec<_>>())
+        .strip(["Top", "Middle"])
+        .strip_spread(true)
+        .strip_summaries([Some((12., "12.0 g".into())), Some((12.5, "12.5 g".into()))]);
+    for mark in [series.clone(), series.horizontal()] {
+        let horizontal = mark.is_horizontal_strip();
+        let data = crate::data(mark).animate(false);
+        let (data, size) = if horizontal {
+            (data.x_axis_bounds(0., 22.), Size::new(300., 300.))
+        } else {
+            (data.y_axis_bounds(0., 22.), Size::new(420., 280.))
+        };
+        let recording = record_at(&data, size);
+        let strip = &recording.strips()[0];
+        let plot = recording.plot_bounds()[strip.plot()];
+        for value in ["12.0 g", "12.5 g"] {
+            let anchor = line(&recording, value);
+            assert!(plot.contains(anchor));
+        }
+        assert_eq!(recording.data_label_bounds().len(), 2);
+        for label in recording.data_label_bounds() {
+            assert!(strip.dots().iter().all(|(_, dot)| !label.intersects(dot)));
+        }
+    }
+}
+
+#[test]
 fn crowded_categories_shed_only_the_secondary_lines() {
     use crate::core::font::Weight;
 

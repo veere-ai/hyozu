@@ -1042,6 +1042,33 @@ where
             tree.children[3].translation = Vector::new(content_left + plot_width, plot_top);
         }
 
+        // Markers and endpoint labels can inset a spine by several pixels.
+        // Place the tick tips on the snapped spine, leaving label gutters
+        // unchanged. The crossing translation still applies to both.
+        let plot = &tree.children[6];
+        let rect = plot.state.downcast_ref::<super::plot_area::State>().content_rect;
+        for (index, guide) in [
+            (2, &mut self.top_axis),
+            (3, &mut self.right_axis),
+            (4, &mut self.bottom_axis),
+            (5, &mut self.left_axis),
+        ] {
+            use super::plot_area::snap;
+            use crate::axis::Orientation;
+            let Some(guide) = guide else { continue };
+            let child = &tree.children[index];
+            let crossing = self.plot_area.crossing_offset(plot, guide.axis());
+            let delta = plot.translation - child.translation - crossing;
+            let x = |x| delta.x + snap(x + crossing.x, plot.size.width);
+            let y = |y| delta.y + snap(y + crossing.y, plot.size.height);
+            guide.tick_shift = match guide.axis().orientation() {
+                Orientation::Left => Vector::new(x(rect.x) - child.size.width - 0.5, 0.),
+                Orientation::Right => Vector::new(x(rect.x + rect.width) + 0.5, 0.),
+                Orientation::Top => Vector::new(0., y(rect.y) - child.size.height - 0.5),
+                Orientation::Bottom => Vector::new(0., y(rect.y + rect.height) + 0.5),
+            };
+        }
+
         // Scale-legend strip rects. Stack marks on the same edge along
         // the edge's normal: on Bottom they pile downward innermost-first
         // (first reservation sits flush with the axis), on Top they pile
