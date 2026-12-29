@@ -2241,6 +2241,19 @@ where
         // Handled before plot-area actions so legend clicks take priority
         // even if an action handler is attached.
         // Hit-test before borrowing widget State mutably below.
+        if legend_interactive
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    | Event::Touch(touch::Event::FingerPressed { .. })
+            )
+            && self.legend_entry_at(tree, layout, cursor).is_some()
+        {
+            // The entry toggles on release. Keep a parent from opening a
+            // different target on press and taking the release away.
+            shell.capture_event();
+            return;
+        }
         let legend_click = if legend_interactive
             && matches!(
                 event,
@@ -6095,16 +6108,22 @@ mod tests {
         for step in 0..3 {
             if step > 0 {
                 let mut bus = shell::Bus::new();
-                let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
-                chart.update(
-                    &mut tree,
-                    &Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-                    layout,
-                    cursor,
-                    &renderer,
-                    &mut shell,
-                    &viewport,
-                );
+                for event in [
+                    mouse::Event::ButtonPressed(mouse::Button::Left),
+                    mouse::Event::ButtonReleased(mouse::Button::Left),
+                ] {
+                    let mut shell = Shell::new(&window::Headless, shell::Waker::noop(), &mut bus);
+                    chart.update(
+                        &mut tree,
+                        &Event::Mouse(event),
+                        layout,
+                        cursor,
+                        &renderer,
+                        &mut shell,
+                        &viewport,
+                    );
+                    assert!(shell.is_event_captured());
+                }
             }
             renderer.reset(viewport);
             chart.draw(
