@@ -38,6 +38,8 @@ pub enum Show {
     MinMaxAll,
     /// Show labels on last occurrence of min and max Y values
     MinMaxLast,
+    /// Select the last point and the first minimum and maximum, once per point.
+    LastAndMinMax,
 }
 
 /// Data label configuration for lines, areas and Cartesian scatter points.

@@ -1,5 +1,6 @@
 use super::line::{
-    alignment_for_position, compute_label_rect, draw_drop_lines, draw_markers, place_label, stroke, stroke_runs,
+    alignment_for_position, compute_label_rect, draw_drop_lines, draw_markers, place_label, selected, stroke,
+    stroke_runs,
 };
 use super::{Domain, to_pixel};
 use crate::animation;
@@ -8,7 +9,7 @@ use crate::core::text::{self, paragraph};
 use crate::core::widget::{Tree, tree};
 use crate::core::{Point, Rectangle, Size};
 use crate::data::Datum;
-use crate::line::label::{Position, Show};
+use crate::line::label::Position;
 use crate::line::{Interpolation, Nulls};
 use crate::widget::canvas::gradient::Linear;
 use crate::widget::canvas::{Fill, Frame, Path};
@@ -255,60 +256,14 @@ where
             let label_size = label_config.text.size.map(|p| p.0).unwrap_or(default_size);
             let label_font = label_config.text.resolved_font(default_font);
 
-            let minmax_indices: Vec<usize> = match label_config.show {
-                Show::MinMaxFirst | Show::MinMaxAll | Show::MinMaxLast => {
-                    let (min_val, max_val) = series
-                        .points
-                        .iter()
-                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), p| {
-                            (min.min(p.y), max.max(p.y))
-                        });
-
-                    match label_config.show {
-                        Show::MinMaxFirst => {
-                            let min_idx = series.points.iter().position(|p| p.y == min_val);
-                            let max_idx = series.points.iter().position(|p| p.y == max_val);
-                            [min_idx, max_idx].into_iter().flatten().collect()
-                        }
-                        Show::MinMaxLast => {
-                            let min_idx = series.points.iter().rposition(|p| p.y == min_val);
-                            let max_idx = series.points.iter().rposition(|p| p.y == max_val);
-                            [min_idx, max_idx].into_iter().flatten().collect()
-                        }
-                        Show::MinMaxAll => series
-                            .points
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, p)| p.y == min_val || p.y == max_val)
-                            .map(|(i, _)| i)
-                            .collect(),
-                        _ => vec![],
-                    }
-                }
-                _ => vec![],
-            };
-
-            for (idx, pixel_point) in upper.iter().enumerate() {
+            // Select by raw value even in a stack. Only the anchor uses cumulative height.
+            for (idx, data_point) in selected(&series.points, label_config.show) {
+                let Some(pixel_point) = upper.get(idx) else {
+                    continue;
+                };
                 if !pixel_point.x.is_finite() || !pixel_point.y.is_finite() {
                     continue;
                 }
-                let should_show = match label_config.show {
-                    Show::Any => true,
-                    Show::FirstOnly => idx == 0,
-                    Show::LastOnly => idx == num_points - 1,
-                    Show::FirstAndLast => idx == 0 || idx == num_points - 1,
-                    Show::MinMaxFirst | Show::MinMaxAll | Show::MinMaxLast => minmax_indices.contains(&idx),
-                };
-
-                if !should_show {
-                    continue;
-                }
-
-                // For stacked layout, the displayed value should be the
-                // original (unstacked) series value, not the cumulative.
-                let Some(data_point) = series.points.get(idx) else {
-                    continue;
-                };
                 let label_text = (label_config.format)(data_point.y);
 
                 let char_width = label_size * 0.6;

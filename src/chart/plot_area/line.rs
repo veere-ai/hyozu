@@ -923,6 +923,7 @@ fn marker_selection(show: marker::Show) -> Show {
         marker::Show::MinMaxFirst => Show::MinMaxFirst,
         marker::Show::MinMaxAll => Show::MinMaxAll,
         marker::Show::MinMaxLast => Show::MinMaxLast,
+        marker::Show::LastAndMinMax => Show::LastAndMinMax,
     }
 }
 
@@ -1050,10 +1051,13 @@ pub(in crate::chart) fn build_marker_path(shape: marker::Shape, point: Point, si
 
 /// Select once by source order, independently of where a reversed axis or
 /// interpolation puts the points. A missing endpoint stays missing.
-fn selected(points: &[Datum], show: Show) -> impl Iterator<Item = (usize, &Datum)> {
+pub(super) fn selected(points: &[Datum], show: Show) -> impl Iterator<Item = (usize, &Datum)> {
     let mut low = None;
     let mut high = None;
-    if matches!(show, Show::MinMaxFirst | Show::MinMaxLast | Show::MinMaxAll) {
+    if matches!(
+        show,
+        Show::MinMaxFirst | Show::MinMaxLast | Show::MinMaxAll | Show::LastAndMinMax
+    ) {
         let last = show == Show::MinMaxLast;
         for (index, point) in points.iter().enumerate() {
             if !point.x.is_finite() || !point.y.is_finite() {
@@ -1075,7 +1079,8 @@ fn selected(points: &[Datum], show: Show) -> impl Iterator<Item = (usize, &Datum
                 Show::FirstOnly => index == 0,
                 Show::LastOnly => index + 1 == points.len(),
                 Show::FirstAndLast => index == 0 || index + 1 == points.len(),
-                Show::MinMaxFirst | Show::MinMaxLast => low == Some(index) || high == Some(index),
+                Show::LastAndMinMax if index + 1 == points.len() => true,
+                Show::MinMaxFirst | Show::MinMaxLast | Show::LastAndMinMax => low == Some(index) || high == Some(index),
                 Show::MinMaxAll => {
                     low.is_some_and(|i| points[i].y == point.y) || high.is_some_and(|i| points[i].y == point.y)
                 }
@@ -1426,6 +1431,15 @@ mod tests {
         assert_eq!(indices(Show::MinMaxFirst), [0, 2]);
         assert_eq!(indices(Show::MinMaxLast), [3, 4]);
         assert_eq!(indices(Show::MinMaxAll), [0, 2, 3, 4]);
+        assert_eq!(indices(Show::LastAndMinMax), [0, 2]);
+
+        let values = [4., 2., 4., 5., 3.].map(Datum::y);
+        let show = marker_selection(marker::Show::LastAndMinMax);
+        let at = |count| selected(&values[..count], show).map(|(i, _)| i).collect::<Vec<_>>();
+        assert_eq!(at(5), [1, 3, 4]);
+        assert_eq!(at(4), [1, 3]); // The last point is the maximum.
+        assert_eq!(at(3), [0, 1, 2]); // Two different points share a value.
+        assert_eq!(at(1), [0]);
     }
 
     #[test]

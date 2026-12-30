@@ -153,6 +153,15 @@ fn line_markers_follow_visible_labels_unless_overridden() {
     };
     let plain = crate::line([0., 1., 2.]).color(MARKS[0]);
     assert!(marks(&draw(plain.clone())).is_empty());
+    let sparse = crate::line([1., 4., 0., 3.])
+        .color(MARKS[0])
+        .data_labels((Position::Auto + Show::LastAndMinMax).format(|v| format!("{v} units")));
+    let drawn = record(&crate::data(sparse).animate(false));
+    for expected in ["4 units", "0 units", "3 units"] {
+        label(&drawn, expected, |_| true);
+    }
+    assert_eq!(marks(&drawn).len(), 3);
+
     let named = plain.data_labels((Position::Right + Show::LastOnly).format(|_| "Series A".into()));
     let shown = draw(named.clone());
     label(&shown, "Series A", |_| true);

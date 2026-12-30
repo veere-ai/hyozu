@@ -1987,3 +1987,34 @@ Ten equal observations at a scale endpoint blocked every candidate for a median 
 ### Why
 
 The label must remain visibly attached to its statistic without covering observations.
+
+## D65 — Select a final point together with both extrema
+
+**Date** 2026-12-29 · **Context** [Line selector](../src/chart/plot_area/line.rs) · **Status** decided
+
+### Issue
+
+The endpoint can carry a different reading from the peak and trough. A series could label either the last point or the extrema.
+
+### Investigation
+
+The selector reads finite points in source order. An endpoint may also be an extremum. A missing endpoint should stay missing.
+
+### Options
+
+| | **A — One combined choice** | B — General set of selectors | C — Individual annotations |
+|---|---|---|---|
+| Authorship | One label or marker choice | More combinations and validation | Each point needs a target |
+| Duplicate points | One pass by source index | Needs a union rule | Needs coordination across annotations |
+
+### Decision
+
+**Adopt A.** Select the first minimum, the first maximum and the final point, once per index. Keep existing defaults.
+
+### Why
+
+Labels and explicit marker outlines use the same selection. Area labels use original series values, including in a stack.
+
+### Followups
+
+None.
