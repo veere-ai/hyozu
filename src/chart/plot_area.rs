@@ -1667,10 +1667,7 @@ where
                     color_offset += 1;
                 }
                 Series::Bars(bars) => {
-                    // A bar's baseline sits on the spine perpendicular to its
-                    // growth: horizontal bars on the left spine, vertical on
-                    // the bottom. The baseline end may round only when that
-                    // spine is hidden.
+                    // Only explicit tracks round at a hidden baseline.
                     let baseline_exposed = if bars.data.direction == crate::mark::bar::Direction::Horizontal {
                         !left_axis_line
                     } else {

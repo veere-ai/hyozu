@@ -100,6 +100,56 @@ fn tick_label_defaults_leave_titles_subtitles_and_rules_alone() {
 }
 
 #[test]
+fn signed_bars_only_round_the_origin_on_an_exposed_track() {
+    use crate::record::{Paint, Primitive, Segment};
+    use crate::widget::renderer::geometry::Style;
+
+    for horizontal in [false, true] {
+        for (spine, track) in [(false, false), (true, false), (false, true), (true, true)] {
+            let bars = crate::bars!(
+                crate::bar([4.]).with_color(MARKS[0]),
+                crate::bar([-3.]).with_color(MARKS[1])
+            );
+            let data = crate::data(if horizontal { bars.horizontal() } else { bars })
+                .x_axis(|a| a.show_line(spine))
+                .y_axis(|a| a.show_line(spine))
+                .animate(false);
+            let chart = crate::chart::<(), Theme, Recorder>(&data)
+                .style(move |d| crate::chart::Style {
+                    corners: 4.0.into(),
+                    track: track.then_some(MARKS[2]),
+                    ..crate::chart::default(d)
+                })
+                .boxed();
+            let image = Recording::new(chart, &Theme::Light, Size::new(480., 320.));
+            for (color, positive) in [(MARKS[0], true), (MARKS[1], false)] {
+                let path = image
+                    .primitives()
+                    .iter()
+                    .find_map(|primitive| {
+                        let Primitive::Path(path) = primitive else { return None };
+                        let Paint::Fill(fill) = path.paint() else { return None };
+                        (fill.style() == &Style::Solid(color)).then_some(path)
+                    })
+                    .expect("bar fill");
+                let center = path.bounds().center();
+                let mut tip = false;
+                let mut origin = false;
+                for segment in path.segments() {
+                    if let Segment::Quadratic { to, .. } | Segment::Cubic { to, .. } = segment {
+                        let up_or_right = if horizontal { to.x > center.x } else { to.y < center.y };
+                        tip |= up_or_right == positive;
+                        origin |= up_or_right != positive;
+                    }
+                }
+                assert!(tip, "missing rounded tip");
+                assert_eq!(origin, track && !spine, "unexpected rounding at the origin");
+            }
+        }
+    }
+}
+
+#[test]
 fn outside_bar_labels_use_the_named_roles_instead_of_the_series_order() {
     use crate::bar::Label;
     use crate::bar::label::Position;

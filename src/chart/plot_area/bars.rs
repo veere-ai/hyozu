@@ -62,22 +62,16 @@ pub(super) fn outline<R: geometry::Renderer>(
 
 /// Builds a rectangle path with selectively rounded ends.
 ///
-/// A bar has two ends along its growth axis: the *value end* (top for
-/// columns, right for bars) and the *baseline end* (bottom / left). The
-/// value end uses the per-corner radii from `corners` directly, honoring a
-/// Recharts-style `radius=[…]`; the baseline end mirrors those radii so a
-/// bar reads as a symmetric pill. Each end is rounded only when its flag is
-/// set: by default just the value end rounds (so flush bars sit on the axis
-/// and stacked segments meet without gaps), while a bar resting on a track
-/// rail — and the rail itself — round both. Radii are clamped so neither
-/// can exceed `min(w, h) / 2`.
+/// The flags name screen edges, so negative values and reversed axes can
+/// round the opposite tip using the same per-corner radii. A bar on an
+/// exposed track can round both ends. Shared stack edges stay square.
 fn push_bar_path(
     builder: &mut crate::widget::canvas::path::Builder,
     rect: &Rectangle,
     corners: crate::core::border::Radius,
     is_horizontal: bool,
-    round_value_end: bool,
-    round_baseline: bool,
+    round_top_or_right: bool,
+    round_bottom_or_left: bool,
 ) {
     let w = rect.width;
     let h = rect.height;
@@ -92,25 +86,23 @@ fn push_bar_path(
     }
     let cap = (w.min(h)) * 0.5;
 
-    // Resolve the four corner radii from the value-end pair, gated per end.
-    // Vertical: value end = top (TL, TR), baseline = bottom (BL, BR).
-    // Horizontal: value end = right (TR, BR), baseline = left (TL, BL).
+    // Mirror the top or right pair when the bar grows down or left.
     let (mut r_tl, mut r_tr, mut r_br, mut r_bl) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
     if is_horizontal {
-        if round_value_end {
+        if round_top_or_right {
             r_tr = corners.top_right;
             r_br = corners.bottom_right;
         }
-        if round_baseline {
+        if round_bottom_or_left {
             r_tl = corners.top_right;
             r_bl = corners.bottom_right;
         }
     } else {
-        if round_value_end {
+        if round_top_or_right {
             r_tl = corners.top_left;
             r_tr = corners.top_right;
         }
-        if round_baseline {
+        if round_bottom_or_left {
             r_bl = corners.top_left;
             r_br = corners.top_right;
         }
@@ -1118,7 +1110,6 @@ where
                 }
             }
         }
-        let spine = (!baseline_exposed).then_some(if is_horizontal { state.zero.x } else { state.zero.y });
 
         // The design's palette seed is used by fill encodings to build a
         // categorical sub-palette sized to the distinct-key count. Theme is
@@ -1169,13 +1160,25 @@ where
             bar_frame.fill(&track_path, track_color);
         }
 
-        // The fill and its outline must agree on which ends of a stack are exposed.
+        // An explicit track can make a pill. Hiding an axis alone should
+        // leave the bar flush at zero. Use layout coordinates so reversed
+        // axes, signed values, selection outlines and fills agree.
+        let pill = track.is_some() && baseline_exposed;
         let rounded = |rect: &Rectangle| {
-            if round_stack {
-                stack.corners(rect, is_horizontal, spine)
+            let (top_or_right, bottom_or_left) = if round_stack {
+                stack.corners(rect, is_horizontal)
             } else {
-                (true, baseline_exposed)
-            }
+                (true, true)
+            };
+            let grows_up_or_right = if is_horizontal {
+                rect.x >= state.zero.x
+            } else {
+                rect.y < state.zero.y
+            };
+            (
+                top_or_right && (pill || grows_up_or_right),
+                bottom_or_left && (pill || !grows_up_or_right),
+            )
         };
 
         // Draw each series

@@ -19,16 +19,14 @@ impl Stack {
         }
     }
 
-    /// The path builder expects the top or right edge first. Leave a
-    /// visible axis flush even when the bar grows in the negative direction.
-    pub fn corners(&self, rect: &Rectangle, horizontal: bool, spine: Option<f32>) -> (bool, bool) {
+    /// Return the exposed stack edges, top or right first.
+    pub fn corners(&self, rect: &Rectangle, horizontal: bool) -> (bool, bool) {
         let (key, low, high) = span(rect, horizontal);
         let Some(&(start, end)) = self.spans.get(&key) else {
             return (false, false);
         };
-        let clear = |edge: f32| spine.is_none_or(|zero| (edge - zero).abs() > 0.001);
-        let low = low == start && clear(low);
-        let high = high == end && clear(high);
+        let low = low == start;
+        let high = high == end;
         if horizontal { (high, low) } else { (low, high) }
     }
 }
@@ -57,6 +55,7 @@ mod tests {
         let solo = segment(0., 10., 15.);
         let negative = segment(10., 25., 12.);
         let positive = segment(10., 14., 11.);
+        let cap = segment(10., 9., 5.);
         let mut stack = Stack::default();
         for rect in [
             solo,
@@ -64,12 +63,13 @@ mod tests {
             segment(0., f32::NAN, f32::NAN),
             negative,
             positive,
+            cap,
         ] {
             stack.include(&rect, false);
         }
-        assert_eq!(stack.corners(&solo, false, None), (true, true));
-        assert_eq!(stack.corners(&solo, false, Some(25.)), (true, false));
-        assert_eq!(stack.corners(&positive, false, None), (true, false));
-        assert_eq!(stack.corners(&negative, false, None), (false, true));
+        assert_eq!(stack.corners(&solo, false), (true, true));
+        assert_eq!(stack.corners(&positive, false), (false, false));
+        assert_eq!(stack.corners(&cap, false), (true, false));
+        assert_eq!(stack.corners(&negative, false), (false, true));
     }
 }

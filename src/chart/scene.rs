@@ -1476,9 +1476,7 @@ where
             );
         }
 
-        // Whether the baseline axis spines are drawn. Bars round their
-        // baseline end only when the spine they'd sit on is hidden; the plot
-        // area selects the left or bottom flag per bar direction.
+        // A bar track can round at the baseline when its spine is hidden.
         let bottom_axis_line = self
             .bottom_axis
             .as_ref()
