@@ -78,6 +78,8 @@ pub struct Line {
     pub(crate) label: Option<label::Label>,
     /// Marker configuration
     pub(crate) marker: Option<marker::Marker>,
+    /// Override at samples with a visible label.
+    pub(crate) label_marker: Option<marker::Marker>,
     /// Only an untouched line infers anchors from its placed labels.
     pub(crate) mark_labels: bool,
     /// Optional name for this line (used in legends).
@@ -122,6 +124,7 @@ pub fn line(data: impl IntoDatums) -> Line {
         width: 2.0,
         label: None,
         marker: None,
+        label_marker: None,
         mark_labels: true,
         name: None,
         id: None,
@@ -351,7 +354,8 @@ impl Line {
     /// Configure markers for the line points. By default, visible labels
     /// get a circle in the line color where adjacent anchors have room.
     /// An explicit configuration replaces this behavior. Pass `None` to
-    /// hide markers even at labeled points.
+    /// hide ordinary and inferred markers. An explicit [`Line::label_markers`]
+    /// style remains independent.
     ///
     /// # Examples
     ///
@@ -368,6 +372,25 @@ impl Line {
     pub fn markers(mut self, marker: impl Into<Option<marker::Marker>>) -> Self {
         self.mark_labels = false;
         self.marker = marker.into();
+        self
+    }
+
+    /// Replace the ordinary marker at each point with a placed data label.
+    /// The marker's [`marker::Show`] selects among the original samples.
+    /// Only selected samples whose labels were placed get this style.
+    /// Pass `None` to restore the behavior of [`Line::markers`].
+    ///
+    /// ```
+    /// use hyozu::line;
+    /// use hyozu::line::{label, marker::Marker};
+    ///
+    /// let series = line([5, 8, 2, 6])
+    ///     .markers(Marker::new().size(5.))
+    ///     .data_labels(label::Position::Above + label::Show::MinMaxFirst)
+    ///     .label_markers(Marker::new().size(10.));
+    /// ```
+    pub fn label_markers(mut self, marker: impl Into<Option<marker::Marker>>) -> Self {
+        self.label_marker = marker.into();
         self
     }
 

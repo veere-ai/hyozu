@@ -204,6 +204,42 @@ fn line_markers_follow_visible_labels_unless_overridden() {
 }
 
 #[test]
+fn label_markers_replace_only_visible_selected_samples() {
+    use crate::line::marker;
+
+    let line = crate::line([4., 6., 3., 8.])
+        .data_labels((Position::Above + Show::Any).format(|y| if y == 4. { String::new() } else { format!("{y} kg") }))
+        .markers(Marker::new().size(6.).color(MARKS[0]));
+    let accent = Marker::new()
+        .size(18.)
+        .stroke(MARKS[2])
+        .stroke_width(4.)
+        .color(MARKS[1]);
+    let draw = |series| record(&crate::data(series).animate(false));
+    let recording = draw(
+        line.clone()
+            .label_markers(accent.clone().show(marker::Show::FirstAndLast)),
+    );
+    let dots = marks(&recording);
+    assert_eq!(dots.len(), 4);
+    assert!(dots[..3].iter().all(|(color, _)| *color == MARKS[0]));
+    let (color, dot) = dots[3];
+    assert_eq!(color, MARKS[1]);
+    label(&recording, "8 kg", |_| true);
+    let bounds = recording.data_label_bounds()[2];
+    assert!(bounds.y + bounds.height <= dot.y - 2.);
+    assert!((dot.center_x() - recording.plot_bounds()[0].x - recording.plot_bounds()[0].width).abs() < 0.01);
+
+    let single = line.clone().markers(None).label_markers(accent.clone());
+    let clipped = record(&crate::data(single).x_axis_bounds(0., 2.).animate(false));
+    assert_eq!(marks(&clipped).len(), 2);
+    assert_eq!(
+        marks(&draw(line.clone().label_markers(accent).label_markers(None))),
+        marks(&draw(line))
+    );
+}
+
+#[test]
 fn sparse_xy_labels_the_selected_point_below_its_marker() {
     let dots: Vec<_> = (0..=40)
         .map(|i| (i as f64, if i == 10 { 30000. } else { f64::NAN }))

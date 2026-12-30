@@ -550,8 +550,7 @@ where
                 let base_color = series_color(series_idx, series.color);
                 draw_markers(
                     &mut marker_frame,
-                    upper,
-                    &series.points,
+                    super::line::markers(upper, &series.points, marker_config),
                     marker_config,
                     base_color,
                     background,

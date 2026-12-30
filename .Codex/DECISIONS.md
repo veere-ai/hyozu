@@ -2209,3 +2209,35 @@ The chart measures the actual tick labels before allocating space. Authors can c
 ### Followups
 
 None.
+
+## D72 — Style markers at visible line labels
+
+**Date** 2026-12-30 · **Context** [Line markers](../src/data/mark/line.rs) · **Status** decided
+
+### Issue
+
+A line with hollow markers at every observation also needs solid, outlined markers at its labeled extrema. Three compact chart comparisons favored that distinction.
+
+### Investigation
+
+At `01e5a9d`, setting [ordinary markers](../src/data/mark/line.rs#L368) disabled inferred label anchors. The [placement pass](../src/chart/plot_area/line.rs#L229) already keeps the source indices of visible labels. Formatting can blank a label and clipping can drop it, so selecting extrema alone cannot identify every anchor.
+
+### Options
+
+| | A — Boolean accent | **B — Typed marker override** | C — Another series |
+|---|---|---|---|
+| Appearance | One preset | Existing shape, fill and stroke controls | Full series options |
+| Placement | Follows visible labels | Follows visible labels and marker selection | Needs coordination across series |
+| Data | Same series | Same series | Repeats bindings and legend handling |
+
+### Decision
+
+**Adopt B.** Resolve `Line::label_markers` during layout. Use the existing marker selection on the original samples and retain only points with a placed label. Each of those points gets one marker. Clearing the override restores ordinary styling or automatic inference.
+
+### Why
+
+This keeps label selection and marker sizing together. The [recording test](../src/record/tests/endpoints.rs#L205) checks blank and clipped labels, a selected endpoint, clearance and clearing the override.
+
+### Followups
+
+None.

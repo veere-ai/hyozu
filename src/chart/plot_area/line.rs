@@ -48,8 +48,9 @@ where
     pub label_texts: Vec<String>,
     /// Original datum for each measured label, including noncontiguous selections.
     pub label_indices: Vec<usize>,
-    /// Anchors for placed line labels that have clear space at the sample.
-    label_markers: Vec<Point>,
+    /// Source indices in paint order. A labeled sample gets only one marker.
+    markers: Vec<usize>,
+    label_markers: Vec<usize>,
     /// Connectors for labels displaced from their natural anchor.
     pub leaders: Vec<(Point, Point)>,
     /// Data-label paragraphs, shaped once in `layout` and rendered in `draw`
@@ -116,6 +117,7 @@ impl<P: text::Paragraph + 'static> State<P> {
                 bar_width: 0.0,
                 label_texts: Vec::new(),
                 label_indices: Vec::new(),
+                markers: Vec::new(),
                 label_markers: Vec::new(),
                 leaders: Vec::new(),
                 labels: Vec::new(),
@@ -140,6 +142,7 @@ impl<P: text::Paragraph + 'static> State<P> {
     ) {
         self.label_texts.clear();
         self.label_indices.clear();
+        self.markers.clear();
         self.label_markers.clear();
         self.leaders.clear();
         self.label_positions.clear();
@@ -348,6 +351,34 @@ where
         design: Option<&dyn Design>,
     ) {
         state.shape_labels(&self.data.points, self.data.label.as_ref(), renderer, design);
+        let indices =
+            |marker: &marker::Marker| selected(&self.data.points, marker_selection(marker.show)).map(|(i, _)| i);
+        if let Some(marker) = &self.data.marker {
+            state.markers.extend(indices(marker));
+        }
+        if let Some(marker) = &self.data.label_marker
+            && !state.label_indices.is_empty()
+        {
+            if marker.show == marker::Show::Any {
+                state.label_markers.extend_from_slice(&state.label_indices);
+            } else {
+                state
+                    .label_markers
+                    .extend(indices(marker).filter(|i| state.label_indices.binary_search(i).is_ok()));
+            }
+        }
+    }
+
+    fn marker_sets<'s>(
+        &'s self,
+        state: &'s State<Renderer::Paragraph>,
+    ) -> impl Iterator<Item = (&'s marker::Marker, &'s [usize])> {
+        [
+            (&self.data.marker, state.markers.as_slice()),
+            (&self.data.label_marker, state.label_markers.as_slice()),
+        ]
+        .into_iter()
+        .filter_map(|(style, indices)| Some((style.as_ref()?, indices)))
     }
 
     pub(super) fn min_insets(
@@ -362,20 +393,21 @@ where
             self.data.label.as_ref(),
             size,
             domain,
-            |_| self.clearance(),
+            |i| self.clearance(i, &state.label_markers),
         );
         if zoomed {
             return insets;
         }
         let unit = Rectangle::with_size(Size::new(1., 1.));
-        if self.data.mark_labels {
+        for (marker, indices) in self.marker_sets(state) {
+            let radius = marker_radius(marker);
+            for &i in indices {
+                insets.marker(size, to_pixel(domain, unit, self.data.points[i]), radius);
+            }
+        }
+        if self.data.mark_labels && self.data.label_marker.is_none() {
             for &i in &state.label_indices {
                 insets.marker(size, to_pixel(domain, unit, self.data.points[i]), OUTER_RADIUS);
-            }
-        } else if let Some(marker) = &self.data.marker {
-            let radius = marker_radius(marker);
-            for (_, point) in selected(&self.data.points, marker_selection(marker.show)) {
-                insets.marker(size, to_pixel(domain, unit, *point), radius);
             }
         }
         insets
@@ -405,6 +437,12 @@ where
 
     pub(super) fn project(&self, state: &mut State<Renderer::Paragraph>, domain: &Domain, rect: Rectangle) {
         state.pixel_points = self.data.points.iter().map(|p| to_pixel(domain, rect, *p)).collect();
+        let finite = |&i: &usize| {
+            let p = state.pixel_points[i];
+            p.x.is_finite() && p.y.is_finite()
+        };
+        state.markers.retain(finite);
+        state.label_markers.retain(finite);
         state.floor_y = floor_y(domain, rect);
         let zero = to_pixel(domain, rect, Datum::ORIGIN).y;
         state.zero_y = if zero.is_finite() { zero } else { state.floor_y };
@@ -423,8 +461,11 @@ where
 
     pub(super) fn reserve(&self, state: &State<Renderer::Paragraph>, field: &mut Field) {
         field.path(&state.path, self.data.width);
-        if let Some(marker) = &self.data.marker {
-            reserve_markers(field, &state.pixel_points, &self.data.points, marker);
+        for (marker, indices) in self.marker_sets(state) {
+            let radius = marker_radius(marker);
+            for &i in indices {
+                field.reserve(Rectangle::new(state.pixel_points[i], Size::ZERO).expand(radius));
+            }
         }
         if let Some(connector) = &self.data.drop_lines {
             for &point in &state.pixel_points {
@@ -433,8 +474,12 @@ where
         }
     }
 
-    fn clearance(&self) -> f32 {
-        let radius = if self.data.mark_labels {
+    fn clearance(&self, datum: usize, overrides: &[usize]) -> f32 {
+        let radius = if let Some(marker) = &self.data.label_marker
+            && overrides.binary_search(&datum).is_ok()
+        {
+            marker_radius(marker)
+        } else if self.data.mark_labels && self.data.label_marker.is_none() {
             OUTER_RADIUS
         } else {
             self.data.marker.as_ref().map_or(0., marker_radius)
@@ -443,8 +488,15 @@ where
     }
 
     pub(super) fn place(&self, state: &mut State<Renderer::Paragraph>, field: &mut Field) {
-        state.place(self.data.label.as_ref(), field, None, |_| self.clearance());
-        if !self.data.mark_labels {
+        let mut overrides = std::mem::take(&mut state.label_markers);
+        state.place(self.data.label.as_ref(), field, None, |i| self.clearance(i, &overrides));
+        if self.data.label_marker.is_some() {
+            // Label placement preserves source order and may discard candidates.
+            overrides.retain(|i| state.label_indices.binary_search(i).is_ok());
+            state.markers.retain(|i| overrides.binary_search(i).is_err());
+        }
+        state.label_markers = overrides;
+        if !self.data.mark_labels || self.data.label_marker.is_some() {
             return;
         }
         // Use surviving labels, not every observation. A lone endpoint
@@ -456,7 +508,7 @@ where
             if indices[..slot].last().is_some_and(overlaps) || indices.get(slot + 1).is_some_and(overlaps) {
                 continue;
             }
-            state.label_markers.push(point);
+            state.label_markers.push(datum);
             field.reserve(Rectangle::new(point, Size::ZERO).expand(OUTER_RADIUS));
         }
     }
@@ -619,15 +671,18 @@ where
                     Stroke::default().with_color(color).with_width(1.),
                 );
             }
-            for &point in &state.label_markers {
-                // A transparent chart can borrow its host's surface from
-                // the design. Never substitute an opaque color if unknown.
-                if background.a == 1. {
-                    let dot = Path::circle(point, DOT_RADIUS);
-                    frame.fill(&dot, color);
-                    frame.stroke(&dot, Stroke::default().with_color(background).with_width(HALO_WIDTH));
-                } else {
-                    frame.fill(&Path::circle(point, DOT_RADIUS - HALO_WIDTH / 2.), color);
+            if self.data.label_marker.is_none() {
+                for &i in &state.label_markers {
+                    let point = state.pixel_points[i];
+                    // A transparent chart can borrow its host's surface from
+                    // the design. Never substitute an opaque color if unknown.
+                    if background.a == 1. {
+                        let dot = Path::circle(point, DOT_RADIUS);
+                        frame.fill(&dot, color);
+                        frame.stroke(&dot, Stroke::default().with_color(background).with_width(HALO_WIDTH));
+                    } else {
+                        frame.fill(&Path::circle(point, DOT_RADIUS - HALO_WIDTH / 2.), color);
+                    }
                 }
             }
         }
@@ -638,20 +693,19 @@ where
             renderer.draw_geometry(geometry);
         });
 
-        if let Some(marker_config) = &self.data.marker
-            && !animating
-        {
+        if !animating && (self.data.marker.is_some() || self.data.label_marker.is_some()) {
             let mut marker_frame = Frame::new(renderer, layout_bounds.size());
-            draw_markers(
-                &mut marker_frame,
-                &state.pixel_points,
-                &self.data.points,
-                marker_config,
-                color,
-                background,
-                text_pair,
-                &roles,
-            );
+            for (marker, indices) in self.marker_sets(state) {
+                draw_markers(
+                    &mut marker_frame,
+                    indices.iter().map(|&i| state.pixel_points[i]),
+                    marker,
+                    color,
+                    background,
+                    text_pair,
+                    &roles,
+                );
+            }
             let marker_geometry = marker_frame.into_geometry();
             renderer.with_translation(crate::core::Vector::new(layout_bounds.x, layout_bounds.y), |renderer| {
                 renderer.draw_geometry(marker_geometry);
@@ -927,7 +981,11 @@ fn marker_selection(show: marker::Show) -> Show {
     }
 }
 
-fn markers<'a>(pixels: &'a [Point], raw: &'a [Datum], config: &marker::Marker) -> impl Iterator<Item = Point> + 'a {
+pub(super) fn markers<'a>(
+    pixels: &'a [Point],
+    raw: &'a [Datum],
+    config: &marker::Marker,
+) -> impl Iterator<Item = Point> + 'a {
     selected(raw, marker_selection(config.show))
         .filter_map(|(i, _)| pixels.get(i).copied())
         .filter(|p| p.x.is_finite() && p.y.is_finite())
@@ -944,11 +1002,9 @@ pub(super) fn reserve_markers(field: &mut Field, pixels: &[Point], raw: &[Datum]
 ///
 /// Used by both line and area renderers so marker semantics (Show filter,
 /// shape paths, fill+stroke layering) stay identical across mark types.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_markers<R>(
     frame: &mut Frame<R>,
-    pixel_points: &[Point],
-    raw_points: &[crate::data::Datum],
+    points: impl Iterator<Item = Point>,
     config: &marker::Marker,
     base_color: crate::core::Color,
     background: crate::core::Color,
@@ -964,7 +1020,7 @@ pub(super) fn draw_markers<R>(
         .map(|spec| spec.resolve(background, text_pair, seed, None))
         .unwrap_or(base_color);
 
-    for point in markers(pixel_points, raw_points, config) {
+    for point in points {
         let path = build_marker_path(config.shape, point, config.size);
 
         if config.shape != Shape::X {
