@@ -217,6 +217,32 @@ fn line_markers_follow_visible_labels_unless_overridden() {
 }
 
 #[test]
+fn side_labels_clear_the_outer_edge_of_the_marker() {
+    use crate::line::marker;
+
+    let ring = Marker::new().size(8.).stroke(MARKS[1]).stroke_width(2.);
+    let middle = ring.clone().show(marker::Show::MaxOnly);
+    for (side, show) in [(Position::Left, Show::FirstOnly), (Position::Right, Show::LastOnly)] {
+        for (marker, distance) in [(None, 6.), (Some(middle.clone()), 6.), (Some(ring.clone()), 9.)] {
+            let line = crate::line([2., 4., 3.])
+                .markers(marker)
+                .data_labels((side + show).format(|_| "Reading".into()));
+            let recording = record(&crate::data(line).animate(false));
+            let plot = recording.plot_bounds()[0];
+            let text = recording.data_label_bounds()[0];
+            let (_, clip) = label(&recording, "Reading", |_| true);
+            assert!(text.is_within(&clip.expand(0.01)));
+            let offset = if side == Position::Left {
+                plot.x - (text.x + text.width)
+            } else {
+                text.x - (plot.x + plot.width)
+            };
+            assert!((offset - distance).abs() < 0.01, "{side:?}: {offset} px from the point");
+        }
+    }
+}
+
+#[test]
 fn label_markers_replace_only_visible_selected_samples() {
     use crate::line::marker;
 

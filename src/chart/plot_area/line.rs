@@ -233,7 +233,7 @@ impl<P: text::Paragraph + 'static> State<P> {
         label: Option<&Label>,
         field: &mut Field,
         projected: Option<&[Point]>,
-        clearance: impl Fn(usize) -> f32,
+        clearance: impl Fn(&Self, usize) -> f32,
     ) {
         let points = projected.unwrap_or(&self.pixel_points);
         let Some(config) = label else {
@@ -249,7 +249,7 @@ impl<P: text::Paragraph + 'static> State<P> {
             if bounds.width <= 0. || bounds.height <= 0. {
                 continue;
             }
-            let clearance = clearance(datum);
+            let clearance = clearance(self, datum);
             let (position, label) = match config.position {
                 Position::Auto => {
                     let Some(data) = clip.intersection(&field.data) else {
@@ -393,7 +393,7 @@ where
             self.data.label.as_ref(),
             size,
             domain,
-            |i| self.clearance(i, &state.label_markers),
+            |i| self.clearance(state, i),
         );
         if zoomed {
             return insets;
@@ -474,28 +474,40 @@ where
         }
     }
 
-    fn clearance(&self, datum: usize, overrides: &[usize]) -> f32 {
+    fn clearance(&self, state: &State<Renderer::Paragraph>, datum: usize) -> f32 {
         let radius = if let Some(marker) = &self.data.label_marker
-            && overrides.binary_search(&datum).is_ok()
+            && state.label_markers.binary_search(&datum).is_ok()
         {
             marker_radius(marker)
         } else if self.data.mark_labels && self.data.label_marker.is_none() {
             OUTER_RADIUS
+        } else if let Some(marker) = &self.data.marker
+            && state.markers.binary_search(&datum).is_ok()
+        {
+            marker_radius(marker)
         } else {
-            self.data.marker.as_ref().map_or(0., marker_radius)
+            0.
         };
-        (radius.max(self.data.width / 2.) + 1.).max(PADDING)
+        // Side labels need a visible gap from the outside of the stroke.
+        // Above and below, the paragraph already contributes vertical leading.
+        let gap = match self.data.label.as_ref().map(|label| label.position) {
+            Some(Position::Left | Position::Right) => 4.,
+            _ => 1.,
+        };
+        (radius + gap).max(self.data.width / 2. + 1.).max(PADDING)
     }
 
     pub(super) fn place(&self, state: &mut State<Renderer::Paragraph>, field: &mut Field) {
-        let mut overrides = std::mem::take(&mut state.label_markers);
-        state.place(self.data.label.as_ref(), field, None, |i| self.clearance(i, &overrides));
+        state.place(self.data.label.as_ref(), field, None, |state, i| {
+            self.clearance(state, i)
+        });
         if self.data.label_marker.is_some() {
             // Label placement preserves source order and may discard candidates.
-            overrides.retain(|i| state.label_indices.binary_search(i).is_ok());
-            state.markers.retain(|i| overrides.binary_search(i).is_err());
+            state
+                .label_markers
+                .retain(|i| state.label_indices.binary_search(i).is_ok());
+            state.markers.retain(|i| state.label_markers.binary_search(i).is_err());
         }
-        state.label_markers = overrides;
         if !self.data.mark_labels || self.data.label_marker.is_some() {
             return;
         }

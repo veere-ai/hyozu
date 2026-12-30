@@ -236,7 +236,7 @@ where
         let Some(child) = tree.children.first_mut() else { return };
         let state = tree.state.downcast_ref::<State>();
         let labels = child.state.downcast_mut::<line::State<Renderer::Paragraph>>();
-        labels.place(self.data.data_label(), field, Some(&state.pixel_points), |i| {
+        labels.place(self.data.data_label(), field, Some(&state.pixel_points), |_, i| {
             self.clearance(state, i)
         });
     }
