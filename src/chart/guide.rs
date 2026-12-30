@@ -1849,20 +1849,22 @@ where
         // needlessly shrink the chart. For scalar axes the ticks sit at the
         // data extrema (`k_* == 0`).
         let (left_need, right_need) = match angle {
-            // Centered labels: only the outermost labels can overhang, each
-            // by half its width. A reversed axis swaps which label is which.
+            // A label starts, centers or ends at its tick. Reserve the part
+            // that lies outside the plot at each end, also on reversed axes.
             None => {
                 let (start, end) = self.edge_label_indices(label_data, min_value, max_value);
-                let half = |i: usize| if n == 0 { 0. } else { state.label_bounds(i).width / 2. };
+                let width = |i: usize| if n == 0 { 0. } else { state.label_bounds(i).width };
+                let (before, after) = match self.label_alignment() {
+                    TextAlign::Left => (0., width(end)),
+                    TextAlign::Center => (width(start) / 2., width(end) / 2.),
+                    TextAlign::Right => (width(start), 0.),
+                };
                 let (k_left, k_right) = if value_range > 0.0 && n > 0 {
                     (units[start], 1.0 - units[end])
                 } else {
                     (0.0, 0.0)
                 };
-                (
-                    half(start) - k_left * max_size.width,
-                    half(end) - k_right * max_size.width,
-                )
+                (before - k_left * max_size.width, after - k_right * max_size.width)
             }
             // Rotated labels reach well past their tick on one side, so any
             // of them can set the inset; take the worst.

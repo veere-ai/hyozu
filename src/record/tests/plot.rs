@@ -26,6 +26,35 @@ fn numeric_axes_keep_the_drawn_values_and_exclude_category_or_hidden_labels() {
 }
 
 #[test]
+fn aligned_horizontal_ticks_keep_the_outer_label_inside_the_chart() {
+    use crate::axis::{Labels, TextAlign};
+
+    let size = Size::new(340., 200.);
+    for (align, reversed, expected) in [
+        (TextAlign::Left, false, "10.00 Hz"),
+        (TextAlign::Right, false, "0.00 Hz"),
+        (TextAlign::Left, true, "0.00 Hz"),
+        (TextAlign::Right, true, "10.00 Hz"),
+    ] {
+        let labels = Labels::new().with_format(|x| format!("{x:.2} Hz")).with_align(align);
+        let data = crate::data(crate::bars([3., 7.]).horizontal())
+            .y_axis(|axis| axis.show_labels(false).show_ticks(false))
+            .x_axis_bounds(0., 10.)
+            .x_axis(|axis| {
+                let axis = axis.labels(labels);
+                if reversed { axis.reverse() } else { axis }
+            });
+        let recording = record_at(&data, size);
+        let text = runs(&recording);
+        let edge = text.iter().find(|run| run.text() == expected).expect("outer tick");
+        for glyph in edge.glyphs() {
+            let x = glyph.origin().x;
+            assert!((0.0..size.width).contains(&x), "{expected} glyph outside at {x}");
+        }
+    }
+}
+
+#[test]
 fn signed_bars_and_legend_use_the_resized_data_rectangle() {
     let mut change = crate::bar([40., 20., 10., 5., -5., -10.]).with_name("Change");
     for i in 0..6 {

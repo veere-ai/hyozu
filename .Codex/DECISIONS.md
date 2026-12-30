@@ -2241,3 +2241,34 @@ This keeps label selection and marker sizing together. The [recording test](../s
 ### Followups
 
 None.
+
+## D73 — Fit horizontal tick labels by their alignment
+
+**Date** 2026-12-30 · **Context** [Horizontal axis layout](../src/chart/guide.rs#L1852) · **Status** decided
+
+### Issue
+
+Left-aligned horizontal tick labels can run past the right edge. Right-aligned labels can run past the left edge.
+
+### Investigation
+
+At `6fd5763`, a [340 px chart](../src/record/tests/plot.rs#L29) recorded a glyph at x = 347.48 for the final left-aligned label. The guide reserved half the label width on each side even when the whole label extended from the tick in one direction.
+
+### Options
+
+| | A — Extra chart padding | **B — Use the measured overhang** | C — Force centered labels |
+|---|---|---|---|
+| Outer edges | Depends on the font and label length | Follows the selected alignment | Fits existing centered placement |
+| Effect on authors | Needs manual adjustment | Keeps the chosen anchor | Loses left and right anchors |
+
+### Decision
+
+**Adopt B.** Reserve the measured outer width where a label extends away from its tick. Keep the existing space credit for ticks inside the plot and the existing measurement for rotated labels.
+
+### Why
+
+The guide already locates the outer ticks after reversal. Its measured widths include category subtitles. The same calculation covers both directions, while centered labels keep the default half-width allowance.
+
+### Followups
+
+None.
