@@ -185,6 +185,42 @@ fn point_and_distribution_roles_match_the_display_and_legend() {
 }
 
 #[test]
+fn surface_marker_fills_and_outlines_follow_the_plot_and_legend() {
+    use super::{Paint, Primitive, Style};
+    use crate::line::marker::Marker;
+
+    let series = |surface: Color| {
+        let ring = Marker::new().color(surface).stroke(MARKS[0]);
+        let dot = Marker::new().color(MARKS[1]).stroke(surface);
+        let line = crate::line([3., 6.]).with_name("Line").markers(ring);
+        let points = crate::xy([(0., 2.), (1., 3.)]).with_name("Points").markers(dot);
+        [crate::data(line), crate::data(points)].map(|data| data.legend(crate::legend::Config::above()).animate(false))
+    };
+    for theme in [Theme::Light, Theme::Dark] {
+        let paper = theme.background_color();
+        for (index, (live, fixed)) in series(Color::Surface).iter().zip(series(paper.into())).enumerate() {
+            assert_eq!(
+                live.legend_key(&theme).expect("marker"),
+                fixed.legend_key(&theme).expect("literal")
+            );
+            let chart = crate::chart::<(), Theme, Recorder>(live).design(&theme).boxed();
+            let image = Recording::new(chart, &Theme::Light, Size::new(480., 320.));
+            let plot = image.plot_bounds()[0];
+            let marks = image.primitives().iter().filter(|primitive| {
+                let Primitive::Path(path) = primitive else { return false };
+                let ink = match (index, path.paint()) {
+                    (0, Paint::Fill(fill)) => fill.style(),
+                    (1, Paint::Stroke(stroke)) => stroke.style(),
+                    _ => return false,
+                };
+                plot.expand(0.01).contains(path.bounds().center()) && ink == &Style::Solid(paper)
+            });
+            assert_eq!(marks.count(), 2, "series {index} on {paper:?}");
+        }
+    }
+}
+
+#[test]
 fn marker_opacity_distinguishes_related_but_not_interchangeable_keys() {
     let key = |points: crate::Xy, color: Color| {
         crate::data(points.with_name("Shallow").color(color))

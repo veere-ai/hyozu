@@ -147,6 +147,9 @@ impl Pair {
 pub enum Color {
     /// A fixed color that doesn't change.
     Fixed(crate::core::Color),
+    /// Match the actual drawing surface, for example inside a hollow marker.
+    /// When only the palette seed is available, use its background.
+    Surface,
     /// Keep this ink when legible, otherwise move toward a neutral endpoint.
     Readable(crate::core::Color),
     /// Apply the same contrast policy to the active design's success ink.
@@ -256,6 +259,7 @@ impl Color {
             Color::Readable(preferred) => readable(preferred, background),
             Color::ReadableSuccess => readable(seed.success, background),
             Color::ReadableDanger => readable(seed.danger, background),
+            Color::Surface => background,
             Color::Themed(pair) => pair.for_background(background),
             Color::Contrast(Some(pair)) => pair.resolve(background, fallback),
             Color::Contrast(None) => design_pair.resolve(background, fallback),
@@ -285,6 +289,7 @@ impl Color {
             Color::Readable(preferred) => readable(preferred, seed.background),
             Color::ReadableSuccess => readable(seed.success, seed.background),
             Color::ReadableDanger => readable(seed.danger, seed.background),
+            Color::Surface => seed.background,
             Color::Themed(pair) => pair.for_background(seed.background),
             Color::Primary => seed.primary,
             Color::Secondary => seed.secondary,
@@ -315,7 +320,8 @@ impl Color {
                 adjust_lightness_hcl(pair.on_dark, true, 3.0),
             )),
             Color::Contrast(None) => Color::Contrast(None),
-            Color::ReadableSuccess
+            Color::Surface
+            | Color::ReadableSuccess
             | Color::ReadableDanger
             | Color::Primary
             | Color::Secondary
@@ -343,7 +349,8 @@ impl Color {
                 adjust_lightness_hcl(pair.on_dark, false, 3.0),
             )),
             Color::Contrast(None) => Color::Contrast(None),
-            Color::ReadableSuccess
+            Color::Surface
+            | Color::ReadableSuccess
             | Color::ReadableDanger
             | Color::Primary
             | Color::Secondary
@@ -608,6 +615,22 @@ mod tests {
                 assert_eq!(adjusted.g > adjusted.r, expected.g > expected.r);
             }
         }
+    }
+
+    #[test]
+    fn surface_uses_the_actual_plot_ahead_of_the_palette() {
+        let seed = Design::seed(&Theme::Light);
+        let surface = color!(0x162431);
+        let pair = Theme::Light.text_pair();
+        assert_eq!(
+            Color::Surface.resolve(surface, pair, &seed, Some(seed.primary)),
+            surface
+        );
+        assert_eq!(Color::Surface.resolve_seed(&seed), seed.background);
+        assert_eq!(
+            Color::Fixed(seed.background).resolve(surface, pair, &seed, None),
+            seed.background
+        );
     }
 
     #[test]

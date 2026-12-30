@@ -2145,3 +2145,35 @@ The renderer can measure text in the chosen typeface and keep values together. R
 ### Followups
 
 None.
+
+## D70 — Resolve chart surface ink at paint time
+
+**Date** 2026-12-30 · **Context** [Color resolution](../src/color.rs) · **Status** decided
+
+### Issue
+
+A hollow marker filled with the document’s paper color showed a white center on a dark chart. The same problem affected a contrasting outline.
+
+### Investigation
+
+At `a0efbc2`, [lines](../src/chart/plot_area/line.rs#L964), [points](../src/chart/plot_area/xy.rs#L381) and [legend keys](../src/chart/legend/key.rs#L93) passed the surface to the same resolver. A fixed color retained its original value, and a themed pair could approximate only two surfaces.
+
+### Options
+
+| | A — Supply a themed pair | **B — Resolve the current surface** |
+|---|---|---|
+| Authoring | Provide two colors | Choose one role |
+| Custom card fills | Need separate overrides | Use the same surface as the chart |
+| Cost | Existing API | One color variant |
+
+### Decision
+
+**Adopt B.** Resolve `Color::Surface` using the supplied background. In a seed-only context use the seed background. Preserve explicit colors and defaults.
+
+### Why
+
+The same marker definition follows its plot across appearances and in the legend. An explicit white fill stays white.
+
+### Followups
+
+None.
