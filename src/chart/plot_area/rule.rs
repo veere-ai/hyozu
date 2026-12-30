@@ -202,33 +202,9 @@ where
         let Some((from, to)) = state.segment else {
             return;
         };
-        let orientation = self.data.orientation;
-        let along = |point: Point| match orientation {
-            RuleOrientation::Horizontal => point.x,
-            RuleOrientation::Vertical => point.y,
-        };
-        let mut gaps: Vec<_> = labels
-            .iter()
-            .filter_map(|rect| segment(orientation, state.position, rect.expand(self.data.width / 2. + 1.)))
-            .chain(
-                markers
-                    .iter()
-                    .filter_map(|marker| marker_gap(orientation, state.position, self.data.width, marker)),
-            )
-            .filter(|&(start, end)| along(start) < along(to) && along(end) > along(from))
-            .collect();
-        if gaps.is_empty() {
+        let Some(runs) = runs(from, to, self.data.width, labels, markers) else {
             return;
-        }
-        gaps.sort_unstable_by(|a, b| along(a.0).total_cmp(&along(b.0)));
-        let mut cursor = from;
-        let runs = gaps.into_iter().chain([(to, to)]).filter_map(|(start, end)| {
-            let run = (along(cursor) < along(start)).then_some((cursor, start));
-            if along(cursor) < along(end) {
-                cursor = end;
-            }
-            run
-        });
+        };
         state.strokes.clear();
         if line::dash_segments(&self.data.style).is_empty() {
             state.strokes.push(Path::new(|builder| {
@@ -308,6 +284,54 @@ where
             );
         }
     }
+}
+
+/// Visible pieces of an axis-aligned stroke, in increasing screen
+/// coordinates. None leaves the original path (and its dash pattern) intact.
+pub(super) fn runs(
+    from: Point,
+    to: Point,
+    width: f32,
+    labels: &[Rectangle],
+    markers: &[line::Footprint],
+) -> Option<impl Iterator<Item = (Point, Point)> + use<>> {
+    let (orientation, position) = if from.y == to.y {
+        (RuleOrientation::Horizontal, from.y)
+    } else {
+        (RuleOrientation::Vertical, from.x)
+    };
+    let along = move |point: Point| match orientation {
+        RuleOrientation::Horizontal => point.x,
+        RuleOrientation::Vertical => point.y,
+    };
+    let (from, to) = if along(from) <= along(to) {
+        (from, to)
+    } else {
+        (to, from)
+    };
+    let mut gaps: Vec<_> = labels
+        .iter()
+        .filter_map(|rect| segment(orientation, position, rect.expand(width / 2. + 1.)))
+        .chain(
+            markers
+                .iter()
+                .filter_map(|marker| marker_gap(orientation, position, width, marker)),
+        )
+        .filter(|&(start, end)| along(start) < along(to) && along(end) > along(from))
+        .collect();
+    if gaps.is_empty() {
+        return None;
+    }
+    gaps.sort_unstable_by(|a, b| along(a.0).total_cmp(&along(b.0)));
+    let mut cursor = from;
+    let runs = gaps.into_iter().chain([(to, to)]).filter_map(move |(start, end)| {
+        let run = (along(cursor) < along(start)).then_some((cursor, start));
+        if along(cursor) < along(end) {
+            cursor = end;
+        }
+        run
+    });
+    Some(runs)
 }
 
 fn marker_gap(

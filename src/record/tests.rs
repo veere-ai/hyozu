@@ -574,6 +574,64 @@ fn annotation_guide_projects_the_peak_to_the_axis_without_a_connector() {
 }
 
 #[test]
+fn guide_dashes_keep_their_phase_across_a_second_series() {
+    use crate::annotation::{End, Subject};
+    use crate::line::marker::{Marker, Show};
+
+    let ring = Marker::new()
+        .size(8.)
+        .stroke(MARKS[0])
+        .stroke_width(2.)
+        .show(Show::MinOnly);
+    let crossing = crate::line([6., 5., 6.]).markers(ring);
+    for (side, height) in [(crate::Orientation::Bottom, 9.), (crate::Orientation::Top, 1.)] {
+        let series = crate::line([3., height, 4.]);
+        let guide = crate::annotation::entry(0, 0, 1)
+            .subject(Subject::Guide(side))
+            .color(MARKS[2])
+            .title("Change")
+            .offset(40., -15.)
+            .end(End::Dot);
+        let data = crate::data(vec![series.into(), crossing.clone().into(), guide.into()])
+            .y_axis_bounds(0., 10.)
+            .animate(false);
+        let recording = record(&data);
+        let (_, dot) = marks(&recording)
+            .into_iter()
+            .find(|(ink, _)| *ink == MARKS[2])
+            .expect("dot");
+        let anchor = dot.center();
+        let marker = reference(&recording, MARKS[0]).0.bounds().center();
+        let (path, _) = reference(&recording, MARKS[2].scale_alpha(0.5));
+        let mut near = false;
+        let mut far = false;
+        for dash in path.segments().chunks(2) {
+            let [Segment::Move(start), Segment::Line(end)] = dash else {
+                panic!("one dash")
+            };
+            assert!((start.y.max(end.y) <= marker.y - 5.99) || (start.y.min(end.y) >= marker.y + 5.99));
+            let offset = anchor.distance(*start);
+            if start.distance(marker) > 6.01 {
+                assert!(
+                    (offset / 12. - (offset / 12.).round()).abs() < 0.001,
+                    "shifted dash at {offset}"
+                );
+            }
+            near |= offset < anchor.distance(marker);
+            far |= offset > anchor.distance(marker);
+        }
+        assert!(near && far);
+        let halo = Style::Solid(MARKS[2].scale_alpha(0.18));
+        assert!(recording.primitives().iter().any(|primitive| {
+            let Primitive::Path(path) = primitive else { return false };
+            matches!(path.paint(), Paint::Fill(fill) if fill.style() == &halo)
+                && path.bounds().center().distance(anchor) < 0.01
+                && path.bounds().width > dot.width
+        }));
+    }
+}
+
+#[test]
 fn annotation_icon_and_title_fit_the_same_plate_at_the_plot_edge() {
     for (size, stroke) in [(12., None), (15., Some(2.))] {
         let symbol = vec![

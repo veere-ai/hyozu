@@ -792,6 +792,8 @@ pub(super) fn stroke(color: crate::core::Color, width: f32, style: &LineStyle) -
     stroke
 }
 
+pub(super) const DASHED: [f32; 2] = [8., 4.];
+
 /// Returns the dash pattern segments for a [`LineStyle`].
 ///
 /// Borrows `Custom`'s segment vec; the returned slice is only valid for as
@@ -799,7 +801,7 @@ pub(super) fn stroke(color: crate::core::Color, width: f32, style: &LineStyle) -
 pub(super) fn dash_segments(style: &LineStyle) -> &[f32] {
     match style {
         LineStyle::Solid => &[],
-        LineStyle::Dashed => &[8.0, 4.0],
+        LineStyle::Dashed => &DASHED,
         LineStyle::Dotted => &[1.0, 3.0],
         LineStyle::Custom { segments } => segments.as_slice(),
     }

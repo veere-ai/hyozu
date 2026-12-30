@@ -35,6 +35,9 @@ where
             .iter()
             .any(|series| matches!(series, Series::Choropleth(c) if c.data.places.is_some() || c.data.scale_bar));
         let rules = self.series.iter().any(|series| matches!(series, Series::Rule(_)));
+        let guides = self.series.iter().any(|series| {
+            matches!(series, Series::Annotation(a) if matches!(a.data.subject, crate::annotation::Subject::Guide(_)))
+        });
         let curves = self.series.iter().any(|series| match series {
             Series::Line(line) => !line.data.name().is_some_and(|name| hidden.contains(name)),
             Series::Area(area) => area.data.series.iter().any(|line| line.stroke.is_some()),
@@ -60,8 +63,8 @@ where
                 _ => false,
             });
         if !needs_labels {
-            if rules && curves {
-                self.interrupt_rules(tree, hidden, &[]);
+            if (rules || guides) && curves {
+                self.interrupt(tree, hidden, &[]);
             }
             return;
         }
@@ -199,12 +202,12 @@ where
                 }
             }
         }
-        if let Some(labels) = field.labels {
-            self.interrupt_rules(tree, hidden, &labels);
+        if rules || guides {
+            self.interrupt(tree, hidden, field.labels.as_deref().unwrap_or_default());
         }
     }
 
-    fn interrupt_rules(&self, tree: &mut Tree, hidden: &HashSet<String>, labels: &[Rectangle]) {
+    fn interrupt(&self, tree: &mut Tree, hidden: &HashSet<String>, labels: &[Rectangle]) {
         let mut markers = Vec::new();
         for (series, child) in self.series.iter().zip(&tree.children) {
             if let Series::Line(line) = series
@@ -214,8 +217,10 @@ where
             }
         }
         for (series, child) in self.series.iter().zip(&mut tree.children) {
-            if let Series::Rule(rule) = series {
-                rule.interrupt(child.state.downcast_mut(), labels, &markers);
+            match series {
+                Series::Rule(rule) => rule.interrupt(child.state.downcast_mut(), labels, &markers),
+                Series::Annotation(a) => a.interrupt(child.state.downcast_mut(), &markers),
+                _ => {}
             }
         }
     }

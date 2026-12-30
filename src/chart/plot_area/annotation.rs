@@ -11,7 +11,7 @@
 //! they fade in over the end of the entrance, once the marks they point at
 //! have mostly drawn, and on a data change they glide from their previous
 //! anchor to the new one (see [`Motion`]).
-use super::{Domain, Series, line, to_pixel};
+use super::{Domain, Series, line, rule, to_pixel};
 use crate::Orientation;
 use crate::chart::labels;
 use crate::core::text::{self, paragraph};
@@ -41,6 +41,7 @@ const ARROW_LENGTH: f32 = 7.0;
 const ARROW_HALF_WIDTH: f32 = 3.5;
 /// Radius of the dot end.
 const DOT_RADIUS: f32 = 2.5;
+const GUIDE_WIDTH: f32 = 1.;
 /// Tolerance for an anchor sitting exactly on the data rectangle's edge.
 const EDGE_TOLERANCE: f32 = 0.5;
 /// Entrance progress at which a mounting annotation starts to fade in.
@@ -57,6 +58,8 @@ where
     pub body: paragraph::Plain<P>,
     /// Where everything lands, or `None` when the target is hidden.
     pub placement: Option<Placement>,
+    /// Precut dashes when a settled guide crosses a visible marker.
+    guide: Option<Path>,
     /// Entrance and transition lifecycle, shared with the marks.
     pub tick: crate::animation::Tick,
     /// The anchor before a data change, which the annotation glides from.
@@ -277,6 +280,7 @@ where
                 title: paragraph::Plain::default(),
                 body: paragraph::Plain::default(),
                 placement: None,
+                guide: None,
                 tick: crate::animation::Tick::new(),
                 previous_anchor: None,
             }),
@@ -319,6 +323,7 @@ where
             renderer,
         );
         state.placement = None;
+        state.guide = None;
     }
 
     /// Resolves the target and caches the [`Placement`].
@@ -358,6 +363,18 @@ where
             body: extent(&state.body, self.data.note.body.is_some()),
         };
         state.placement = anchor.and_then(|anchor| Placement::new(self.data, anchor, text, content, bounds));
+    }
+
+    pub(super) fn interrupt(&self, state: &mut State<Renderer::Paragraph>, markers: &[line::Footprint]) {
+        if let Some(Placement {
+            anchor,
+            content,
+            subject: Subject::Guide(side),
+            ..
+        }) = state.placement
+        {
+            state.guide = cut_guide(anchor, guide_end(anchor, content, side), markers);
+        }
     }
 
     /// Paints the cached placement. Called after every other series and
@@ -412,9 +429,16 @@ where
 
         // The subject stays inside the data rectangle, which holds still
         // while the annotation glides.
-        if let Some(clip) = (placement.content + origin).intersection(viewport) {
+        // A settled guide already ends on the axis. Keep its frame in the
+        // same coordinates as the markers and connector, including plot insets.
+        let subject_bounds = if matches!(placement.subject, Subject::Guide(_)) && motion.offset == Vector::ZERO {
+            bounds
+        } else {
+            placement.content + origin
+        };
+        if let Some(clip) = subject_bounds.intersection(viewport) {
             let mut frame = Frame::new(renderer, bounds.size());
-            draw_subject(&mut frame, &placement, motion.offset, stroke);
+            draw_subject(&mut frame, &placement, motion.offset, stroke, state.guide.as_ref());
             let geometry = frame.into_geometry();
             renderer.with_layer(clip, |renderer| {
                 renderer.with_translation(origin, |renderer| renderer.draw_geometry(geometry));
@@ -428,6 +452,9 @@ where
         };
         let mut frame = Frame::new(renderer, bounds.size());
         if let Some(route) = placement.route {
+            if matches!(placement.subject, Subject::Guide(_)) && self.data.end == End::Dot {
+                frame.fill(&Path::circle(route.from(), DOT_RADIUS * 2.5), stroke.scale_alpha(0.18));
+            }
             draw_route(&mut frame, route, self.data.end, stroke);
         }
         if let Some(fill) = self.data.note.background {
@@ -703,11 +730,39 @@ fn guide_end(anchor: Point, content: Rectangle, side: Orientation) -> Point {
     }
 }
 
+/// Measure every dash from the anchor. Starting a fresh dashed stroke on
+/// each side of a marker would shift the remainder of the pattern.
+fn cut_guide(anchor: Point, end: Point, markers: &[line::Footprint]) -> Option<Path> {
+    if anchor == end {
+        return None;
+    }
+    let runs = rule::runs(anchor, end, GUIDE_WIDTH, &[], markers)?;
+    let direction = (end - anchor) * anchor.distance(end).recip();
+    let [ink, space] = line::DASHED;
+    let period = ink + space;
+    Some(Path::new(|builder| {
+        for (a, b) in runs {
+            let (a, b) = (anchor.distance(a), anchor.distance(b));
+            let (near, far) = (a.min(b), a.max(b));
+            for i in (near / period).floor() as usize..(far / period).ceil() as usize {
+                let dash = i as f32 * period;
+                let start = dash.max(near);
+                let stop = (dash + ink).min(far);
+                if start < stop {
+                    builder.move_to(anchor + direction * start);
+                    builder.line_to(anchor + direction * stop);
+                }
+            }
+        }
+    }))
+}
+
 fn draw_subject<Renderer: geometry::Renderer>(
     frame: &mut Frame<Renderer>,
     placement: &Placement,
     offset: Vector,
     color: crate::core::Color,
+    guide: Option<&Path>,
 ) {
     let anchor = placement.anchor + offset;
     let content = placement.content;
@@ -729,10 +784,15 @@ fn draw_subject<Renderer: geometry::Renderer>(
         }
         Subject::Guide(side) => {
             let end = guide_end(anchor, content, side);
-            if anchor != end {
+            let ink = color.scale_alpha(0.5);
+            if let Some(guide) = guide
+                && offset == Vector::ZERO
+            {
+                frame.stroke(guide, Stroke::default().with_width(GUIDE_WIDTH).with_color(ink));
+            } else if anchor != end {
                 frame.stroke(
                     &Path::line(anchor, end),
-                    line::stroke(color.scale_alpha(0.5), 1.0, &crate::LineStyle::Dashed),
+                    line::stroke(ink, GUIDE_WIDTH, &crate::LineStyle::Dashed),
                 );
             }
         }
