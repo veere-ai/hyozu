@@ -34,6 +34,7 @@ use crate::widget::renderer::geometry;
 use crate::{Action, Data, design};
 pub use labels::point_ink;
 use scene::Scene;
+use tooltip::card::draw_tooltip_box;
 
 const DEFAULT_PADDING: Padding = Padding::new(10.0);
 
@@ -3559,7 +3560,7 @@ fn draw_tooltip_overlay<Message, Renderer>(
                             frame.fill(&Path::circle(center, 4.), color);
                             frame.stroke(
                                 &Path::circle(center, 4.),
-                                Stroke::default().with_width(1.5).with_color(crate::core::Color::WHITE),
+                                Stroke::default().with_width(1.5).with_color(bg),
                             );
                             renderer.with_translation(chart_bounds.position() - Point::ORIGIN, |renderer| {
                                 #[allow(clippy::unit_arg)]
@@ -4207,9 +4208,22 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
     let draw_tracking_line = tooltip_config.tracking_line && has_continuous && !has_discrete && strip.is_none();
     if layer.guides() && (draw_tracking_line || tooltip_config.markers) {
         renderer.with_layer(*viewport, |renderer| {
-            // --- Draw tracking line and markers via canvas Frame ---
-            let frame_size = crate::core::Size::new(content_rect.width, content_rect.height);
-            let mut frame = Frame::new(renderer, frame_size);
+            // Edge markers straddle the plot. Give the canvas their full radius
+            // plus the stroke while retaining the host's viewport clip.
+            let bleed = entries
+                .iter()
+                .fold(0_f32, |max, row| match row.highlight {
+                    hover::Highlight::PointMarker { radius, .. } | hover::Highlight::Shared { radius, .. }
+                        if tooltip_config.markers =>
+                    {
+                        max.max(radius)
+                    }
+                    _ => max,
+                })
+                .ceil()
+                + 1.;
+            let mut frame = Frame::new(renderer, content_rect.expand(bleed).size());
+            frame.translate(Vector::new(bleed, bleed));
 
             // Tracking line — only for continuous marks (line/area/xy), not discrete (bars)
             if draw_tracking_line {
@@ -4239,12 +4253,7 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
 
                             let circle = Path::circle(Point::new(cx, cy), *radius);
                             frame.fill(&circle, re.color);
-
-                            let ring = Path::circle(Point::new(cx, cy), *radius);
-                            frame.stroke(
-                                &ring,
-                                Stroke::default().with_width(1.5).with_color(crate::core::Color::WHITE),
-                            );
+                            frame.stroke(&circle, Stroke::default().with_width(1.5).with_color(background));
                         }
                         hover::Highlight::Shared { radius, .. } => {
                             let center = Point::new(re.anchor.x - content_rect.x, re.anchor.y - content_rect.y);
@@ -4258,7 +4267,7 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
                 }
             }
 
-            renderer.with_translation(crate::core::Vector::new(plot_bounds.x, plot_bounds.y), |renderer| {
+            renderer.with_translation(Vector::new(plot_bounds.x - bleed, plot_bounds.y - bleed), |renderer| {
                 geometry::Renderer::draw_geometry(renderer, frame.into_geometry());
             });
         });
@@ -4283,6 +4292,10 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
         // Flip the box inward only when it would run past the plot's right
         // edge, so a bar tip with room to its right keeps the tooltip outside.
         let right_limit_x = plot_bounds.x + content_rect.width;
+        let mut labels = scene.tooltip_labels(tooltip_config, &entries);
+        if let Some(labels) = &mut labels {
+            scene.append_references(&mut labels.rows, scene_tree, design);
+        }
         renderer.with_layer(*viewport, |renderer| {
             draw_tooltip_box(
                 layer,
@@ -4290,7 +4303,7 @@ fn draw_cartesian_tooltip_overlay<Message, Renderer>(
                 design,
                 tooltip_config,
                 &entries,
-                scene.tooltip_labels(tooltip_config, &entries),
+                labels,
                 Point::new(anchor_x, anchor_y),
                 right_limit_x,
                 chart_bounds,
@@ -4863,204 +4876,6 @@ fn draw_choropleth_tooltip_overlay<Message, Renderer>(
                 viewport,
             );
         });
-    }
-}
-
-/// Render the tooltip box body (background, swatches, text rows).
-///
-/// The caller picks the visual `anchor`, the `right_limit_x` past which a
-/// right-placed box is considered to overflow, and the `clamp_bounds`
-/// rectangle the box is kept inside. The box prefers sitting to the right of
-/// the anchor and flips to the left only when its right edge would exceed
-/// `right_limit_x` — so a tooltip stays outside the bar tip whenever there's
-/// room, instead of flipping at a fixed midpoint. Pass `right_limit_x =
-/// chart_right` to force right, or `chart_left` to force left (the box can
-/// never fit, so it always flips). Returns nothing — the caller is
-/// responsible for the surrounding layering wrapper.
-#[allow(clippy::too_many_arguments)]
-fn draw_tooltip_box<Renderer>(
-    layer: tooltip::Layer,
-    renderer: &mut Renderer,
-    design: &dyn design::Design,
-    tooltip_config: &crate::data::tooltip::Tooltip,
-    entries: &[hover::Row],
-    labels: Option<hover::Labels>,
-    anchor: Point,
-    right_limit_x: f32,
-    clamp_bounds: Rectangle,
-    text_color: crate::core::Color,
-    viewport: &Rectangle,
-) where
-    Renderer: crate::core::text::Renderer + geometry::Renderer,
-{
-    let font = renderer.font();
-    // Scale the tooltip with the chart's base font so it grows with the
-    // design. The 1.5x line height reproduces the historical 18px at the
-    // default 12px size, so existing charts are unchanged.
-    let font_size: f32 = design.font_size();
-    let line_height_px: f32 = font_size * 1.5;
-    let swatch_size: f32 = 8.0;
-    let swatch_gap: f32 = 6.0;
-    let box_padding: f32 = 8.0;
-    // Asymmetric right padding: the swatch circle has built-in
-    // whitespace around its glyph mass, so the eye reads the left
-    // gap as ~10px even though `box_padding` is 8. Match that on
-    // the right by widening the right margin past the rightmost
-    // glyph, since text bounds are flush to the digit's right edge.
-    let box_padding_right: f32 = box_padding + 4.0;
-    let box_gap: f32 = 8.0;
-
-    let hover::Labels { heading, rows } = labels.unwrap_or_else(|| hover::Labels {
-        heading: None,
-        rows: entries.iter().map(|row| row.format(tooltip_config)).collect(),
-    });
-
-    let char_width = font_size * 0.58;
-    let max_text_width: f32 = rows
-        .iter()
-        .chain(&heading)
-        .map(|s| s.len() as f32 * char_width)
-        .fold(0.0f32, f32::max);
-
-    let swatch_space = if tooltip_config.swatch {
-        swatch_size + swatch_gap
-    } else {
-        0.0
-    };
-    let grouped = heading.is_some();
-    let lines = rows.len() + usize::from(grouped);
-    let box_height = box_padding * 2.0 + lines as f32 * line_height_px;
-    let clamp_bounds = layer.bounds(
-        clamp_bounds,
-        *viewport,
-        Size::new(
-            max_text_width + swatch_space + box_padding + box_padding_right + 4.,
-            box_height + 4.,
-        ),
-    );
-    let clamp_bounds = if grouped {
-        clamp_bounds.intersection(viewport).unwrap_or(clamp_bounds)
-    } else {
-        clamp_bounds
-    };
-    let max_text_width = if grouped {
-        max_text_width.min((clamp_bounds.width - 4. - box_padding - swatch_space - box_padding_right).max(0.))
-    } else {
-        max_text_width
-    };
-    let box_width = box_padding + swatch_space + max_text_width + box_padding_right;
-
-    // Prefer placing the box just past the anchor (right of the bar tip /
-    // cursor); flip it to the left only when its right edge would exceed
-    // `right_limit_x` — so it stays outside whenever there's room rather than
-    // flipping at a fixed midpoint. Then clamp horizontally so it never
-    // clips, even when the flipped box would run off the left edge.
-    let right_x = anchor.x + box_gap;
-    let box_x = if right_x + box_width <= right_limit_x {
-        right_x
-    } else {
-        anchor.x - box_width - box_gap
-    };
-    let box_x = box_x
-        .max(clamp_bounds.x + 2.0)
-        .min(clamp_bounds.x + clamp_bounds.width - box_width - 2.0);
-
-    let box_y = (anchor.y - box_height / 2.0)
-        .max(clamp_bounds.y + 2.0)
-        .min(clamp_bounds.y + clamp_bounds.height - box_height - 2.0);
-
-    let background = design.background_color();
-    let text_pair = design.text_pair();
-    let seed = design.seed();
-
-    // Tooltip background — opaque by default (ensures readability on transparent charts)
-    let tooltip_bg = crate::core::Color { a: 1.0, ..background };
-    let divider_color = design.divider_color().resolve(background, text_pair, &seed, None);
-
-    renderer.fill_quad(
-        crate::core::renderer::Quad {
-            bounds: Rectangle {
-                x: box_x,
-                y: box_y,
-                width: box_width,
-                height: box_height,
-            },
-            border: crate::core::Border {
-                width: 1.0,
-                radius: 4.0.into(),
-                color: divider_color,
-            },
-            ..Default::default()
-        },
-        tooltip_bg,
-    );
-
-    let heading = heading.into_iter().map(|title| (None, title));
-    let values = entries.iter().zip(rows).map(|(row, text)| (Some(row.color), text));
-    for (i, (color, text)) in heading.chain(values).enumerate() {
-        let row_y = box_y + box_padding + i as f32 * line_height_px;
-        let mut text_x = box_x + box_padding;
-
-        // Colored swatch circle (if enabled)
-        if tooltip_config.swatch
-            && let Some(color) = color
-        {
-            let swatch_y = row_y + (line_height_px - swatch_size) / 2.0;
-            renderer.fill_quad(
-                crate::core::renderer::Quad {
-                    bounds: Rectangle {
-                        x: text_x,
-                        y: swatch_y,
-                        width: swatch_size,
-                        height: swatch_size,
-                    },
-                    border: crate::core::Border {
-                        radius: (swatch_size / 2.0).into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                color,
-            );
-            text_x += swatch_size + swatch_gap;
-        }
-
-        // Text label — optionally colored to match series
-        let label_color = color.filter(|_| tooltip_config.colored_text).unwrap_or(text_color);
-
-        renderer.fill_text(
-            crate::core::text::Text {
-                content: text,
-                bounds: Size::new(
-                    if color.is_none() {
-                        max_text_width + swatch_space
-                    } else {
-                        max_text_width + 10.0
-                    },
-                    line_height_px,
-                ),
-                size: font_size.into(),
-                font,
-                align_x: crate::core::alignment::Horizontal::Left.into(),
-                align_y: crate::core::alignment::Vertical::Top,
-                line_height: crate::core::text::LineHeight::default(),
-                shaping: crate::core::text::Shaping::Basic,
-                wrapping: crate::core::text::Wrapping::None,
-                ellipsis: if grouped {
-                    crate::core::text::Ellipsis::End
-                } else {
-                    crate::core::text::Ellipsis::None
-                },
-                hint_factor: renderer.hint_factor(),
-                font_features: Vec::new(),
-                font_variations: Vec::new(),
-                letter_spacing: Default::default(),
-                weight: color.is_none().then_some(crate::core::font::Weight::Semibold),
-            },
-            Point::new(text_x, row_y + (line_height_px - font_size) / 2.0),
-            label_color,
-            *viewport,
-        );
     }
 }
 
@@ -5847,12 +5662,20 @@ mod tests {
         let tip = Tooltip::default();
         let shown = scene.tooltip_labels(&tip, &entries).unwrap();
         assert_eq!(shown.heading.as_deref(), Some("Nov"));
-        assert_eq!(shown.rows, ["Forecast: €17.0M", "Share: 18.5%"]);
+        let rows = |labels: &hover::Labels| {
+            labels
+                .rows
+                .iter()
+                .map(|row| format!("{}: {}", row.name.as_deref().unwrap(), row.value))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&shown), ["Forecast: €17.0M", "Share: 18.5%"]);
         let values = tip.format_values(|entry| (entry.mark_index == 0).then(|| format!("€{}", entry.y)));
         let shown = scene.tooltip_labels(&values, &entries).unwrap();
-        assert_eq!(shown.rows, ["Forecast: €17000000", "Share: 18.5%"]);
+        assert_eq!(rows(&shown), ["Forecast: €17000000", "Share: 18.5%"]);
         let shown = scene.tooltip_labels(&values, &entries[1..]).unwrap();
-        assert_eq!(shown.rows, ["Share: 18.5%"]);
+        assert_eq!(shown.heading.as_deref(), Some("Nov"));
+        assert_eq!(rows(&shown), ["Share: 18.5%"]);
         let custom = values.format(|_| String::from("From template"));
         assert!(scene.tooltip_labels(&custom, &entries).is_none());
         assert_eq!(entries[0].format(&custom), "From template");

@@ -23,6 +23,7 @@ pub struct Rule {
     pub(crate) style: LineStyle,
     pub(crate) label: Option<String>,
     pub(crate) legend_label: Option<String>,
+    pub(crate) formatted: Option<String>,
 }
 
 /// Creates a horizontal rule at the given Y value.
@@ -43,6 +44,7 @@ pub fn rule(value: impl Into<f64>) -> Rule {
         style: LineStyle::Solid,
         label: None,
         legend_label: None,
+        formatted: None,
     }
 }
 
@@ -89,6 +91,20 @@ impl Rule {
         let label = label.into();
         self.legend_label = (!label.trim().is_empty()).then_some(label);
         self
+    }
+
+    /// Display this preformatted amount alongside the inline or legend label.
+    /// The tooltip keeps it in its own value column instead of rounding to an axis tick.
+    pub fn formatted_value(mut self, value: impl Into<String>) -> Self {
+        self.formatted = Some(value.into());
+        self
+    }
+
+    pub(crate) fn caption<'a>(&self, name: &'a str) -> std::borrow::Cow<'a, str> {
+        match self.formatted.as_deref() {
+            Some(value) if !value.is_empty() && name != value => format!("{name} {value}").into(),
+            _ => name.into(),
+        }
     }
 
     /// Returns the value.

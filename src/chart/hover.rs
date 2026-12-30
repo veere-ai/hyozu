@@ -141,7 +141,15 @@ pub(crate) struct Row {
 /// A single heading and the visible series in the same order as the swatches.
 pub(super) struct Labels {
     pub heading: Option<String>,
-    pub rows: Vec<String>,
+    pub rows: Vec<Label>,
+}
+
+/// A value remains distinct from its series name, including when either contains punctuation.
+pub(super) struct Label {
+    pub name: Option<String>,
+    pub value: String,
+    pub color: crate::core::Color,
+    pub reference: bool,
 }
 
 impl Row {

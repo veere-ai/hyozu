@@ -53,6 +53,28 @@ where
         }
     }
 
+    fn line_color(&self, theme: &(impl crate::design::Design + ?Sized)) -> crate::core::Color {
+        let background = theme.background_color();
+        let text_pair = theme.text_pair();
+        match self.data.color {
+            Some(color) => color.resolve(background, text_pair, &theme.seed(), None),
+            None => text_pair.resolve(background, None),
+        }
+    }
+
+    pub(in crate::chart) fn visible(
+        &self,
+        tree: &Tree,
+        design: &dyn crate::design::Design,
+    ) -> Option<(&crate::mark::rule::Rule, crate::core::Color)> {
+        let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
+        if state.strokes.is_empty() || self.data.width <= 0. || !self.data.value.is_finite() {
+            return None;
+        }
+        let color = self.line_color(design);
+        (color.a > 0.).then_some((self.data, color))
+    }
+
     /// Returns the initial tree state for this Rule
     pub(super) fn state(&self) -> Tree {
         Tree {
@@ -130,7 +152,7 @@ where
                 .map(|d| d.data_label_text().resolved_font(renderer.font()))
                 .unwrap_or_else(|| renderer.font());
             let _ = state.label.update(text::Text {
-                content: label_text,
+                content: &self.data.caption(label_text),
                 bounds: Size::INFINITE,
                 size: 11.0.into(),
                 line_height: text::LineHeight::default(),
@@ -251,19 +273,10 @@ where
             return;
         }
 
-        let background = theme.background_color();
-        let text_pair = theme.text_pair();
-        let seed = theme.seed();
-
         let layout_bounds = layout.bounds();
         let mut frame = Frame::new(renderer, layout_bounds.size());
 
-        let line_color = if let Some(color) = self.data.color {
-            color.resolve(background, text_pair, &seed, None)
-        } else {
-            text_pair.resolve(background, None)
-        };
-
+        let line_color = self.line_color(theme);
         let stroke = line::stroke(line_color, self.data.width, &self.data.style);
         for path in &state.strokes {
             frame.stroke(path, stroke.clone());
@@ -281,7 +294,7 @@ where
                 state.label.raw(),
                 rect + translation,
                 line_color,
-                state.backed.then_some(background),
+                state.backed.then(|| theme.background_color()),
             );
         }
     }

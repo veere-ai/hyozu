@@ -225,7 +225,7 @@ impl Mark {
                 .legend_label
                 .iter()
                 .map(|name| LegendEntry {
-                    name: name.clone(),
+                    name: rule.caption(name).into_owned(),
                     color: Some(rule.color.unwrap_or(crate::Color::CONTRAST)),
                     swatch: LegendSwatch::Line {
                         style: rule.style.clone(),

@@ -1,4 +1,6 @@
 //! Lift the built-in reading above host chrome while keeping guides on the plot.
+pub(super) mod card;
+
 use super::{Padding, Rectangle, Scene, Size, State, Tree, design, geometry, mouse, overlay, plot_area};
 
 #[derive(Debug, Clone, Copy)]

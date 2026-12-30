@@ -2113,3 +2113,35 @@ The rule continues to own its coordinate and style. Callers can update the text 
 ### Followups
 
 None.
+
+## D69 — Keep names and formatted values separate in chart readings
+
+**Date** 2026-12-30 · **Context** [Chart tooltip](../src/chart/tooltip/card.rs) · **Status** decided
+
+### Issue
+
+A shared hover needs comparable values and the same thresholds as the underlying plot. Names and number formats can both contain punctuation.
+
+### Investigation
+
+At `51a135f`, [the scene](../src/chart/scene.rs) combined names and values into strings. The renderer estimated width from byte counts. Labeled rules already had coordinates and a resolved stroke in the plot.
+
+### Options
+
+| | A — Inline text | **B — Measured rows** | C — Per-chart layouts |
+|---|---|---|---|
+| Alignment | Variable value starts | Common right edge | Depends on chart |
+| Narrow space | Truncates content | Wraps names, then stacks | Repeated fit logic |
+| Authoring | Existing templates | Existing templates and value formats | Separate controls |
+
+### Decision
+
+**Adopt B.** Keep custom templates intact. For default readings, carry the formatted value separately and append visible labeled references after the data rows.
+
+### Why
+
+The renderer can measure text in the chosen typeface and keep values together. Reference rows reuse the chart's axis, color and displayed amount without affecting hover targets or data bindings.
+
+### Followups
+
+None.

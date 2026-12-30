@@ -1,3 +1,5 @@
+mod reference;
+
 use crate::chart::guide::{self, Guide};
 use crate::chart::legend::{self, Legend};
 use crate::chart::plot_area::PlotArea;
@@ -222,10 +224,21 @@ where
         None
     }
 
-    /// Only a shared category has a heading. Point, strip and waterfall
+    fn axis_value(&self, horizontal: bool, mark: usize, value: f64) -> Option<String> {
+        let secondary = self.plot_area.axis_side.get(mark) == Some(&plot_area::AxisSide::Secondary);
+        let axis = match (horizontal, secondary) {
+            (false, false) => &self.left_axis,
+            (false, true) => &self.right_axis,
+            (true, false) => &self.bottom_axis,
+            (true, true) => &self.top_axis,
+        };
+        axis.as_ref()?.axis().labels.format.as_ref().map(|format| format(value))
+    }
+
+    /// A single category and a shared category use the same heading. Point, strip and waterfall
     /// tooltips carry their own context, as do explicit templates.
     pub(super) fn tooltip_labels(&self, tooltip: &crate::Tooltip, entries: &[hover::Row]) -> Option<hover::Labels> {
-        use plot_area::{AxisSide, Series};
+        use plot_area::Series;
         if !tooltip.format_is_default()
             || !entries.iter().all(|row| {
                 matches!(
@@ -244,37 +257,23 @@ where
             .as_ref()
             .and_then(|guide| guide.axis().labels.format.as_ref())
             .map(|format| format(x))
-            .or_else(|| self.category_name(x))
+            .or_else(|| Some(self.category_label(x)))
             .filter(|name| !name.trim().is_empty());
         let rows = entries
             .iter()
             .map(|row| {
                 let entry = &row.tooltip;
-                let secondary = self.plot_area.axis_side.get(entry.mark_index) == Some(&AxisSide::Secondary);
-                let value_axis = match (horizontal, secondary) {
-                    (false, false) => &self.left_axis,
-                    (false, true) => &self.right_axis,
-                    (true, false) => &self.bottom_axis,
-                    (true, true) => &self.top_axis,
-                };
                 let value = tooltip
                     .values
                     .as_ref()
                     .and_then(|format| format(entry))
-                    .or_else(|| {
-                        value_axis
-                            .as_ref()?
-                            .axis()
-                            .labels
-                            .format
-                            .as_ref()
-                            .map(|format| format(entry.y))
-                    })
+                    .or_else(|| self.axis_value(horizontal, entry.mark_index, entry.y))
                     .or_else(|| self.mark_value_format(entry.mark_index).map(|format| format(&entry.y)));
-                match (value, &entry.series_name) {
-                    (Some(value), Some(name)) => format!("{name}: {value}"),
-                    (Some(value), None) => value,
-                    (None, _) => row.format(tooltip),
+                hover::Label {
+                    name: entry.series_name.clone(),
+                    value: value.unwrap_or_else(|| crate::scale::default_f64_format(entry.y)),
+                    color: row.color,
+                    reference: false,
                 }
             })
             .collect();
