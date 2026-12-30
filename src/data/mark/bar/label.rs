@@ -204,6 +204,12 @@ impl Label {
 
     // === Property getters ===
 
+    /// Format a bar value exactly as it appears during label layout.
+    /// An empty string suppresses the label.
+    pub fn format_value(&self, value: f64) -> String {
+        (self.format)(value)
+    }
+
     /// Returns the label position.
     pub fn position(&self) -> Position {
         self.position

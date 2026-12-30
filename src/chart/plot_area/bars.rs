@@ -756,7 +756,7 @@ where
                         if !point.y.is_finite() {
                             return None;
                         }
-                        let text = (label_config.format)(point.y);
+                        let text = label_config.format_value(point.y);
                         if text.is_empty() {
                             return None;
                         }
@@ -907,7 +907,7 @@ where
                     continue;
                 }
 
-                let content = (label_config.format)(point.y);
+                let content = label_config.format_value(point.y);
                 if content.is_empty() {
                     continue;
                 }

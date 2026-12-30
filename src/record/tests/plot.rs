@@ -255,6 +255,8 @@ fn signed_columns_measure_formatted_values_and_keep_their_rows() {
     use crate::bar::label::Column;
 
     let values = Label::from(Column).with_format(|v| format!("{v:+.1} kg"));
+    let formatted = values.format_value(108.);
+    assert_eq!(formatted, "+108.0 kg");
     let first = crate::bar([-21., 108.]).with_labels(values.clone());
     let second = crate::bar([8., -7.]).with_labels(values);
     let data = crate::data(crate::bars([first, second]).horizontal())
@@ -265,7 +267,7 @@ fn signed_columns_measure_formatted_values_and_keep_their_rows() {
         let labels = view.data_label_bounds();
         assert!(!view.column_clipped());
         assert_eq!(labels.len(), 4);
-        assert!(runs(&view).iter().any(|run| run.text() == "+108.0 kg"));
+        assert!(runs(&view).iter().any(|run| run.text() == formatted));
         let plot = view.plot_bounds()[0];
         let right = labels[0].x + labels[0].width;
         assert!(right <= size.width);

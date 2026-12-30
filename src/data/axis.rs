@@ -728,6 +728,17 @@ impl Axis {
         self.kind == Kind::Categorical
     }
 
+    /// Fixed category captions with their optional second lines, in data order.
+    /// Generated numeric ticks do not appear here.
+    pub fn category_labels(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.labels
+            .values
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, text)| (text.as_str(), self.subtitles.get(index).and_then(Option::as_deref)))
+    }
+
     /// Returns whether labels are shown.
     pub fn shows_labels(&self) -> bool {
         self.show_labels
@@ -793,6 +804,7 @@ mod tests {
     fn label_angle_survives_later_label_merges() {
         let axis = Axis::new(Orientation::Bottom).label_angle(45.0).labels(["a", "b"]);
         assert_eq!(axis.labels.angle, Some(Angle::degrees(45.0)));
-        assert_eq!(axis.labels.values.as_ref().map(Vec::len), Some(2));
+        let axis = axis.label_subtitles([Some("first".to_owned())]);
+        assert!(axis.category_labels().eq([("a", Some("first")), ("b", None)]));
     }
 }
