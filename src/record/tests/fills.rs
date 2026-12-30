@@ -35,6 +35,12 @@ impl Design for Roles {
     fn axis_color(&self) -> Color {
         Theme::Light.axis_color()
     }
+    fn tick_label_color(&self) -> Color {
+        MARKS[3].into()
+    }
+    fn tick_label_text(&self) -> crate::text::Style {
+        crate::text::Style::new().size(18.).weight(core::font::Weight::Bold)
+    }
     fn grid_style(&self) -> crate::LineStyle {
         crate::LineStyle::Custom { segments: vec![3., 3.] }
     }
@@ -55,6 +61,42 @@ impl Design for Roles {
 fn draw(data: &crate::Data) -> Recording {
     let chart = crate::chart::<(), Theme, Recorder>(data).design(&Roles).boxed();
     Recording::new(chart, &Theme::Light, Size::new(480., 320.))
+}
+
+#[test]
+fn tick_label_defaults_leave_titles_subtitles_and_rules_alone() {
+    use crate::core::font::Weight;
+
+    let data = super::bars([3., 5., 2., 4.]).x_axis(|axis| {
+        axis.title("Month")
+            .show_line(true)
+            .show_ticks(true)
+            .label_subtitles([Some("Winter".into())])
+    });
+    let run = |image: &Recording, name: &str| {
+        let runs = super::runs(image);
+        let label = runs.iter().find(|entry| entry.text() == name).expect(name);
+        (label.size(), label.color())
+    };
+    let plain = super::record(&data);
+    let styled = draw(&data);
+    assert_eq!(run(&styled, "Jan"), (18., MARKS[3]));
+    assert_eq!(styled.category_axes()[0].primary().0, Weight::Bold);
+    assert_eq!(run(&styled, "Month"), run(&plain, "Month"));
+    assert_eq!(run(&styled, "Winter"), run(&plain, "Winter"));
+    assert!(marks(&styled)[0].1.height < marks(&plain)[0].1.height);
+    let rule = Roles
+        .axis_color()
+        .resolve(Roles.background_color(), Roles.text_pair(), &Roles.seed(), None);
+    assert!(stroke_bounds(&styled, rule).width > 100.);
+
+    let explicit = draw(&data.x_axis(|axis| {
+        axis.with_label_size(13.)
+            .with_label_weight(Weight::Normal)
+            .with_label_color(MARKS[2])
+    }));
+    assert_eq!(run(&explicit, "Jan"), (13., MARKS[2]));
+    assert_eq!(explicit.category_axes()[0].primary().0, Weight::Normal);
 }
 
 #[test]

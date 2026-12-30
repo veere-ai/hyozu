@@ -1400,30 +1400,38 @@ where
             return;
         }
 
+        let base = design.map(|d| d.axis_text()).unwrap_or_default();
+        let ticks = design.map(|d| d.tick_label_text()).unwrap_or_default();
+        let base_font = base.resolved_font(renderer.font());
+        let base_size = base.resolved_size(12.);
+        let labels = self.axis.labels.text.or(self.axis.text());
+        // An explicit size on the axis keeps the existing chrome-free offset
+        // as well as the glyph size when the design changes its tick labels.
+        let tick_size = if self.axis.text().size.is_some() {
+            base_size
+        } else {
+            ticks.resolved_size(base_size)
+        };
         let tick_length = 5.0;
         let has_chrome = self.axis.shows_ticks() || self.axis.shows_line();
         let tick_space = if self.axis.shows_ticks() { tick_length } else { 0.0 };
         let label_offset = if has_chrome {
             8.0
         } else {
-            let base = design.and_then(|d| d.axis_text().size).map(|p| p.0).unwrap_or(12.0);
-            let resolved = self.axis.labels.text.resolved_size(base);
-            resolved * 0.5
+            self.axis.labels.text.resolved_size(tick_size) * 0.5
         };
         state.tick_space = tick_space;
         state.label_offset = label_offset;
         let max_size = limits.bounds();
 
-        let base_font = design
-            .map(|d| d.axis_text().resolved_font(renderer.font()))
-            .unwrap_or_else(|| renderer.font());
-        let base_size = design.and_then(|d| d.axis_text().size).map(|p| p.0).unwrap_or(12.0);
-        let axis_text = self.axis.labels.text.or(self.axis.text());
-        let label_font = axis_text.resolved_font(base_font);
-        let label_size_px: crate::core::Pixels = axis_text.resolved_size(base_size).into();
-        state.label_font = label_font;
-        state.label_size = label_size_px;
-        state.measure_subtitles(self.axis, renderer.hint_factor());
+        state.label_font = labels.resolved_font(ticks.resolved_font(base_font));
+        state.label_size = labels.resolved_size(tick_size).into();
+        state.measure_subtitles(
+            self.axis,
+            renderer.hint_factor(),
+            labels.resolved_font(base_font),
+            labels.resolved_size(base_size),
+        );
 
         let measure = |state: &mut State<Renderer::Paragraph>| match self.axis.orientation() {
             Orientation::Left | Orientation::Right => self.layout_vertical(
@@ -1957,7 +1965,7 @@ where
         let label_color = self
             .axis
             .label_color()
-            .unwrap_or_else(|| design.axis_label_color())
+            .unwrap_or_else(|| design.tick_label_color())
             .resolve(background, text_pair, &seed, None);
 
         // Get bounds for coordinate mapping
@@ -2016,10 +2024,19 @@ where
             });
         }
 
-        let secondary = if state.subtitles.is_empty() || label_color.a == 0. {
+        let secondary = if state.subtitles.is_empty() {
             label_color
         } else {
-            super::labels::point_ink(label_color.scale_alpha(0.74), background, None, text_pair)
+            let ink = self
+                .axis
+                .label_color()
+                .unwrap_or_else(|| design.axis_label_color())
+                .resolve(background, text_pair, &seed, None);
+            if ink.a == 0. {
+                ink
+            } else {
+                super::labels::point_ink(ink.scale_alpha(0.74), background, None, text_pair)
+            }
         };
         if self.axis.has_labels() && label_color.a > 0. {
             let count = label_data.len().min(tree.children.len()).min(state.labels.len());

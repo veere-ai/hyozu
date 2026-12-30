@@ -10,15 +10,15 @@ use super::State;
 pub(super) const GAP: f32 = 2.0;
 
 impl<P: text::Paragraph> State<P> {
-    pub(super) fn measure_subtitles(&mut self, axis: &Axis, hint_factor: Option<f32>) {
+    pub(super) fn measure_subtitles(&mut self, axis: &Axis, hint_factor: Option<f32>, font: Font, size: f32) {
         if axis.subtitles.is_empty() || !axis.has_labels() || !(axis.is_categorical() || axis.labels.values.is_some()) {
             self.subtitles.clear();
             return;
         }
-        let size = Pixels((self.label_size.0 * 0.85).max(11.).min(self.label_size.0));
+        let size = Pixels((size * 0.85).max(11.).min(size));
         let font = Font {
             weight: font::Weight::Normal,
-            ..self.label_font
+            ..font
         };
         self.subtitles.resize_with(self.label_info.len(), || None);
         for ((position, primary), slot) in self.label_info.iter().zip(&mut self.subtitles) {

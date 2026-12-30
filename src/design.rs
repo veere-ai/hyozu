@@ -72,9 +72,14 @@ pub trait Design {
     /// Returns the color for axis lines and ticks.
     fn axis_color(&self) -> Color;
 
-    /// Returns the default text color for axis tick labels.
+    /// Default ink for axis titles, tick labels and category subtitles.
     fn axis_label_color(&self) -> Color {
         self.text_color()
+    }
+
+    /// Ink for primary tick labels alone. An explicit axis color for labels wins.
+    fn tick_label_color(&self) -> Color {
+        self.axis_label_color()
     }
 
     /// Stroke for strip-plot summary ticks. The caption keeps the text color.
@@ -175,6 +180,12 @@ pub trait Design {
     /// Defaults to `font()` at `font_size()`.
     fn axis_text(&self) -> crate::text::Style {
         crate::text::Style::new().font(self.font()).size(self.font_size())
+    }
+
+    /// Typography for primary tick labels alone. Unset properties inherit
+    /// the axis style, and explicit settings on each axis take precedence.
+    fn tick_label_text(&self) -> crate::text::Style {
+        self.axis_text()
     }
 
     /// Default text style for the legend.
@@ -291,6 +302,10 @@ impl<T: Design> Design for &T {
         (*self).axis_label_color()
     }
 
+    fn tick_label_color(&self) -> Color {
+        (*self).tick_label_color()
+    }
+
     fn summary_color(&self) -> Color {
         (*self).summary_color()
     }
@@ -333,6 +348,10 @@ impl<T: Design> Design for &T {
 
     fn axis_text(&self) -> crate::text::Style {
         (*self).axis_text()
+    }
+
+    fn tick_label_text(&self) -> crate::text::Style {
+        (*self).tick_label_text()
     }
 
     fn legend_text(&self) -> crate::text::Style {

@@ -2177,3 +2177,35 @@ The same marker definition follows its plot across appearances and in the legend
 ### Followups
 
 None.
+
+## D71 — Let designs style primary tick labels independently
+
+**Date** 2026-12-30 · **Context** [Axis guides](../src/chart/guide.rs) · **Status** decided
+
+### Issue
+
+Authors wanting the same tick labels on several plots had to edit individual axes. Changing the shared axis style affected titles and category subtitles too.
+
+### Investigation
+
+At `2d51eb8`, [guide layout](../src/chart/guide.rs#L1417) and [title layout](../src/chart/guide.rs#L1484) both used `axis_text`. [Secondary lines](../src/chart/guide/subtitle.rs#L18) used the resolved tick font and size. Lines, ticks and summaries already had distinct ink paths.
+
+### Options
+
+| | A — Change shared axis defaults | **B — Add tick label defaults** |
+|---|---|---|
+| Scope | Also changes titles and subtitles | Only the primary tick labels |
+| Cost | Existing hooks | Two default methods on Design |
+| Existing plots | Must restore unrelated styles | Inherit their current readings |
+
+### Decision
+
+**Adopt B.** Resolve tick label text and color from the design during guide layout and drawing. Explicit axis choices retain precedence. Category subtitles use their existing axis style.
+
+### Why
+
+The chart measures the actual tick labels before allocating space. Authors can change typography once without changing the axis rules or other text.
+
+### Followups
+
+None.
