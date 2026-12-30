@@ -86,6 +86,47 @@ fn line_extrema_keep_their_outlines_inside_the_clip() {
 }
 
 #[test]
+fn uncaptained_rules_clear_only_the_selected_line_rings_without_labels() {
+    use crate::line::marker;
+
+    let ring = Marker::new()
+        .size(8.)
+        .color(Color::TRANSPARENT)
+        .stroke(MARKS[0])
+        .stroke_width(4.)
+        .show(marker::Show::MinOnly);
+    let draw = |marker| {
+        let line = crate::line([10., 0., 0., 10.]).markers(marker);
+        let floor = crate::rule(0.).width(2.).color(MARKS[1]);
+        let vertical = crate::rule(1.).vertical().width(2.).color(MARKS[2]);
+        let data = crate::data(vec![line.into(), floor.into(), vertical.into()])
+            .y_axis_bounds(-10., 10.)
+            .animate(false);
+        record(&data)
+    };
+    let recording = draw(ring.clone());
+    assert!(recording.data_label_bounds().is_empty());
+    let center = reference(&recording, MARKS[0]).0.bounds().center();
+    for color in [MARKS[1], MARKS[2]] {
+        let segments = reference(&recording, color).0.segments();
+        let [
+            Segment::Move(_),
+            Segment::Line(left),
+            Segment::Move(right),
+            Segment::Line(_),
+        ] = segments
+        else {
+            panic!("expected one gap over the first minimum: {segments:?}");
+        };
+        for end in [left, right] {
+            assert!((end.distance(center) - 7.).abs() < 0.01, "{end:?} around {center:?}");
+        }
+    }
+    let hidden = draw(ring.stroke(Color::TRANSPARENT));
+    assert_eq!(reference(&hidden, MARKS[1]).0.segments().len(), 2);
+}
+
+#[test]
 fn ticks_meet_their_spines_with_inset_marker_centers() {
     let dots = crate::xy([(0., 0.), (9., 9.)]).markers(Marker::new().size(12.));
     let data = crate::data(dots.clone())
@@ -384,8 +425,9 @@ fn endpoint(recording: &Recording, color: Color, value: &str) -> Rectangle {
 
 #[test]
 fn the_reference_stays_out_of_the_last_value_at_the_inventory_floor() {
+    let air = labelled(AIR, MARKS[0]).with_name("Air offer");
     let data = crate::Data::from(vec![
-        labelled(AIR, MARKS[0]).with_name("Air offer").into(),
+        air.clone().into(),
         labelled(COMBINED, MARKS[2]).with_name("Combined (no air)").into(),
         crate::line(NO_BACKLOG).width(1.5).with_name("No backlog").into(),
         crate::line(LATE)
@@ -402,7 +444,16 @@ fn the_reference_stays_out_of_the_last_value_at_the_inventory_floor() {
     ])
     .animate(false)
     .legend(crate::legend::Config::below());
+    let mut without_dot = data.clone();
+    without_dot.primary.marks[0] = air.markers(None).into();
     for size in SIZES {
+        let plain = record_at(&without_dot, size);
+        let floor = stroke_bounds(&plain, MARKS[3]);
+        let line = stroke_bounds(&plain, MARKS[0]);
+        assert!(
+            (floor.x - line.x).abs() < 0.01 && (floor.width - line.width).abs() < 0.01,
+            "without a marker the rule spans the data at {size:?}: {floor:?} vs {line:?}"
+        );
         let recording = record_at(&data, size);
         let air = endpoint(&recording, MARKS[0], "2,580");
         let combined = endpoint(&recording, MARKS[2], "-12,730");
@@ -414,9 +465,15 @@ fn the_reference_stays_out_of_the_last_value_at_the_inventory_floor() {
             air.y < floor.y && floor.y < air.y + air.height,
             "the endpoint is near the floor"
         );
+        // The automatic endpoint dot adds a 1 px outer halo and a 1 px gap.
+        let (_, dot) = marks(&recording)
+            .into_iter()
+            .find(|(ink, _)| *ink == MARKS[0])
+            .expect("air marker");
+        assert!((floor.x - line.x).abs() < 0.01);
         assert!(
-            (floor.x - line.x).abs() < 0.01 && (floor.width - line.width).abs() < 0.01,
-            "the rule spans the data, clear of the endpoint inset at {size:?}: {floor:?} vs {line:?}"
+            (floor.x + floor.width - (dot.x - 2.)).abs() < 0.01,
+            "{floor:?} vs {dot:?}"
         );
         assert!(
             caption.glyphs().iter().all(|glyph| glyph.origin().x < air.x),

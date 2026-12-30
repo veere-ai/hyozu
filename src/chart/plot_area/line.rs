@@ -22,6 +22,12 @@ const HALO_WIDTH: f32 = 2.;
 const DOT_RADIUS: f32 = (marker::DEFAULT_SIZE + HALO_WIDTH) / 2.;
 const OUTER_RADIUS: f32 = DOT_RADIUS + HALO_WIDTH / 2.;
 
+pub(super) struct Footprint {
+    pub center: Point,
+    pub radius: f32,
+    pub shape: marker::Shape,
+}
+
 /// State for a Line - stores positioned line points and label info
 pub struct State<P>
 where
@@ -379,6 +385,45 @@ where
         ]
         .into_iter()
         .filter_map(|(style, indices)| Some((style.as_ref()?, indices)))
+    }
+
+    /// After placement, a label marker may replace a regular marker or
+    /// disappear with its label. Use the same final indices as the painter.
+    pub(super) fn footprints<'s>(
+        &'s self,
+        state: &'s State<Renderer::Paragraph>,
+    ) -> impl Iterator<Item = Footprint> + 's {
+        let visible = |ink| !matches!(ink, crate::Color::Fixed(c) if c.a <= 0.);
+        let explicit = self.marker_sets(state).flat_map(move |(marker, indices)| {
+            let stroke = marker.stroke.is_some_and(visible) && marker.stroke_width > 0.;
+            let fill = (marker.shape != marker::Shape::X || marker.stroke.is_none())
+                && marker.color.or(self.data.color).is_none_or(visible);
+            let radius = if stroke || marker.stroke.is_none() {
+                marker_radius(marker)
+            } else {
+                marker.size / 2.
+            };
+            let selected = if marker.size > 0. && (stroke || fill) {
+                indices
+            } else {
+                &[]
+            };
+            selected.iter().map(move |&i| Footprint {
+                center: state.pixel_points[i],
+                radius,
+                shape: marker.shape,
+            })
+        });
+        let dots = if self.data.label_marker.is_none() {
+            &state.label_markers[..]
+        } else {
+            &[]
+        };
+        explicit.chain(dots.iter().map(|&i| Footprint {
+            center: state.pixel_points[i],
+            radius: OUTER_RADIUS,
+            shape: marker::Shape::Circle,
+        }))
     }
 
     pub(super) fn min_insets(

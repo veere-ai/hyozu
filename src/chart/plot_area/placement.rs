@@ -60,6 +60,9 @@ where
                 _ => false,
             });
         if !needs_labels {
+            if rules && curves {
+                self.interrupt_rules(tree, hidden, &[]);
+            }
             return;
         }
 
@@ -197,10 +200,22 @@ where
             }
         }
         if let Some(labels) = field.labels {
-            for (series, child) in self.series.iter().zip(&mut tree.children) {
-                if let Series::Rule(rule) = series {
-                    rule.interrupt(child.state.downcast_mut(), &labels);
-                }
+            self.interrupt_rules(tree, hidden, &labels);
+        }
+    }
+
+    fn interrupt_rules(&self, tree: &mut Tree, hidden: &HashSet<String>, labels: &[Rectangle]) {
+        let mut markers = Vec::new();
+        for (series, child) in self.series.iter().zip(&tree.children) {
+            if let Series::Line(line) = series
+                && !line.data.name().is_some_and(|name| hidden.contains(name))
+            {
+                markers.extend(line.footprints(child.state.downcast_ref()));
+            }
+        }
+        for (series, child) in self.series.iter().zip(&mut tree.children) {
+            if let Series::Rule(rule) = series {
+                rule.interrupt(child.state.downcast_mut(), labels, &markers);
             }
         }
     }

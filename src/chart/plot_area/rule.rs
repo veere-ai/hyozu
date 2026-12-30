@@ -19,7 +19,7 @@ where
     pub position: f32,
     /// Endpoints on the data rectangle. Empty outside the visible domain.
     pub segment: Option<(Point, Point)>,
-    /// The stroke leaves the original surface intact under value labels.
+    /// The stroke leaves the original surface intact under labels and markers.
     strokes: Vec<Path>,
     backed: bool,
     /// Final caption rectangle in the same coordinates as the stroke.
@@ -192,8 +192,13 @@ where
         }
     }
 
-    /// Keep the rule at its true coordinate even where text crosses it.
-    pub(super) fn interrupt(&self, state: &mut State<Renderer::Paragraph>, labels: &[Rectangle]) {
+    /// Keep the rule at its true coordinate even where text or a point crosses it.
+    pub(super) fn interrupt(
+        &self,
+        state: &mut State<Renderer::Paragraph>,
+        labels: &[Rectangle],
+        markers: &[line::Footprint],
+    ) {
         let Some((from, to)) = state.segment else {
             return;
         };
@@ -205,6 +210,11 @@ where
         let mut gaps: Vec<_> = labels
             .iter()
             .filter_map(|rect| segment(orientation, state.position, rect.expand(self.data.width / 2. + 1.)))
+            .chain(
+                markers
+                    .iter()
+                    .filter_map(|marker| marker_gap(orientation, state.position, self.data.width, marker)),
+            )
             .filter(|&(start, end)| along(start) < along(to) && along(end) > along(from))
             .collect();
         if gaps.is_empty() {
@@ -300,6 +310,40 @@ where
     }
 }
 
+fn marker_gap(
+    orientation: RuleOrientation,
+    position: f32,
+    width: f32,
+    marker: &line::Footprint,
+) -> Option<(Point, Point)> {
+    let center = marker.center;
+    let offset = match orientation {
+        RuleOrientation::Horizontal => center.y,
+        RuleOrientation::Vertical => center.x,
+    };
+    // Intersect the near edge of the stroke with the ring. A bounding
+    // square would erase too much of a rule passing near a circle's edge.
+    let distance = ((position - offset).abs() - width / 2.).max(0.);
+    if distance >= marker.radius || !marker.radius.is_finite() || !center.x.is_finite() || !center.y.is_finite() {
+        return None;
+    }
+    let half = if marker.shape == crate::line::marker::Shape::Circle {
+        (marker.radius.powi(2) - distance.powi(2)).sqrt()
+    } else {
+        marker.radius
+    } + 1.;
+    Some(match orientation {
+        RuleOrientation::Horizontal => (
+            Point::new(center.x - half, position),
+            Point::new(center.x + half, position),
+        ),
+        RuleOrientation::Vertical => (
+            Point::new(position, center.y - half),
+            Point::new(position, center.y + half),
+        ),
+    })
+}
+
 fn segment(orientation: RuleOrientation, position: f32, rect: Rectangle) -> Option<(Point, Point)> {
     let right = rect.x + rect.width;
     let bottom = rect.y + rect.height;
@@ -382,6 +426,23 @@ fn caption(field: &Field, orientation: RuleOrientation, position: f32, width: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_only_clears_the_chord_it_crosses() {
+        let ring = line::Footprint {
+            center: Point::new(20., 30.),
+            radius: 5.,
+            shape: crate::line::marker::Shape::Circle,
+        };
+        // The near edge of a 2 px stroke is 4 px off center. A 3 px
+        // half-chord needs only 4 px of clearance including the 1 px gap.
+        assert_eq!(
+            marker_gap(RuleOrientation::Horizontal, 35., 2., &ring),
+            Some((Point::new(16., 35.), Point::new(24., 35.)))
+        );
+        assert_eq!(marker_gap(RuleOrientation::Horizontal, 36., 2., &ring), None);
+        assert_eq!(marker_gap(RuleOrientation::Vertical, 13.75, 2., &ring), None);
+    }
 
     #[test]
     fn close_parallel_rules_leave_the_caption_clear_of_both_strokes() {
