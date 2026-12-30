@@ -32,6 +32,10 @@ pub enum Show {
     LastOnly,
     /// Show labels on both first and last points
     FirstAndLast,
+    /// Label the first finite point with the lowest Y value.
+    MinOnly,
+    /// Label the first finite point with the highest Y value.
+    MaxOnly,
     /// Show labels on first occurrence of min and max Y values
     MinMaxFirst,
     /// Show labels on all occurrences of min and max Y values

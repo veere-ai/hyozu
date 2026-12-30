@@ -140,6 +140,19 @@ fn strip_circles_use_a_two_pixel_surface_outline() {
 }
 
 #[test]
+fn a_single_extreme_gets_one_label_and_one_anchor() {
+    for (show, expected) in [(Show::MinOnly, "-4 units"), (Show::MaxOnly, "7 units")] {
+        let line = crate::line([1., -4., 7., -4., 7.])
+            .color(MARKS[0])
+            .data_labels((Position::Auto + show).format(|y| format!("{y} units")));
+        let drawn = record(&crate::data(line).animate(false));
+        label(&drawn, expected, |_| true);
+        assert_eq!(drawn.data_label_bounds().len(), 1);
+        assert_eq!(marks(&drawn).len(), 1);
+    }
+}
+
+#[test]
 fn line_markers_follow_visible_labels_unless_overridden() {
     use crate::line::marker::{self, Shape};
 

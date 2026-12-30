@@ -2272,3 +2272,34 @@ The guide already locates the outer ticks after reversal. Its measured widths in
 ### Followups
 
 None.
+
+## D74 — Select a single low or high for labels and markers
+
+**Date** 2026-12-30 · **Context** [Point selection](../src/chart/plot_area/line.rs#L1112) · **Status** decided
+
+### Issue
+
+Highlighting a series low also labeled the peak, even when an unrelated annotation already occupied that space. Picking a fixed week or value breaks as soon as the low moves.
+
+### Investigation
+
+At `0c77dc2`, [selected](../src/chart/plot_area/line.rs#L1112) tracked both source indices for `MinMaxFirst`. Markers already used the same selection through [marker_selection](../src/chart/plot_area/line.rs#L971).
+
+### Options
+
+| | A — Filter in the caller | **B — Select one existing index** |
+|---|---|---|
+| Data changes | Recompute extrema and ties in every caller | Use the existing scan |
+| Marker alignment | Requires separate coordination | Labels and markers share the selection |
+
+### Decision
+
+**Adopt B.** `MinOnly` and `MaxOnly` select the first occurrence of the requested extreme in source order among points with finite coordinates.
+
+### Why
+
+This preserves the tie rule of `MinMaxFirst` and follows the data across gaps, axis reversals and changes in sign. Existing defaults stay intact.
+
+### Followups
+
+None.
