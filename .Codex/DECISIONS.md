@@ -2081,3 +2081,35 @@ The anchor moves with the rendered datum while the edge stays fixed. Missing and
 ### Followups
 
 None.
+
+## D68 — Let a reference line explain itself in the legend
+
+**Date** 2026-12-29 · **Context** [Rule](../src/data/mark/rule.rs) · **Status** decided
+
+### Issue
+
+Putting a threshold caption inside a dense plot can compete with data labels. A separate series to represent that threshold would introduce another data binding and another toggle.
+
+### Investigation
+
+At `0502d86`, [rule marks](../src/data/mark.rs#L225) have no legend entry. [Display-only keys](../src/chart/scene.rs#L52) can already explain marks without palette slots or interactive hit targets.
+
+### Options
+
+| | **A — A legend label on the rule** | B — Synthetic series | C — Inline only |
+|---|---|---|---|
+| Stroke | Inherit color and dash | Duplicate style | Existing stroke |
+| Interaction | Display only | Additional toggle | No key |
+| Space | Existing legend flow | Existing legend flow | Plot area |
+
+### Decision
+
+**Adopt A.** Keep inline labels independent and opt into a legend key with the formatted text.
+
+### Why
+
+The rule continues to own its coordinate and style. Callers can update the text when the bound value changes. Other series keep their palette positions and interaction targets.
+
+### Followups
+
+None.

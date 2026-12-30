@@ -22,6 +22,7 @@ pub struct Rule {
     pub(crate) width: f32,
     pub(crate) style: LineStyle,
     pub(crate) label: Option<String>,
+    pub(crate) legend_label: Option<String>,
 }
 
 /// Creates a horizontal rule at the given Y value.
@@ -41,6 +42,7 @@ pub fn rule(value: impl Into<f64>) -> Rule {
         width: 1.5,
         style: LineStyle::Solid,
         label: None,
+        legend_label: None,
     }
 }
 
@@ -78,6 +80,14 @@ impl Rule {
     /// Sets a text label for this rule.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Include the rule in the chart legend with its own color and dash.
+    /// Independent of the inline [label](Self::label). A blank name removes the key.
+    pub fn legend_label(mut self, label: impl Into<String>) -> Self {
+        let label = label.into();
+        self.legend_label = (!label.trim().is_empty()).then_some(label);
         self
     }
 

@@ -81,7 +81,7 @@ pub(super) fn legend_entries_for(data: &crate::Data) -> Entries {
             }
         } else {
             for (index, entry) in mark.legend_entries().into_iter().enumerate() {
-                push(Some(index), entry);
+                push((!matches!(mark, Mark::Rule(_))).then_some(index), entry);
             }
         }
         offset += palette::color_slots(mark);
@@ -1617,6 +1617,30 @@ mod tests {
             .state
             .downcast_ref::<super::legend::State<<() as text::Renderer>::Paragraph>>();
         assert!(matches!(state.entry_rects.as_slice(), [None, None, Some(_)]));
+    }
+
+    #[test]
+    fn rule_legend_shares_the_stroke_without_claiming_a_series() {
+        use crate::mark::LegendSwatch;
+
+        let target = crate::rule(5.)
+            .legend_label("Target 5")
+            .color(crate::Color::Secondary)
+            .style(crate::LineStyle::Dashed);
+        let data = crate::data(vec![
+            crate::line([4., 6.]).with_name("Current").into(),
+            crate::rule(7.).label("Inline").into(),
+            target.into(),
+            crate::line([3., 4.]).with_name("Previous").into(),
+        ]);
+        let keys = super::legend_entries_for(&data);
+        assert_eq!(keys.slots, [Some(0), None, Some(1)]);
+        assert_eq!(keys.entries[1].name, "Target 5");
+        assert_eq!(keys.entries[1].color, Some(crate::Color::Secondary));
+        assert!(matches!(keys.entries[1].swatch, LegendSwatch::Line {
+            style: crate::LineStyle::Dashed,
+            marker: None,
+        }));
     }
 
     #[test]

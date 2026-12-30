@@ -221,12 +221,20 @@ impl Mark {
                     value: None,
                 })
                 .collect(),
-            // Rule, Band, Tick, Gauge, Heatmap, Choropleth, Text and
-            // Annotation don't contribute to legend. Text and Annotation
-            // are layers composed atop another mark; they don't claim their
-            // own legend entry.
-            Mark::Rule(_)
-            | Mark::Annotation(_)
+            Mark::Rule(rule) => rule
+                .legend_label
+                .iter()
+                .map(|name| LegendEntry {
+                    name: name.clone(),
+                    color: Some(rule.color.unwrap_or(crate::Color::CONTRAST)),
+                    swatch: LegendSwatch::Line {
+                        style: rule.style.clone(),
+                        marker: None,
+                    },
+                    value: None,
+                })
+                .collect(),
+            Mark::Annotation(_)
             | Mark::Band(_)
             | Mark::Tick(_)
             | Mark::Gauge(_)
