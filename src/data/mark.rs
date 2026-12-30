@@ -131,18 +131,7 @@ impl Mark {
                     })
                 })
                 .collect(),
-            Mark::Bars(bars) => bars
-                .series
-                .iter()
-                .filter_map(|s| {
-                    s.name.as_ref().map(|name| LegendEntry {
-                        name: name.clone(),
-                        color: s.color,
-                        swatch: LegendSwatch::fill(s.pattern.as_ref()),
-                        value: None,
-                    })
-                })
-                .collect(),
+            Mark::Bars(bars) => bars.legend_items().map(|(_, entry)| entry).collect(),
             Mark::Line(line) => line
                 .name
                 .as_ref()

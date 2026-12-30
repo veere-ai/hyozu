@@ -95,6 +95,8 @@ where
     /// cannot distinguish a bar from a pie slice or a map marker.
     pub(super) role_colors: Vec<bool>,
     pub(super) bars: Vec<Option<Direction>>,
+    /// Source series palette slots. Display-only color keys have no slot.
+    pub(super) slots: Vec<Option<usize>>,
     anchor: Anchor,
     orientation: Orientation,
     text: crate::text::Style,
@@ -137,6 +139,7 @@ where
             entries,
             role_colors: Vec::new(),
             bars: Vec::new(),
+            slots: Vec::new(),
             anchor,
             orientation,
             text,
@@ -146,6 +149,10 @@ where
             entry_value_format,
             _marker: std::marker::PhantomData,
         }
+    }
+
+    fn slot(&self, index: usize) -> Option<usize> {
+        self.slots.get(index).copied().unwrap_or(Some(index))
     }
 
     fn key_width(&self, index: usize, font_size: f32) -> f32 {
@@ -438,6 +445,9 @@ where
                 0.0
             };
             for &(entry_idx, x_offset) in row {
+                if self.slot(entry_idx).is_none() {
+                    continue;
+                }
                 let sw = self.key_width(entry_idx, font_size);
                 let width = if table_mode {
                     sw + SWATCH_TEXT_GAP + name_col + COLUMN_GAP + value_col
@@ -538,7 +548,8 @@ where
                 let entry = &self.entries[entry_idx];
                 let x = row_start_x + x_offset;
 
-                let is_hidden = hidden_series.contains(&entry.name);
+                let slot = self.slot(entry_idx);
+                let is_hidden = slot.is_some() && hidden_series.contains(&entry.name);
                 let dim = |c: crate::core::Color| {
                     if is_hidden {
                         crate::core::Color { a: c.a * 0.35, ..c }
@@ -556,7 +567,9 @@ where
                     };
                     entry_color.resolve(background, text_pair, colors, None)
                 } else {
-                    palette.get(entry_idx).resolve(background, text_pair, &seed, None)
+                    palette
+                        .get(slot.unwrap_or(entry_idx))
+                        .resolve(background, text_pair, &seed, None)
                 };
                 let swatch_color = dim(raw_swatch);
 

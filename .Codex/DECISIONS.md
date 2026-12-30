@@ -2018,3 +2018,35 @@ Labels and explicit marker outlines use the same selection. Area labels use orig
 ### Followups
 
 None.
+
+## D66 — Explain several fills on one bar series
+
+**Date** 2026-12-29 · **Context** [Bar series](../src/data/mark/bar/series.rs) · **Status** decided
+
+### Issue
+
+One series can have several meaningful colors. Its name identifies the measure but cannot explain both gains and declines.
+
+### Investigation
+
+At 9933694, [bar entries](../src/data/mark.rs) map one name to one swatch. The [legend](../src/chart/legend.rs) uses the entry position to find an automatic color and the entry name to toggle a series. Adding extra names alone would shift other colors and create false toggles.
+
+### Options
+
+| | **A — Named fill keys on a series** | B — One series per color | C — Separate static key |
+|---|---|---|---|
+| Data | Original values and series | Repartition points and interactions | Original values |
+| Rendering | Share placement, palette and hatch | Changes bar layout | Duplicate styling and layout |
+| Interaction | Only real series toggle | Toggles individual subsets | Requires separate wiring |
+
+### Decision
+
+**Adopt A.** Accept ordered names and resolved colors. The keys explain a series without changing its identity. Keep palette slots and hit targets tied to real series.
+
+### Why
+
+The same key works inside and outside the plot. Its labels remain available when a filter removes every mark of one color.
+
+### Followups
+
+None.

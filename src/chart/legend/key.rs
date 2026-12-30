@@ -120,6 +120,7 @@ impl Data {
             entries,
             role_colors,
             bars,
+            slots: indices,
             ..
         } = scene::legend_entries_for(self);
         if entries.is_empty()
@@ -143,7 +144,7 @@ impl Data {
             let colors = if role_colors[index] { &roles } else { &seed };
             let color = entry
                 .color
-                .unwrap_or_else(|| palette.get(index))
+                .unwrap_or_else(|| palette.get(indices[index].unwrap_or(index)))
                 .resolve(background, text, colors, None);
             let sample = match entry.swatch {
                 LegendSwatch::Square => Sample::Square(color),

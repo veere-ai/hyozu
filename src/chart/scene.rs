@@ -46,13 +46,16 @@ pub(super) struct Entries {
     formats: Vec<Option<crate::scale::Format<f64>>>,
     pub role_colors: Vec<bool>,
     pub bars: Vec<Option<Direction>>,
+    pub slots: Vec<Option<usize>>,
 }
 
 pub(super) fn legend_entries_for(data: &crate::Data) -> Entries {
     let mut result = Entries::default();
+    let mut offset = 0;
     for mark in data.primary.marks().iter().chain(data.secondary.marks()) {
         let mark_format = mark_value_format(mark).or_else(|| data.value_scale().format.clone());
-        for entry in mark.legend_entries() {
+        let mut push = |slot: Option<usize>, entry: crate::data::mark::LegendEntry| {
+            result.slots.push(slot.map(|index| offset + index));
             result.bars.push(match mark {
                 Mark::Bars(bars) => Some(bars.direction()),
                 _ => None,
@@ -71,7 +74,17 @@ pub(super) fn legend_entries_for(data: &crate::Data) -> Entries {
             );
             result.entries.push(entry);
             result.formats.push(mark_format.clone());
+        };
+        if let Mark::Bars(bars) = mark {
+            for (slot, entry) in bars.legend_items() {
+                push(slot, entry);
+            }
+        } else {
+            for (index, entry) in mark.legend_entries().into_iter().enumerate() {
+                push(Some(index), entry);
+            }
         }
+        offset += palette::color_slots(mark);
     }
     result
 }
@@ -407,6 +420,7 @@ where
                 formats,
                 role_colors,
                 bars,
+                slots,
             } = legend_entries_for(data);
             if entries.is_empty() {
                 return None;
@@ -423,6 +437,7 @@ where
             );
             legend.role_colors = role_colors;
             legend.bars = bars;
+            legend.slots = slots;
             Some(legend)
         });
         let legend_edge = match data.legend.as_ref() {
@@ -1580,6 +1595,30 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bar_color_keys_leave_other_legend_entries_interactive_and_on_palette() {
+        use crate::core::{Size, layout, text};
+        let bars = crate::bars([
+            crate::bar([4., -2.]).legend_keys([("Up", crate::Color::Success), ("Down", crate::Color::Danger)]),
+            crate::bar([1., 2.]).with_name("Prior"),
+        ]);
+        let data = crate::data(bars).legend(crate::legend::Config::above().interactive(true));
+        let mut scene = super::Scene::<(), ()>::new(&data);
+        let mut tree = scene.state();
+        scene.layout(
+            &mut tree,
+            &(),
+            &layout::Limits::new(Size::ZERO, Size::new(460., 300.)),
+            None,
+            &Default::default(),
+        );
+        assert_eq!(scene.legend().unwrap().slots, [None, None, Some(1)]);
+        let state = tree.children[1]
+            .state
+            .downcast_ref::<super::legend::State<<() as text::Renderer>::Paragraph>>();
+        assert!(matches!(state.entry_rects.as_slice(), [None, None, Some(_)]));
+    }
+
     #[test]
     fn legend_entries_include_secondary_marks() {
         let bars = crate::bars([

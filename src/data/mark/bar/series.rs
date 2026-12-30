@@ -25,6 +25,8 @@ pub struct Series {
     pub(crate) label: Option<Label>,
     /// Optional name for this series (used in legends).
     pub(crate) name: Option<String>,
+    /// Explicit display keys for the fills encoded within this series.
+    pub(crate) keys: Vec<(String, Color)>,
     /// Hatched fill in place of the solid series color.
     pub(crate) pattern: Option<crate::pattern::Pattern>,
 }
@@ -40,6 +42,7 @@ impl Series {
             point_labels: Vec::new(),
             label: Some(Label::default()),
             name: None,
+            keys: Vec::new(),
             pattern: None,
         }
     }
@@ -151,6 +154,15 @@ impl Series {
     /// Sets the name for this series (used in legends).
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    /// Explain a per-bar color encoding with named swatches, in display order.
+    /// The keys replace the ordinary legend entry without changing the series
+    /// name, data, or fills. They are passive even in an interactive legend.
+    /// An empty list restores the ordinary series entry.
+    pub fn legend_keys(mut self, keys: impl IntoIterator<Item = (impl Into<String>, Color)>) -> Self {
+        self.keys = keys.into_iter().map(|(name, color)| (name.into(), color)).collect();
         self
     }
 

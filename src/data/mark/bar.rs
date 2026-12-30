@@ -1,3 +1,4 @@
+use super::{LegendEntry, LegendSwatch};
 use crate::data::axis::{self, Axis, Kind, Orientation, Placement};
 use crate::data::{Datum, IntoDatums};
 use std::collections::HashMap;
@@ -234,6 +235,30 @@ impl IntoBars for Vec<Series> {
 }
 
 impl Bars {
+    /// Per-color keys describe the encoding, so they have no series toggle
+    /// or palette slot of their own. Keep a single series in the plot.
+    pub(crate) fn legend_items(&self) -> impl Iterator<Item = (Option<usize>, LegendEntry)> {
+        self.series.iter().enumerate().flat_map(|(index, series)| {
+            let entry = move |name: &str, color| LegendEntry {
+                name: name.to_owned(),
+                color,
+                swatch: LegendSwatch::fill(series.pattern.as_ref()),
+                value: None,
+            };
+            let ordinary = series
+                .name
+                .as_ref()
+                .filter(|_| series.keys.is_empty())
+                .map(|name| (Some(index), entry(name, series.color)));
+            ordinary.into_iter().chain(
+                series
+                    .keys
+                    .iter()
+                    .map(move |(name, color)| (None, entry(name, Some(*color)))),
+            )
+        })
+    }
+
     /// Create a Bars from a vector of series (used by the macro).
     #[doc(hidden)]
     pub fn from_series(series: Vec<Series>) -> Self {

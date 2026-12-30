@@ -646,6 +646,33 @@ fn xy_legend_distinguishes_filled_and_hollow_points_of_one_color() {
 }
 
 #[test]
+fn bar_legend_keys_explain_point_colors_without_splitting_the_series() {
+    let mut series = crate::bar([4., -2.])
+        .with_name("Variance")
+        .legend_keys([("Gain", MARKS[1].into()), ("Decline", MARKS[0].into())]);
+    series.set_point_color(0, MARKS[1]);
+    series.set_point_color(1, MARKS[0]);
+    let data = |series| crate::data(crate::bars([series])).legend(crate::legend::Config::above());
+    let source = data(series.clone());
+    let plot = record(&source);
+    assert_eq!(plot.plot_hits().len(), 2);
+    assert!(plot.plot_hits().iter().all(|hit| hit.series() == 0));
+    assert_eq!(series.name(), Some("Variance"));
+    let panel = |data: &crate::Data| {
+        let key = crate::chart::<(), Theme, Recorder>(data).legend_only();
+        Recording::new(key.boxed(), &Theme::Light, Size::new(260., 36.))
+    };
+    let key = panel(&source);
+    assert_eq!(runs(&key).iter().map(|r| r.text()).collect::<Vec<_>>(), [
+        "Gain", "Decline"
+    ]);
+    assert!(plate(&key, MARKS[1]).x < plate(&key, MARKS[0]).x);
+    let restored = data(series.legend_keys(std::iter::empty::<(&str, crate::Color)>()));
+    assert_ne!(source.legend_key(&Theme::Light), restored.legend_key(&Theme::Light));
+    assert_eq!(runs(&panel(&restored))[0].text(), "Variance");
+}
+
+#[test]
 fn shared_legend_reuses_the_native_swatch_and_leaves_local_settings_intact() {
     let trace = crate::line([1., 2., 1.]).with_name("North").color(MARKS[0]);
     let data = |line| crate::data(line).legend(crate::legend::Config::below());
