@@ -411,7 +411,11 @@ where
             let num_rows = state.rows.len().max(1);
             let total_height = num_rows as f32 * row_height;
 
-            (Size::new(available_width, total_height), available_width)
+            // A detached key can share a row with a title. Shrink to the
+            // widest measured row when the parent requests compression.
+            let intrinsic = state.row_widths.iter().copied().fold(0., f32::max);
+            let width = limits.resolve_width(crate::core::Length::Fill, intrinsic);
+            (Size::new(width, total_height), width)
         } else {
             // Vertical stacked layout
             state.rows.clear();

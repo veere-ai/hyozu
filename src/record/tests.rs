@@ -646,6 +646,34 @@ fn xy_legend_distinguishes_filled_and_hollow_points_of_one_color() {
 }
 
 #[test]
+fn horizontal_legend_shrinks_to_its_measured_entries() {
+    let source = crate::data(crate::bars([
+        crate::bar([1., 2.]).with_name("Sales"),
+        crate::bar([3., 4.]).with_name("Costs"),
+    ]))
+    .legend(crate::legend::Config::above());
+    let measure = |width, available| {
+        let size = Size::new(available, 150.);
+        let renderer = Recorder::new(Rectangle::with_size(size));
+        let mut key = crate::chart::<(), Theme, Recorder>(&source)
+            .padding(4)
+            .width(width)
+            .height(Length::Shrink)
+            .legend_only();
+        let mut tree = Tree::new(&key);
+        key.diff(&mut tree);
+        key.layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, size));
+        tree.size
+    };
+    let compact = measure(Length::Shrink, 600.);
+    assert!(compact.width < 300., "{compact:?}");
+    assert_eq!(measure(Length::Shrink, 340.), compact);
+    assert_eq!(measure(Length::Fill, 600.).width, 600.);
+    let narrow = measure(Length::Shrink, compact.width - 2.);
+    assert!(narrow.width < compact.width && narrow.height > compact.height);
+}
+
+#[test]
 fn bar_legend_keys_explain_point_colors_without_splitting_the_series() {
     let mut series = crate::bar([4., -2.])
         .with_name("Variance")
