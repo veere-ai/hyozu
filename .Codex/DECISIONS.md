@@ -2050,3 +2050,34 @@ The same key works inside and outside the plot. Its labels remain available when
 ### Followups
 
 None.
+
+## D67 — Project an annotation onto one axis edge
+
+**Date** 2026-12-29 · **Context** [Annotation placement](../src/chart/plot_area/annotation.rs) · **Status** decided
+
+### Issue
+
+A badge near a data point can be hard to associate with a category label across a dense plot.
+
+### Investigation
+
+At `6e559ae`, [annotation targets](../src/chart/plot_area/annotation.rs#L340) resolve the point after mark layout. A crosshair spans both dimensions. An independent rule needs a second coordinate and spans the entire plot.
+
+### Options
+
+| | **A — Guide on the subject** | B — Separate rule | C — Crosshair |
+|---|---|---|---|
+| Target | Existing resolved point | Second coordinate to maintain | Existing point |
+| Extent | Point to one edge | Entire dimension | Both dimensions |
+
+### Decision
+
+**Adopt A.** Use the existing axis orientation to choose the edge. Draw a dashed guide in the subject ink independently of the note connector.
+
+### Why
+
+The anchor moves with the rendered datum while the edge stays fixed. Missing and clipped anchors share the annotation’s visibility.
+
+### Followups
+
+None.

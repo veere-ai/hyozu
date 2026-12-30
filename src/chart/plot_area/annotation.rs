@@ -11,7 +11,8 @@
 //! they fade in over the end of the entrance, once the marks they point at
 //! have mostly drawn, and on a data change they glide from their previous
 //! anchor to the new one (see [`Motion`]).
-use super::{Domain, Series, to_pixel};
+use super::{Domain, Series, line, to_pixel};
+use crate::Orientation;
 use crate::chart::labels;
 use crate::core::text::{self, paragraph};
 use crate::core::widget::{Tree, tree};
@@ -407,19 +408,20 @@ where
         let text_color = text_color.scale_alpha(motion.alpha);
 
         let bounds = layout.bounds();
-        let translation = Vector::new(bounds.x, bounds.y) + motion.offset;
+        let origin = Vector::new(bounds.x, bounds.y);
 
         // The subject stays inside the data rectangle, which holds still
         // while the annotation glides.
-        if let Some(clip) = (placement.content + Vector::new(bounds.x, bounds.y)).intersection(viewport) {
+        if let Some(clip) = (placement.content + origin).intersection(viewport) {
             let mut frame = Frame::new(renderer, bounds.size());
-            draw_subject(&mut frame, &placement, stroke);
+            draw_subject(&mut frame, &placement, motion.offset, stroke);
             let geometry = frame.into_geometry();
             renderer.with_layer(clip, |renderer| {
-                renderer.with_translation(translation, |renderer| renderer.draw_geometry(geometry));
+                renderer.with_translation(origin, |renderer| renderer.draw_geometry(geometry));
             });
         }
 
+        let translation = origin + motion.offset;
         // The connector and note may use the plot area's breathing room.
         let Some(clip) = bounds.intersection(viewport) else {
             return;
@@ -619,7 +621,7 @@ fn edge(subject: Subject, anchor: Point, toward: Point) -> Point {
     }
     let u = Vector::new(d.x / length, d.y / length);
     let reach = match subject {
-        Subject::Point | Subject::Crosshair | Subject::Threshold { .. } => 0.0,
+        Subject::Point | Subject::Guide(_) | Subject::Crosshair | Subject::Threshold { .. } => 0.0,
         Subject::Circle { radius } => radius,
         Subject::Rect { width, height } => {
             let x = if u.x == 0.0 {
@@ -691,12 +693,23 @@ fn extent<P: text::Paragraph>(paragraph: &paragraph::Plain<P>, present: bool) ->
     if present { paragraph.min_bounds() } else { Size::ZERO }
 }
 
+/// Project the moving anchor onto a stationary edge of the data rectangle.
+fn guide_end(anchor: Point, content: Rectangle, side: Orientation) -> Point {
+    match side {
+        Orientation::Bottom => Point::new(anchor.x, content.y + content.height),
+        Orientation::Top => Point::new(anchor.x, content.y),
+        Orientation::Left => Point::new(content.x, anchor.y),
+        Orientation::Right => Point::new(content.x + content.width, anchor.y),
+    }
+}
+
 fn draw_subject<Renderer: geometry::Renderer>(
     frame: &mut Frame<Renderer>,
     placement: &Placement,
+    offset: Vector,
     color: crate::core::Color,
 ) {
-    let anchor = placement.anchor;
+    let anchor = placement.anchor + offset;
     let content = placement.content;
     let outline = Stroke::default().with_width(1.5).with_color(color);
     match placement.subject {
@@ -713,6 +726,15 @@ fn draw_subject<Renderer: geometry::Renderer>(
             );
             frame.fill(&rect, color.scale_alpha(0.15));
             frame.stroke(&rect, outline);
+        }
+        Subject::Guide(side) => {
+            let end = guide_end(anchor, content, side);
+            if anchor != end {
+                frame.stroke(
+                    &Path::line(anchor, end),
+                    line::stroke(color.scale_alpha(0.5), 1.0, &crate::LineStyle::Dashed),
+                );
+            }
         }
         Subject::Crosshair => {
             let hairlines = Path::new(|b| {

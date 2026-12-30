@@ -53,6 +53,7 @@
 //! - [`Subject::Point`] — invisible anchor (just positions the connector origin)
 //! - [`Subject::Circle`] — highlight circle around a datum
 //! - [`Subject::Rect`] — highlight rectangle centered on a datum
+//! - [`Subject::Guide`] — a dashed projection from the point to one axis edge
 //! - [`Subject::Crosshair`] — horizontal + vertical hairlines through the point
 //! - [`Subject::Threshold`] — a short horizontal segment centered on the datum,
 //!   scoped to one category band (unlike `Rule` which spans the whole axis)
@@ -185,6 +186,9 @@ pub enum Subject {
         /// Height in pixels.
         height: f32,
     },
+    /// A dashed projection from the datum to the given plot edge.
+    /// For example, `Guide(Orientation::Bottom)` points to the x label below.
+    Guide(crate::Orientation),
     /// Hairlines through the datum spanning the whole data rectangle.
     Crosshair,
     /// A horizontal segment `span` pixels wide, centered on the datum.
@@ -372,6 +376,11 @@ impl Annotation {
     pub fn color(mut self, color: impl Into<Color>) -> Self {
         self.color = Some(color.into());
         self
+    }
+
+    /// Returns the highlight drawn at the target.
+    pub fn subject_shape(&self) -> Subject {
+        self.subject
     }
 
     /// Returns what this annotation points at.

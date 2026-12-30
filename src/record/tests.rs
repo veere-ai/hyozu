@@ -542,6 +542,38 @@ fn callout_leader_contrasts_with_the_plot_while_the_title_keeps_its_color() {
 }
 
 #[test]
+fn annotation_guide_projects_the_peak_to_the_axis_without_a_connector() {
+    use crate::annotation::{Connector, Subject};
+
+    let guide = |index| {
+        crate::annotation::entry(0, 0, index)
+            .color(MARKS[2])
+            .subject(Subject::Guide(crate::Orientation::Bottom))
+            .connector(Connector::None)
+    };
+    let line = crate::line([0., 3., 0.]).color(MARKS[0]);
+    let data = crate::data(vec![line.into(), guide(1).into(), guide(3).into()])
+        .y_axis_bounds(0., 4.)
+        .animate(false);
+    for size in [Size::new(240., 150.), Size::new(640., 300.)] {
+        let recording = record_at(&data, size);
+        let series = stroke_bounds(&recording, MARKS[0]);
+        let mut guides = recording.primitives().iter().filter_map(|primitive| {
+            let Primitive::Path(path) = primitive else { return None };
+            let Paint::Stroke(stroke) = path.paint() else {
+                return None;
+            };
+            (stroke.style() == &Style::Solid(MARKS[2].scale_alpha(0.5)) && !stroke.dash().is_empty())
+                .then(|| path.bounds())
+        });
+        let projection = guides.next().expect("dashed guide");
+        assert!(guides.next().is_none(), "missing datum has no guide");
+        assert!((projection.x - series.center_x()).abs() < 0.01 && projection.width == 0.);
+        assert!((projection.y - series.y).abs() < 0.01 && (projection.height - series.height).abs() < 0.01);
+    }
+}
+
+#[test]
 fn annotation_icon_and_title_fit_the_same_plate_at_the_plot_edge() {
     for (size, stroke) in [(12., None), (15., Some(2.))] {
         let symbol = vec![
