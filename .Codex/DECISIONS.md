@@ -2328,3 +2328,30 @@ Veere D1239 owns point conversion and persistence. Hyozu owns the resolved logic
 The reviewers independently identified the same constant in Hyozu. Two traced both dashboard fit paths. One emphasized keeping implicit sizing stable across hosts. None found an editable inherited title size. Prefer per-callout edits until repeated bulk changes dominate. [Keynote](https://support.apple.com/en-asia/guide/keynote/tance6106262/mac) offers type controls from chart labels and [think-cell](https://www.think-cell.com/en/resources/manual/textlabels) documents how detached text bypasses placement.
 
 Compare 1280 and 800 reopenings, 2× output, source movement, keyed live values, controller and tool equality, undo, reset, malformed inputs, compact dashboard fit and old file stability.
+
+## D76 — Exact readings beneath a measured chart
+
+**Date** 2026-12-31 · **Context** Veere D1241 and D148/151/273/279/280/302/324/325/327/829/1089/1181/1198/1233–35/1239 and Hyozu D67/75. [Docket](../../eval-logs/decks-1231/rows-question.md). Oracle axis_one A 0.89, axis_two A 0.90, axis_three A 0.91. **Status** active
+
+### Issue
+
+[Detached values](../../eval-logs/decks-1231/source-change/canopy-opus-live-reflow-narrow/after/800/deck-1-slide-2.png) stay put when the chart shrinks. The [second-axis repair](../../eval-logs/decks-1231/source-change/pine-astra-align-reflow-square/after/800/deck-1-slide-2.png) displays a lead near the wrong visit, with no finding. A real author independently tried axis/x/data_rows. Both blinded Opus readers preferred coordinated symbols and exact comparisons in the independent version. Both examples use one measured line layer and the same data.
+
+| | **A — Horizontal guide rows** | B — Scales across objects | C — Outside callouts |
+|---|---|---|---|
+| Author | **One field per row** | Arbitrary figures and intervals | Individual emphasis |
+| Layout | **One mapping and measured gutter** | Layout across objects | Independent placement |
+
+### Decision
+
+**Adopt A.** Start with a single measured line layer on a bottom linear axis, single panel. Bind an ordered group to its layer ID and expose axis/<id>/data_rows. Store it on the Spec so replacement axes do not silently erase it. Use stable row IDs and named chart fields, including the X values themselves. Support optional heading, number format, size in points, weight and linked ink. Plain theme text by default. No rows means unchanged bytes and appearance. Preserve and explain dormant settings on incompatible switches. Row membership never determines automatic Y membership. Keep D1234–35. Use listed series where extra supporting columns must stay out of the plot.
+
+Read typed cells and source formats from the actual filtered, sorted frame rows of finite plotted pairs. One entry per observation across series. No inference of leaders. Keep blanks empty, refuse ambiguity, never connect by ordinal tick index or rounded values. If different visible observations share an X, diagnose and withhold the group. Keep the line. No changes to authored tick intervals, data, geometry or type.
+
+Hyozu reserves heading width, endpoint overhang and row height outside the plot between tick labels and title, using shaped text and the final projection. Measure density at actual sizes. Withhold an unreadable group together with an actionable diagnostic in available checks. Do not shrink, displace or silently discard readings. Share editable operations and disclosure between people and Chat. Include cold reopen, history, stale edit, bound ink and old document tests.
+
+### Why
+
+All three reviewers found repeated per-observation values the most direct need. One proposed a broader multi-layer case, another proposed series-keyed symbols. Establish identity and fit on one layer first. Interval comparisons and keyed decoration deserve independent evidence. [think-cell](https://www.think-cell.com/en/resources/manual/charts-with-data-tables) lets authors move a series between plot and table. [Vega-Lite](https://vega.github.io/vega-lite/docs/resolve.html) distinguishes shared and independent scales. Sharing a numeric scale does not establish shared observations.
+
+Check alignment within one logical pixel for every shown value in the 1080×275 and square cases, at 1280, 800 and 2×, after X changes, ties, sorting, growth, gaps and duplicates. No unreported collisions or wrong pairings. Compare fresh authors on other data with the separate table for reading accuracy, presentation preference, success, time and tokens. Revisit B for independent panels and ranges and C for sparse comments.

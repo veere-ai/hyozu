@@ -128,6 +128,7 @@ pub(super) struct Plots {
     pub bounds: Vec<Rectangle>,
     pub column_clipped: bool,
     pub callout_overflow: bool,
+    pub data_rows_overflow: bool,
     pub hits: Vec<Hit>,
     pub axes: Vec<NumericAxis>,
     pub categories: Vec<CategoryAxis>,

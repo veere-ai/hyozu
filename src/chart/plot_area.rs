@@ -95,7 +95,7 @@ impl Domain {
 /// The guide domains used for both measuring labels and placing the marks.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Domains {
-    primary: Domain,
+    pub(super) primary: Domain,
     secondary: Option<Domain>,
 }
 
@@ -208,7 +208,7 @@ fn minor_ticks(ticks: &[f64], transform: crate::scale::Transform, subdivisions: 
 /// Its bounds are plot-local (origin at `insets.{left, top}`). Primary and
 /// secondary planes map data into this same rectangle; marks still
 /// translate by the plot area's layout at draw.
-fn content_rect(size: crate::core::Size, insets: Insets) -> Rectangle {
+pub(super) fn content_rect(size: crate::core::Size, insets: Insets) -> Rectangle {
     Rectangle {
         x: insets.left,
         y: insets.top,

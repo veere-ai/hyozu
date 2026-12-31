@@ -100,6 +100,13 @@ impl Recorder {
         }
     }
 
+    /// Rows can be present even when the axis has no visible ticks.
+    pub(crate) fn data_rows_overflow<R: text::Renderer>(renderer: &mut R) {
+        if let Some(recorder) = (renderer as &mut dyn Any).downcast_mut::<Self>() {
+            recorder.plots.data_rows_overflow = true;
+        }
+    }
+
     /// Record the final layout once per guide, including rotated labels.
     pub(crate) fn axis<R: text::Renderer>(
         renderer: &mut R,

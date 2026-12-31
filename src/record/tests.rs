@@ -9,6 +9,7 @@ mod category;
 mod endpoints;
 mod fills;
 mod plot;
+mod rows;
 
 const MARKS: [Color; 4] = [
     Color::from_rgb(1.0, 0.0, 0.0),

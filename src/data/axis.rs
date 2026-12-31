@@ -4,10 +4,12 @@ use crate::{LineStyle, text};
 
 pub mod breaks;
 pub mod label;
+mod row;
 pub mod tick;
 
 pub use breaks::Break;
 pub use label::{Angle, Labels, Placement, TextAlign};
+pub use row::Row;
 pub use tick::{Alignment, Ticks};
 
 /// Orientation of an axis relative to the data area.
@@ -231,6 +233,7 @@ pub struct Axis {
     pub(crate) ticks: tick::Ticks,
     pub(crate) labels: label::Labels,
     pub(crate) subtitles: Vec<Option<String>>,
+    pub(crate) rows: Vec<Row>,
 
     // Bounds (if set, override calculated bounds)
     pub(crate) lower_bound: Option<f64>,
@@ -312,6 +315,7 @@ impl Axis {
             ticks: tick::Ticks::default(),
             labels: label::Labels::default(),
             subtitles: Vec::new(),
+            rows: Vec::new(),
             lower_bound: None,
             upper_bound: None,
             order: Order::Forward,

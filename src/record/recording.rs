@@ -106,6 +106,13 @@ impl Recording {
         self.plots.callout_overflow
     }
 
+    /// At least one bottom axis withheld all its requested rows because
+    /// the readings or headings could not be placed without overlap.
+    #[must_use]
+    pub fn data_rows_overflow(&self) -> bool {
+        self.plots.data_rows_overflow
+    }
+
     /// Labeled scalar guides in draw order, one group per axis.
     /// Excludes time, index, category and explicitly named axes.
     pub fn numeric_axes(&self) -> &[NumericAxis] {

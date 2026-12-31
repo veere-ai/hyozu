@@ -1,4 +1,5 @@
 mod reference;
+mod rows;
 
 use crate::chart::guide::{self, Guide};
 use crate::chart::legend::{self, Legend};
@@ -13,6 +14,13 @@ use crate::palette::{self, Palette};
 
 use crate::core::text;
 use crate::widget::renderer::geometry;
+
+#[derive(Clone, Copy, Default)]
+struct Gutters<'a> {
+    left: f32,
+    right: f32,
+    rows: &'a [crate::axis::Row],
+}
 
 /// Returns the mark's per-mark value-format closure when set.
 ///
@@ -130,7 +138,8 @@ where
     right_axis: Option<Guide<'a, Message, Renderer>>,  // y_axis_secondary
     bottom_axis: Option<Guide<'a, Message, Renderer>>, // x_axis_primary
     left_axis: Option<Guide<'a, Message, Renderer>>,   // y_axis_primary
-    plot_area: PlotArea<'a, Message, Renderer>,        // plot area with series
+    rows: Option<rows::Placed<Renderer::Paragraph>>,
+    plot_area: PlotArea<'a, Message, Renderer>, // plot area with series
     palette: Palette,
     /// The user's explicit `Data::palette` choice, if any. Preserved
     /// separately from `palette` (which carries the effective, defaulted
@@ -555,6 +564,7 @@ where
             color_slots,
             plot_area_offset: crate::core::Point::ORIGIN,
             plot_area_size: crate::core::Size::ZERO,
+            rows: None,
             legend_bounds: None,
             legend_edge,
             scale_legend_budgets: data.scale_legend_reservations(),
@@ -704,9 +714,15 @@ where
         design: Option<&dyn crate::design::Design>,
         hidden: &std::collections::HashSet<String>,
     ) {
-        let mut gutters = (0.0, 0.0);
-        while let Some(wider) = self.layout_with_gutters(tree, renderer, limits, design, hidden, gutters) {
-            gutters = wider;
+        self.rows = None;
+        let mut gutters = Gutters {
+            rows: self.bottom_axis.as_ref().map_or(&[], |guide| &guide.axis().rows),
+            ..Gutters::default()
+        };
+        // On row overflow, restart with the ordinary axis budgets before
+        // laying out any marks. A resize can offer the group again.
+        while let Some(retry) = self.layout_with_gutters(tree, renderer, limits, design, hidden, gutters) {
+            gutters = retry;
         }
     }
 
@@ -717,8 +733,8 @@ where
         limits: &crate::core::layout::Limits,
         design: Option<&dyn crate::design::Design>,
         hidden: &std::collections::HashSet<String>,
-        gutters: (f32, f32),
-    ) -> Option<(f32, f32)> {
+        gutters: Gutters<'a>,
+    ) -> Option<Gutters<'a>> {
         use crate::core::{Point, Size, Vector};
         use crate::data::legend::Edge;
 
@@ -803,6 +819,7 @@ where
         };
 
         // --- Phase 3: Measure axes ---
+        let mut readings = None;
         let (bottom_height, left_width) = {
             let (first_children, second_children) = tree.children.split_at_mut(5);
             let bottom_tree = &mut first_children[4];
@@ -821,7 +838,17 @@ where
                     (0.0, 0.0),
                     design,
                 );
-                bottom_tree.size.height
+                if !gutters.rows.is_empty() {
+                    let state = bottom_tree.state.downcast_ref::<guide::State<Renderer::Paragraph>>();
+                    let room = Size::new(axis_width, remaining_h - bottom_tree.size.height);
+                    let Some(group) =
+                        rows::Measured::new(gutters.rows, renderer, design, state.bounds, guide.mapping(), room)
+                    else {
+                        return Some(Gutters::default());
+                    };
+                    readings = Some(group);
+                }
+                bottom_tree.size.height + readings.as_ref().map_or(0., rows::Measured::height)
             } else {
                 0.0
             };
@@ -845,9 +872,13 @@ where
         };
 
         // --- Phase 4: Compute plot_width (horizontal space) ---
-        let left_width = left_width.max(gutters.0);
-        let right_width = right_width.max(gutters.1);
+        let (before, after) = readings.as_ref().map_or((0., 0.), rows::Measured::reach);
+        let left_width = left_width.max(gutters.left).max(before);
+        let right_width = right_width.max(gutters.right).max(after);
         let plot_width = available.width - left_width - right_width - legend_side_width - scale_left - scale_right;
+        if readings.is_some() && plot_width <= 0. {
+            return Some(Gutters::default());
+        }
 
         // --- Phase 5: Above/Below legend measurement (needs plot_width for wrapping) ---
         let (legend_tb_height, legend_tb_size) = if !legend_is_side {
@@ -872,6 +903,9 @@ where
         let remaining_height = available.height - title_height - above_legend_h - top_height - scale_top;
         let vertical_space = remaining_height - bottom_height - below_legend_h - scale_bottom;
         let plot_height = vertical_space;
+        if readings.is_some() && plot_height <= 0. {
+            return Some(Gutters::default());
+        }
 
         // Guide windows and mappings already determine the normalized point
         // positions. Use the same domains for the inset measure and final layout.
@@ -908,7 +942,16 @@ where
         // Overflow budgets: sibling axis columns absorb edge-label overhang.
         // Vertical axis: (top_overflow, bottom_overflow) = (top axis, bottom axis).
         // Horizontal axis: (left_overflow, right_overflow) = (left axis, right axis).
-        let left_overflow = (top_height, bottom_height);
+        // The lower corners can host vertical titles and tick labels
+        // only as far down as the first row of readings.
+        let left_overflow = (
+            top_height,
+            readings.as_ref().map_or(bottom_height, |_| {
+                let bottom = &first_children[4];
+                let state = bottom.state.downcast_ref::<guide::State<Renderer::Paragraph>>();
+                bottom.size.height - state.title.as_ref().map_or(0., guide::title::Fitted::band)
+            }),
+        );
         let bottom_overflow = (left_width, right_width);
 
         // Min-inset floors from series (data labels).
@@ -965,19 +1008,19 @@ where
         // to restore single-line categories. Reserve that full gutter before
         // positioning the plot. Each side can grow only once.
         let mut wider = gutters;
-        if gutters.0 == 0.0
+        if gutters.left == 0.0
             && second_children[0].size.width > left_width
             && self.left_axis.as_ref().is_some_and(Guide::wraps_categories)
         {
-            wider.0 = second_children[0].size.width;
+            wider.left = second_children[0].size.width;
         }
-        if gutters.1 == 0.0
+        if gutters.right == 0.0
             && first_children[3].size.width > right_width
             && self.right_axis.as_ref().is_some_and(Guide::wraps_categories)
         {
-            wider.1 = first_children[3].size.width;
+            wider.right = first_children[3].size.width;
         }
-        if wider != gutters {
+        if wider.left != gutters.left || wider.right != gutters.right {
             return Some(wider);
         }
 
@@ -1000,6 +1043,20 @@ where
             top: v_insets.0,
             bottom: v_insets.1,
         };
+
+        if let Some(group) = readings {
+            let bottom = &mut first_children[4];
+            let ticks = self
+                .left_axis
+                .as_ref()
+                .filter(|guide| guide.axis().shows_labels())
+                .map(|_| &second_children[0]);
+            let rect = plot_area::content_rect(Size::new(plot_width, plot_height), plot_insets);
+            let Some(placed) = group.place(&domains.primary, rect, bottom, bottom_height, ticks) else {
+                return Some(Gutters::default());
+            };
+            self.rows = Some(placed);
+        }
 
         // Label-avoidance obstacle bands: the sibling axis gutters expressed
         // as plot-local rectangles (left axis at negative x, bottom axis below
@@ -1105,7 +1162,12 @@ where
         // frame contains only the labels and tick marks — no +1 width
         // hack needed to bridge the gap to the plot area.
         if self.left_axis.is_some() {
-            tree.children[5].translation = Vector::new(axis_left_x, plot_top);
+            let extra = if self.rows.is_some() {
+                (left_width - tree.children[5].size.width).max(0.)
+            } else {
+                0.
+            };
+            tree.children[5].translation = Vector::new(axis_left_x + extra, plot_top);
         }
 
         // Plot area
@@ -1565,6 +1627,11 @@ where
         // Bottom axis (labels and ticks)
         if let Some(guide) = &self.bottom_axis {
             draw_guide(guide, 4, renderer);
+            if let Some(rows) = &self.rows {
+                rows.draw(renderer, design, children_layouts[4].bounds().position(), viewport);
+            } else if !guide.axis().rows.is_empty() {
+                crate::record::Recorder::data_rows_overflow(renderer);
+            }
         }
 
         // Right axis (secondary Y)
