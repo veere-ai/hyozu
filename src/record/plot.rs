@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use crate::Orientation;
 use crate::chart::hover;
-use crate::chart::plot_area::{self, AxisSide, PlotArea, Series, area, bars, line, xy};
+use crate::chart::plot_area::{self, AxisSide, PlotArea, Series, annotation, area, bars, line, xy};
 use crate::core::widget::Tree;
 use crate::core::{Color, Layout, Point, Rectangle, Size, Transformation, font, text};
 use crate::data::Datum;
@@ -127,6 +127,7 @@ impl Strip {
 pub(super) struct Plots {
     pub bounds: Vec<Rectangle>,
     pub column_clipped: bool,
+    pub callout_overflow: bool,
     pub hits: Vec<Hit>,
     pub axes: Vec<NumericAxis>,
     pub categories: Vec<CategoryAxis>,
@@ -181,6 +182,17 @@ impl Plots {
                 }
             };
             match layer {
+                Series::Annotation(callout) => {
+                    let state = child.state.downcast_ref::<annotation::State<R::Paragraph>>();
+                    if let Some(placement) = state.placement {
+                        let anchor = Rectangle::new(placement.anchor, Size::ZERO);
+                        self.callout_overflow |= (hidden.is_empty()
+                            || shown(callout.target_name(area, area.axis_side[mark])))
+                            && pieces.iter().any(|piece| anchor.is_within(piece))
+                            && ((anchor + offset) * transform).is_within(&clip)
+                            && callout.overflows(placement, tree.size);
+                    }
+                }
                 Series::Xy(xy) if xy.data.coord_kind == CoordKind::Geo && shown(xy.data.name()) => {
                     let Some(plane) = &panel.geo_plane else { continue };
                     if plane.geo.is_none() {

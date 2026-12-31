@@ -99,6 +99,13 @@ impl Recording {
         self.plots.column_clipped
     }
 
+    /// A visible text callout exceeded its plot area or covered the anchor
+    /// of a requested connector. The measured note includes padding and icons.
+    #[must_use]
+    pub fn callout_overflow(&self) -> bool {
+        self.plots.callout_overflow
+    }
+
     /// Labeled scalar guides in draw order, one group per axis.
     /// Excludes time, index, category and explicitly named axes.
     pub fn numeric_axes(&self) -> &[NumericAxis] {

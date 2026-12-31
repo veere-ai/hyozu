@@ -361,6 +361,40 @@ where
         state.placement = anchor.and_then(|anchor| Placement::new(self.data, anchor, text, content, bounds));
     }
 
+    /// A nudge can use the whole plot, including the insets around the data.
+    /// Only a requested connector lost to the note covering its anchor counts.
+    pub(crate) fn overflows(&self, placement: Placement, available: Size) -> bool {
+        let note = &self.data.note;
+        let has_text = [note.title.as_deref(), note.body.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|text| !text.trim().is_empty());
+        has_text
+            && (placement.note.width > available.width
+                || placement.note.height > available.height
+                || (self.data.connector != Connector::None && placement.note.contains(placement.anchor)))
+    }
+
+    /// Entry indices start over on the secondary axes. Coordinate targets
+    /// stay visible independently of the legend.
+    pub(crate) fn target_name<'plot>(
+        &self,
+        plot: &'plot super::PlotArea<'a, Message, Renderer>,
+        side: super::AxisSide,
+    ) -> Option<&'plot str> {
+        let Target::Entry { mark, series, .. } = self.data.target else {
+            return None;
+        };
+        let start = plot.axis_side.iter().position(|&candidate| candidate == side)?;
+        match plot.series.get(start + mark)? {
+            Series::Line(line) => line.data.name(),
+            Series::Xy(xy) => xy.data.name(),
+            Series::Area(area) => area.data.series(series)?.name(),
+            Series::Bars(bars) => bars.data.series(series)?.name(),
+            _ => None,
+        }
+    }
+
     pub(super) fn interrupt(&self, state: &mut State<Renderer::Paragraph>, markers: &[line::Footprint]) {
         if let Some(Placement {
             anchor,
@@ -1131,12 +1165,17 @@ mod entry_tests {
     fn entry_target_counts_marks_within_its_own_area() {
         let primary = vec![crate::line([1.0, 1.0, 1.0, 1.0]).into()];
         let secondary = vec![
-            crate::line([2.0, 4.0, 6.0, 8.0]).into(),
+            crate::line([2.0, 4.0, 6.0, 8.0]).with_name("Visits").into(),
             crate::mark::annotation::entry(0, 0, 2).into(),
         ];
         let placed = placements(&primary, &secondary);
         let anchor = placed[2].expect("placed").anchor;
         assert_eq!(anchor, to_pixel(&domain(), CONTENT, Datum::new(2.0, 6.0)));
+        let plot = PlotArea::<(), Renderer>::new(&primary).with_secondary(&secondary);
+        let Series::Annotation(callout) = &plot.series[2] else {
+            panic!("secondary callout");
+        };
+        assert_eq!(callout.target_name(&plot, plot.axis_side[2]), Some("Visits"));
     }
 
     #[test]

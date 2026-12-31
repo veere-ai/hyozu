@@ -555,6 +555,7 @@ fn annotation_text_size_moves_the_plate_and_connector_but_keeps_the_guide() {
             .y_axis_bounds(0., 4.)
             .animate(false);
         let recording = record(&data);
+        assert!(!recording.callout_overflow(), "the nudged note still fits");
         let plate = marks(&recording)
             .into_iter()
             .find(|m| m.0 == MARKS[1])
@@ -601,6 +602,7 @@ fn oversized_annotation_keeps_its_size_and_omits_a_covered_connector() {
         .y_axis_bounds(0., 4.)
         .animate(false);
     let recording = record_at(&data, Size::new(240., 150.));
+    assert!(recording.callout_overflow());
     let plate = marks(&recording)
         .into_iter()
         .find(|m| m.0 == MARKS[1])
@@ -613,6 +615,26 @@ fn oversized_annotation_keeps_its_size_and_omits_a_covered_connector() {
             .any(|run| run.text() == "Beyond the plot" && run.size() == 96.)
     );
     assert!(references(&recording, MARKS[2]).next().is_none());
+}
+
+#[test]
+fn annotation_only_reports_a_covered_anchor_for_a_requested_connector() {
+    use crate::annotation;
+    let overflows = |note: crate::Annotation| {
+        let data = crate::data(vec![crate::line([1., 2., 1.]).into(), note.into()])
+            .y_axis_bounds(0., 4.)
+            .animate(false);
+        record(&data).callout_overflow()
+    };
+    let centered = annotation::entry(0, 0, 1).offset(0., 0.);
+    assert!(!overflows(centered.clone()));
+    assert!(!overflows(centered.clone().title(" ")));
+    assert!(overflows(centered.clone().note("Inbound")));
+    let unlinked = centered.connector(annotation::Connector::None);
+    assert!(!overflows(unlinked.clone().note("Inbound")));
+    assert!(overflows(unlinked.title("Beyond the plot").text_size(96.)));
+    assert!(!overflows(annotation::entry(0, 0, 3).title("Missing").text_size(256.)));
+    assert!(!overflows(crate::annotation(1., 7.).title("Off chart").text_size(256.)));
 }
 
 #[test]
