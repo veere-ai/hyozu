@@ -138,7 +138,7 @@ where
     right_axis: Option<Guide<'a, Message, Renderer>>,  // y_axis_secondary
     bottom_axis: Option<Guide<'a, Message, Renderer>>, // x_axis_primary
     left_axis: Option<Guide<'a, Message, Renderer>>,   // y_axis_primary
-    rows: Option<rows::Placed<Renderer::Paragraph>>,
+    rows: rows::Layout<Renderer::Paragraph>,
     plot_area: PlotArea<'a, Message, Renderer>, // plot area with series
     palette: Palette,
     /// The user's explicit `Data::palette` choice, if any. Preserved
@@ -564,7 +564,7 @@ where
             color_slots,
             plot_area_offset: crate::core::Point::ORIGIN,
             plot_area_size: crate::core::Size::ZERO,
-            rows: None,
+            rows: rows::Layout::Empty,
             legend_bounds: None,
             legend_edge,
             scale_legend_budgets: data.scale_legend_reservations(),
@@ -714,7 +714,7 @@ where
         design: Option<&dyn crate::design::Design>,
         hidden: &std::collections::HashSet<String>,
     ) {
-        self.rows = None;
+        self.rows = rows::Layout::Empty;
         let mut gutters = Gutters {
             rows: self.bottom_axis.as_ref().map_or(&[], |guide| &guide.axis().rows),
             ..Gutters::default()
@@ -840,13 +840,15 @@ where
                 );
                 if !gutters.rows.is_empty() {
                     let state = bottom_tree.state.downcast_ref::<guide::State<Renderer::Paragraph>>();
-                    let room = Size::new(axis_width, remaining_h - bottom_tree.size.height);
-                    let Some(group) =
-                        rows::Measured::new(gutters.rows, renderer, design, state.bounds, guide.mapping(), room)
-                    else {
-                        return Some(Gutters::default());
-                    };
-                    readings = Some(group);
+                    if let Some(source) = rows::Source::new(gutters.rows, self, hidden, state.bounds) {
+                        // A retry without the group reports the failed placement.
+                        self.rows = rows::Layout::Overflow;
+                        let room = Size::new(axis_width, remaining_h - bottom_tree.size.height);
+                        let Some(group) = rows::Measured::new(source, renderer, design, room) else {
+                            return Some(Gutters::default());
+                        };
+                        readings = Some(group);
+                    }
                 }
                 bottom_tree.size.height + readings.as_ref().map_or(0., rows::Measured::height)
             } else {
@@ -1055,7 +1057,7 @@ where
             let Some(placed) = group.place(&domains.primary, rect, bottom, bottom_height, ticks) else {
                 return Some(Gutters::default());
             };
-            self.rows = Some(placed);
+            self.rows = rows::Layout::Placed(placed);
         }
 
         // Label-avoidance obstacle bands: the sibling axis gutters expressed
@@ -1162,7 +1164,7 @@ where
         // frame contains only the labels and tick marks — no +1 width
         // hack needed to bridge the gap to the plot area.
         if self.left_axis.is_some() {
-            let extra = if self.rows.is_some() {
+            let extra = if matches!(self.rows, rows::Layout::Placed(_)) {
                 (left_width - tree.children[5].size.width).max(0.)
             } else {
                 0.
@@ -1627,10 +1629,12 @@ where
         // Bottom axis (labels and ticks)
         if let Some(guide) = &self.bottom_axis {
             draw_guide(guide, 4, renderer);
-            if let Some(rows) = &self.rows {
-                rows.draw(renderer, design, children_layouts[4].bounds().position(), viewport);
-            } else if !guide.axis().rows.is_empty() {
-                crate::record::Recorder::data_rows_overflow(renderer);
+            match &self.rows {
+                rows::Layout::Empty => {}
+                rows::Layout::Overflow => crate::record::Recorder::data_rows_overflow(renderer),
+                rows::Layout::Placed(rows) => {
+                    rows.draw(renderer, design, children_layouts[4].bounds().position(), viewport)
+                }
             }
         }
 
