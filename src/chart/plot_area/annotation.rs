@@ -23,10 +23,6 @@ use crate::mark::text::TextAlign;
 use crate::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
 use crate::widget::renderer::geometry;
 
-/// Body text size in pixels.
-const BODY_SIZE: f32 = 11.0;
-/// Title text size in pixels.
-const TITLE_SIZE: f32 = 12.0;
 /// Gap between the title and the body.
 const LINE_GAP: f32 = 2.0;
 /// Space between the symbol and the text column.
@@ -307,7 +303,7 @@ where
         shape(
             &mut state.title,
             note.title.as_deref(),
-            TITLE_SIZE,
+            self.data.title_size(),
             title_font,
             note.wrap,
             note.align,
@@ -316,7 +312,7 @@ where
         shape(
             &mut state.body,
             note.body.as_deref(),
-            BODY_SIZE,
+            self.data.body_size(),
             font,
             note.wrap,
             note.align,

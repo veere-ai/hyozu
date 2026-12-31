@@ -542,6 +542,80 @@ fn callout_leader_contrasts_with_the_plot_while_the_title_keeps_its_color() {
 }
 
 #[test]
+fn annotation_text_size_moves_the_plate_and_connector_but_keeps_the_guide() {
+    let callout = crate::annotation::entry(0, 0, 1)
+        .subject(crate::annotation::Subject::Guide(crate::Orientation::Bottom))
+        .offset(500., -500.)
+        .background(MARKS[1])
+        .color(MARKS[2])
+        .title("Peak +95")
+        .note("Inbound");
+    let measure = |note: crate::Annotation, sizes| {
+        let data = crate::data(vec![crate::line([1., 2., 1.]).into(), note.into()])
+            .y_axis_bounds(0., 4.)
+            .animate(false);
+        let recording = record(&data);
+        let plate = marks(&recording)
+            .into_iter()
+            .find(|m| m.0 == MARKS[1])
+            .expect("plate")
+            .1;
+        let labels = runs(&recording);
+        let title = labels.iter().find(|run| run.text() == "Peak +95").expect("title");
+        let body = labels.iter().find(|run| run.text() == "Inbound").expect("body");
+        assert_eq!((title.size(), body.size()), sizes);
+        assert!(title.face().weight() > body.face().weight());
+        assert!(title.glyphs()[0].origin().y < body.glyphs()[0].origin().y);
+        assert!(
+            title
+                .glyphs()
+                .iter()
+                .chain(body.glyphs())
+                .all(|g| plate.contains(g.origin()))
+        );
+
+        let guide = stroke_bounds(&recording, MARKS[2].scale_alpha(0.5));
+        let [Segment::Move(anchor), Segment::Line(end)] = reference(&recording, MARKS[2]).0.segments() else {
+            panic!("straight connector");
+        };
+        assert!(anchor.distance(guide.position()) < 0.01);
+        assert!(end.distance(Point::new(plate.x, plate.y + plate.height)) < 0.01);
+        (plate, guide)
+    };
+
+    let (small, guide) = measure(callout.clone(), (12., 11.));
+    let (large, resized_guide) = measure(callout.text_size(26.), (26., 26.));
+    assert_eq!(guide, resized_guide);
+    assert!(large.width > small.width && large.height > small.height);
+    assert!(large.x < small.x && (large.y - small.y).abs() < 0.01);
+}
+
+#[test]
+fn oversized_annotation_keeps_its_size_and_omits_a_covered_connector() {
+    let note = crate::annotation::entry(0, 0, 1)
+        .title("Beyond the plot")
+        .text_size(96.)
+        .color(MARKS[2])
+        .background(MARKS[1]);
+    let data = crate::data(vec![crate::xy([(0., 1.), (1., 2.), (2., 1.)]).into(), note.into()])
+        .y_axis_bounds(0., 4.)
+        .animate(false);
+    let recording = record_at(&data, Size::new(240., 150.));
+    let plate = marks(&recording)
+        .into_iter()
+        .find(|m| m.0 == MARKS[1])
+        .expect("plate")
+        .1;
+    assert!(plate.width > recording.size().width);
+    assert!(
+        runs(&recording)
+            .iter()
+            .any(|run| run.text() == "Beyond the plot" && run.size() == 96.)
+    );
+    assert!(references(&recording, MARKS[2]).next().is_none());
+}
+
+#[test]
 fn annotation_guide_projects_the_peak_to_the_axis_without_a_connector() {
     use crate::annotation::{Connector, Subject};
 
@@ -633,7 +707,7 @@ fn guide_dashes_keep_their_phase_across_a_second_series() {
 
 #[test]
 fn annotation_icon_and_title_fit_the_same_plate_at_the_plot_edge() {
-    for (size, stroke) in [(12., None), (15., Some(2.))] {
+    for (size, stroke, text_size) in [(12., None, None), (15., Some(2.), None), (15., Some(2.), Some(26.))] {
         let symbol = vec![
             Segment::Move(Point::ORIGIN),
             Segment::Line(Point::new(24., 12.)),
@@ -647,6 +721,10 @@ fn annotation_icon_and_title_fit_the_same_plate_at_the_plot_edge() {
             .color(MARKS[3])
             .icon(symbol, stroke, size)
             .title("+120");
+        let note = match text_size {
+            Some(pixels) => note.text_size(pixels),
+            None => note,
+        };
         let data = crate::data(vec![crate::line([1., 2., 1.]).into(), note.into()]);
         let recording = record_at(&data, Size::new(240., 150.));
         let plate = marks(&recording)

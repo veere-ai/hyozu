@@ -2303,3 +2303,28 @@ This preserves the tie rule of `MinMaxFirst` and follows the data across gaps, a
 ### Followups
 
 None.
+
+## D75 — Size text on an anchored chart callout
+
+**Date** 2026-12-31 · **Context** D148/279/280/302/504/1108/1206–07, Hyozu b078f97. [Question](../../eval-logs/decks-1231/annotation-question.md). Oracle note_scale_a B 0.93, note_scale_b B 0.94, note_scale_c B 0.93. **Status** active
+
+### Issue
+
+In the [pine draft](../../eval-logs/decks-1231/frames/pine-opus-live/011-1-729049fa48be.png) 12 px callout titles sit beside 22 px axes. The [delivered labels](../../eval-logs/decks-1231/pine-opus-live/render/800/deck-1-slide-2.png) are separate textboxes. The author warns that labels stay put as leaders move. Iris independently lost anchored lettering in a similar repair.
+
+| | A — Inherit data-label size | **B — One size per callout** | C — Chart-wide setting |
+|---|---|---|---|
+| Readability | The deck default is 12 px | **Choose exact type for each purpose** | Uniform adjustment |
+| Existing work | Other hosts can reflow | **Omission preserves bytes and appearance** | Needs new precedence |
+
+### Decision
+
+**Adopt B.** Add one optional validated positive finite size_pt in points to a callout. Convert once before shaping. Set the title including live amount and the note to this size. Keep the title bold. Omission or reset restores exactly 12/11 logical pixels. Keep the design face, independent icons, geometry, guides and offsets. Never infer size from the axes, screen or export scale.
+
+Veere D1239 owns point conversion and persistence. Hyozu owns the resolved logical sizes, placement and connector measurements. Check scatter and category fit without silently shrinking. Report proven overflow or an obscured anchor with an action. Preserve earlier fit behavior on omission.
+
+### Why
+
+The reviewers independently identified the same constant in Hyozu. Two traced both dashboard fit paths. One emphasized keeping implicit sizing stable across hosts. None found an editable inherited title size. Prefer per-callout edits until repeated bulk changes dominate. [Keynote](https://support.apple.com/en-asia/guide/keynote/tance6106262/mac) offers type controls from chart labels and [think-cell](https://www.think-cell.com/en/resources/manual/textlabels) documents how detached text bypasses placement.
+
+Compare 1280 and 800 reopenings, 2× output, source movement, keyed live values, controller and tool equality, undo, reset, malformed inputs, compact dashboard fit and old file stability.

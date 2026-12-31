@@ -81,6 +81,7 @@
 //!
 //! - `title` — bold heading (optional)
 //! - `body` — descriptive text (optional)
+//! - [`text_size`](Annotation::text_size) — shared title and body size in logical pixels
 //! - `icon` — a vector symbol beside the text, in the title color
 //! - `wrap` — maximum text width before wrapping
 //! - `align` — text alignment within the note box
@@ -231,10 +232,20 @@ pub enum End {
 pub(crate) struct Note {
     pub(crate) title: Option<String>,
     pub(crate) body: Option<String>,
+    text_size: Option<Size>,
     pub(crate) icon: Option<Box<icon::Icon>>,
     pub(crate) wrap: Option<f32>,
     pub(crate) align: TextAlign,
     pub(crate) background: Option<Color>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Size(f32);
+
+impl Size {
+    fn new(value: f32) -> Option<Self> {
+        (value.is_finite() && value > 0.0).then_some(Self(value))
+    }
 }
 
 /// Creates an annotation at data coordinates `(x, y)`.
@@ -334,6 +345,28 @@ impl Annotation {
         self.note.title.as_deref()
     }
 
+    /// Sets the bold title and body to the same size in logical pixels.
+    /// Nonpositive and nonfinite values leave the current sizes unchanged.
+    #[must_use]
+    pub fn text_size(mut self, value: f32) -> Self {
+        if let Some(size) = Size::new(value) {
+            self.note.text_size = Some(size);
+        }
+        self
+    }
+
+    /// The title size in logical pixels, defaulting to 12.
+    #[must_use]
+    pub fn title_size(&self) -> f32 {
+        self.note.text_size.map_or(12.0, |size| size.0)
+    }
+
+    /// The body size in logical pixels, defaulting to 11.
+    #[must_use]
+    pub fn body_size(&self) -> f32 {
+        self.note.text_size.map_or(11.0, |size| size.0)
+    }
+
     /// Places a vector symbol to the left of the text, in the title color.
     ///
     /// Start with a move and use up to 128 absolute segments in a 24 × 24
@@ -397,6 +430,16 @@ mod tests {
     fn coordinates_target_keeps_data_values() {
         let a = annotation(2, 95.5);
         assert_eq!(a.target(), Target::Coordinates(Datum::new(2.0, 95.5)));
+    }
+
+    #[test]
+    fn annotation_text_size_accepts_only_positive_finite_pixels() {
+        for invalid in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let note = annotation(0, 0).text_size(invalid);
+            assert_eq!((note.title_size(), note.body_size()), (12.0, 11.0));
+            let note = note.text_size(23.5).text_size(invalid);
+            assert_eq!((note.title_size(), note.body_size()), (23.5, 23.5));
+        }
     }
 
     #[test]
