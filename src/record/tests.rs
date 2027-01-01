@@ -5,6 +5,7 @@ use crate::core::{Color, Layout, Length, Point, Rectangle, Size, Theme, Widget, 
 use crate::widget::renderer::geometry::{Renderer as _, Style};
 use crate::widget::{Widget as _, canvas};
 
+mod bar_labels;
 mod category;
 mod endpoints;
 mod fills;

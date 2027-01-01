@@ -1,8 +1,12 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use crate::color::Color;
 use crate::core::font::{Style, Weight};
 use crate::core::{Font, Pixels};
+use crate::data::Datum;
+use crate::line::label::Show;
 use crate::text;
-use std::sync::Arc;
 
 pub use Position::{Above, Base, Center, Column, End};
 
@@ -31,6 +35,8 @@ pub enum Position {
 #[derive(Clone)]
 pub struct Label {
     pub(crate) position: Position,
+    show: Show,
+    missing: BTreeSet<usize>,
     pub(crate) inside_only: bool,
     pub(crate) custom_format: bool,
     pub(crate) format: Arc<dyn Fn(f64) -> String + Send + Sync>,
@@ -43,6 +49,8 @@ pub struct Label {
 impl PartialEq for Label {
     fn eq(&self, other: &Self) -> bool {
         self.position == other.position
+            && self.show == other.show
+            && self.missing == other.missing
             && self.inside_only == other.inside_only
             && self.custom_format == other.custom_format
             && (self.format)(1.0) == (other.format)(1.0)
@@ -56,6 +64,8 @@ impl std::fmt::Debug for Label {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Label")
             .field("position", &self.position)
+            .field("show", &self.show)
+            .field("missing", &self.missing)
             .field("inside_only", &self.inside_only)
             .field("custom_format", &self.custom_format)
             .field("color", &self.color)
@@ -78,6 +88,8 @@ impl Default for Label {
     fn default() -> Self {
         Self {
             position: Position::Above,
+            show: Show::Any,
+            missing: BTreeSet::new(),
             inside_only: false,
             custom_format: false,
             format: Arc::new(default),
@@ -92,6 +104,29 @@ impl Label {
     /// Create a new label configuration with default values.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Select labels by source order and signed segment value, before stacking.
+    #[must_use]
+    pub fn with_show(mut self, show: Show) -> Self {
+        self.show = show;
+        self
+    }
+
+    /// Exclude zero-based source slots filled only to complete a stack.
+    /// Missing endpoints stay empty, and genuine zeroes remain eligible.
+    #[must_use]
+    pub fn without_slots(mut self, slots: impl IntoIterator<Item = usize>) -> Self {
+        self.missing.extend(slots);
+        self
+    }
+
+    /// Retain the source indices used by bar geometry and picking.
+    pub(crate) fn slots<'points>(
+        &self,
+        points: &'points [Datum],
+    ) -> impl ExactSizeIterator<Item = Option<&'points Datum>> {
+        self.show.slots(points, |index| !self.missing.contains(&index))
     }
 
     /// Set the position of the label.
@@ -213,6 +248,12 @@ impl Label {
     /// Returns the label position.
     pub fn position(&self) -> Position {
         self.position
+    }
+
+    /// Return the per-series selection applied before formatting.
+    #[must_use]
+    pub fn show(&self) -> Show {
+        self.show
     }
 
     /// Returns the label color.

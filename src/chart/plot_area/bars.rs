@@ -320,9 +320,10 @@ where
                     continue;
                 }
 
-                let Some(bounds) = labels.get(bar_idx).map(|p| p.min_bounds()) else {
+                let Some(label) = labels.get(bar_idx).filter(|p| !p.content().is_empty()) else {
                     continue;
                 };
+                let bounds = label.min_bounds();
                 if bounds.width <= 0.0 {
                     continue;
                 }
@@ -375,17 +376,15 @@ where
     ) {
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
 
+        state.crossed.clear();
         state.column_clipped = false;
-        if self.data.series.is_empty() {
-            state.series_rects.clear();
-            return;
-        }
-
         // Determine number of bins (positions) - use max points across all series
         let num_bins = self.data.series.iter().map(|s| s.points.len()).max().unwrap_or(0);
 
         if num_bins == 0 {
             state.series_rects.clear();
+            state.label_rects.clear();
+            state.series_fill_plans.clear();
             return;
         }
 
@@ -408,7 +407,6 @@ where
         state.zero = to_pixel(domain, rect, Datum::new(0., 0.));
 
         // Compute label rects for hit-testing
-        state.crossed.clear();
         let edge = limits.max.width;
         state.column_clipped =
             state.column > 0. && (rect.width < state.column || rect.x + rect.width + state.column > edge + 0.01);
@@ -720,7 +718,9 @@ where
                     continue;
                 }
                 for (index, label) in labels.iter().enumerate() {
-                    if let Some(key) = count(series, index, label) {
+                    if !label.content().is_empty()
+                        && let Some(key) = count(series, index, label)
+                    {
                         let width = widths.entry(key).or_insert(0_f32);
                         *width = width.max(label.min_width());
                     }
@@ -745,11 +745,8 @@ where
                     .zip(series.points.iter())
                     .enumerate()
                     .map(|(bar_idx, (rect, point))| {
-                        if !point.y.is_finite() {
-                            return None;
-                        }
-                        let text = label_config.format_value(point.y);
-                        if text.is_empty() {
+                        let label = state.labels.get(series_idx)?.get(bar_idx)?;
+                        if label.content().is_empty() {
                             return None;
                         }
 
@@ -762,7 +759,6 @@ where
 
                         // Use the same shaped glyphs as draw. UTF-8 byte lengths
                         // overestimate currency signs and the minus glyph.
-                        let label = state.labels.get(series_idx)?.get(bar_idx)?;
                         let bounds = label.min_bounds();
                         let mut text_width = bounds.width + 6.;
                         let text_height = bounds.height + 4.;
@@ -835,9 +831,8 @@ where
     /// layered on [`crate::core::text::Renderer::font`] — so that
     /// `layout` stays independent of the active theme (a theme that overrides
     /// the data-label *font family* will not affect these metrics; color stays
-    /// a draw-time concern). Bars with a non-finite value or empty formatted
-    /// text keep a default (empty) paragraph; the draw pass skips them with the
-    /// same guards, so the index stays aligned with `bar_idx`.
+    /// a draw-time concern). An empty paragraph preserves the source slot
+    /// without reserving space or contributing a hit target.
     pub(super) fn shape_labels(
         &self,
         state: &mut State<Renderer::Paragraph>,
@@ -856,10 +851,7 @@ where
             .unwrap_or(12.0);
         let hint_factor = renderer.hint_factor();
 
-        while state.labels.len() < self.data.series.len() {
-            state.labels.push(Vec::new());
-        }
-        state.labels.truncate(self.data.series.len());
+        state.labels.resize_with(self.data.series.len(), Vec::new);
         state.column = 0.;
 
         for (series_idx, series) in self.data.series.iter().enumerate() {
@@ -880,27 +872,19 @@ where
                 continue;
             }
 
-            // One paragraph per data point. Shaping depends only on the
-            // point's value + the label font/size, not on bar geometry, so
-            // this runs in the measurement pass before the plane is known.
-            let bar_count = series.points.len();
-
-            while labels.len() < bar_count {
-                labels.push(paragraph::Plain::default());
-            }
-            labels.truncate(bar_count);
-
+            labels.resize_with(series.points.len(), paragraph::Plain::default);
             let config_size = label_config.text.size.map(|p| p.0).unwrap_or(default_size);
 
-            for (bar_idx, point) in series.points.iter().take(bar_count).enumerate() {
+            let slots = label_config.slots(&series.points).enumerate();
+            for (bar_idx, point) in slots {
                 let paragraph = &mut labels[bar_idx];
-
-                if !point.y.is_finite() {
-                    continue;
-                }
-
-                let content = label_config.format_value(point.y);
+                let content = point
+                    .map(|point| label_config.format_value(point.y))
+                    .unwrap_or_default();
                 if content.is_empty() {
+                    if !paragraph.content().is_empty() {
+                        *paragraph = paragraph::Plain::default();
+                    }
                     continue;
                 }
 

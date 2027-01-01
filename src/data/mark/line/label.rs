@@ -1,6 +1,7 @@
 use crate::color::Color;
 use crate::core::font::{Style, Weight};
 use crate::core::{Font, Pixels};
+use crate::data::Datum;
 use crate::text;
 use std::sync::Arc;
 
@@ -44,6 +45,61 @@ pub enum Show {
     MinMaxLast,
     /// Select the last point and the first minimum and maximum, once per point.
     LastAndMinMax,
+}
+
+impl Show {
+    /// Keep one slot per source point. A missing endpoint stays missing,
+    /// and only observations participate in ties and extrema.
+    pub(crate) fn slots(
+        self,
+        points: &[Datum],
+        include: impl Fn(usize) -> bool,
+    ) -> impl ExactSizeIterator<Item = Option<&Datum>> {
+        let present = move |index, point: &Datum| point.x.is_finite() && point.y.is_finite() && include(index);
+        let mut low = None;
+        let mut high = None;
+        if matches!(
+            self,
+            Self::MinOnly
+                | Self::MaxOnly
+                | Self::MinMaxFirst
+                | Self::MinMaxLast
+                | Self::MinMaxAll
+                | Self::LastAndMinMax
+        ) {
+            let last = self == Self::MinMaxLast;
+            for (index, point) in points.iter().enumerate() {
+                if !present(index, point) {
+                    continue;
+                }
+                if low.is_none_or(|i: usize| point.y < points[i].y || (last && point.y == points[i].y)) {
+                    low = Some(index);
+                }
+                if high.is_none_or(|i: usize| point.y > points[i].y || (last && point.y == points[i].y)) {
+                    high = Some(index);
+                }
+            }
+        }
+        points.iter().enumerate().map(move |(index, point)| {
+            if !present(index, point) {
+                return None;
+            }
+            let selected = match self {
+                Self::Any => true,
+                Self::FirstOnly => index == 0,
+                Self::LastOnly => index + 1 == points.len(),
+                Self::FirstAndLast => index == 0 || index + 1 == points.len(),
+                Self::MinOnly => low == Some(index),
+                Self::MaxOnly => high == Some(index),
+                Self::LastAndMinMax if index + 1 == points.len() => true,
+                Self::MinMaxFirst | Self::MinMaxLast | Self::LastAndMinMax => low == Some(index) || high == Some(index),
+                Self::MinMaxAll => {
+                    low.is_some_and(|i| points[i].y == point.y) || high.is_some_and(|i| points[i].y == point.y)
+                }
+            };
+            selected.then_some(point)
+        })
+    }
 }
 
 /// Data label configuration for lines, areas and Cartesian scatter points.

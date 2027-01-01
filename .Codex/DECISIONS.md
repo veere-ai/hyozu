@@ -2355,3 +2355,24 @@ Hyozu reserves heading width, endpoint overhang and row height outside the plot 
 All three reviewers found repeated per-observation values the most direct need. One proposed a broader multi-layer case, another proposed series-keyed symbols. Establish identity and fit on one layer first. Interval comparisons and keyed decoration deserve independent evidence. [think-cell](https://www.think-cell.com/en/resources/manual/charts-with-data-tables) lets authors move a series between plot and table. [Vega-Lite](https://vega.github.io/vega-lite/docs/resolve.html) distinguishes shared and independent scales. Sharing a numeric scale does not establish shared observations.
 
 Check alignment within one logical pixel for every shown value in the 1080×275 and square cases, at 1280, 800 and 2×, after X changes, ties, sorting, growth, gaps and duplicates. No unreported collisions or wrong pairings. Compare fresh authors on other data with the separate table for reading accuracy, presentation preference, success, time and tokens. Revisit B for independent panels and ranges and C for sparse comments.
+
+## D77 — Select bar labels before measuring
+
+**Date** 2026-12-31 · **Context** D74 and Veere D1246. Oracle subset_a C 0.93, subset_b C 0.94, subset_c C 0.94. **Status** active
+
+### Issue
+
+The same series lost all selected labels on a switch to columns. At mark level every label could appear. A zero added to keep a stack complete could take the minimum from a real observation.
+
+| | A — Report the restriction | B — Filter outside Hyozu | **C — Share selection** |
+|---|---|---|---|
+| Rendering | No selective bar labels | Still needs per-slot visibility | **One endpoint and tie rule before shaping** |
+| Input | No change | Positions alone | Exclude slots missing from the source |
+
+### Decision
+
+**Adopt C.** Use the same source-order selector on line points and individual signed bar segments, before formatting. Callers can exclude positions introduced by forced zero fill. Keep real zeroes, ties and original slots independent of orientation and stacking. Clear stale paragraphs on refresh. Suppressed labels contribute no hit target, obstacle, inset or column width.
+
+### Why
+
+All three reviewers identified the need to distinguish synthetic zeroes and retain stable indices. The recorded scene checks reversed stacks on both axes, extrema, endpoints, column picks, rules and reused state. Revisit filtering outside the renderer if it ever requires duplicating the series.

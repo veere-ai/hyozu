@@ -1169,42 +1169,9 @@ pub(in crate::chart) fn build_marker_path(shape: marker::Shape, point: Point, si
 /// Select once by source order, independently of where a reversed axis or
 /// interpolation puts the points. A missing endpoint stays missing.
 pub(super) fn selected(points: &[Datum], show: Show) -> impl Iterator<Item = (usize, &Datum)> {
-    let mut low = None;
-    let mut high = None;
-    if matches!(
-        show,
-        Show::MinOnly | Show::MaxOnly | Show::MinMaxFirst | Show::MinMaxLast | Show::MinMaxAll | Show::LastAndMinMax
-    ) {
-        let last = show == Show::MinMaxLast;
-        for (index, point) in points.iter().enumerate() {
-            if !point.x.is_finite() || !point.y.is_finite() {
-                continue;
-            }
-            if low.is_none_or(|i: usize| point.y < points[i].y || (last && point.y == points[i].y)) {
-                low = Some(index);
-            }
-            if high.is_none_or(|i: usize| point.y > points[i].y || (last && point.y == points[i].y)) {
-                high = Some(index);
-            }
-        }
-    }
-    points.iter().enumerate().filter(move |&(index, point)| {
-        point.x.is_finite()
-            && point.y.is_finite()
-            && match show {
-                Show::Any => true,
-                Show::FirstOnly => index == 0,
-                Show::LastOnly => index + 1 == points.len(),
-                Show::FirstAndLast => index == 0 || index + 1 == points.len(),
-                Show::MinOnly => low == Some(index),
-                Show::MaxOnly => high == Some(index),
-                Show::LastAndMinMax if index + 1 == points.len() => true,
-                Show::MinMaxFirst | Show::MinMaxLast | Show::LastAndMinMax => low == Some(index) || high == Some(index),
-                Show::MinMaxAll => {
-                    low.is_some_and(|i| points[i].y == point.y) || high.is_some_and(|i| points[i].y == point.y)
-                }
-            }
-    })
+    show.slots(points, |_| true)
+        .enumerate()
+        .filter_map(|(index, point)| point.map(|point| (index, point)))
 }
 
 pub(super) const PADDING: f32 = 6.;
