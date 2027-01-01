@@ -1,5 +1,26 @@
-use crate::core::Rectangle;
+use crate::core::{Point, Rectangle};
+use crate::mark::bar::Direction;
+use crate::mark::bar::label::Position;
 use std::collections::HashMap;
+
+/// Move a centered, padded reading toward the requested edge. Compare the
+/// physical segment with the projected zero so negative and reversed stacks
+/// both keep End at the tip. The caller checks containment after placement.
+pub(super) fn align(label: &mut Rectangle, rect: &Rectangle, position: Position, direction: Direction, zero: Point) {
+    let toward_tip = match position {
+        Position::End => true,
+        Position::Base => false,
+        Position::Center | Position::Above | Position::Column => return,
+    };
+    let offset = |remaining: f32, ascending: bool| {
+        let travel = (remaining / 2. - 1.).max(0.);
+        if toward_tip == ascending { travel } else { -travel }
+    };
+    match direction {
+        Direction::Horizontal => label.x += offset(rect.width - label.width, rect.center_x() > zero.x),
+        Direction::Vertical => label.y += offset(rect.height - label.height, rect.center_y() > zero.y),
+    }
+}
 
 /// The two exposed ends of each visible stack in screen coordinates.
 /// Work from layout rectangles so the same rule applies to signed bars,

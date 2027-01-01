@@ -2376,3 +2376,24 @@ The same series lost all selected labels on a switch to columns. At mark level e
 ### Why
 
 All three reviewers identified the need to distinguish synthetic zeroes and retain stable indices. The recorded scene checks reversed stacks on both axes, extrema, endpoints, column picks, rules and reused state. Revisit filtering outside the renderer if it ever requires duplicating the series.
+
+## D78 — Let a bar show the reading for its observation
+
+**Date** 2026-12-31 · **Context** D77 and Veere D1248. Oracle independent_one A 0.92, independent_two A 0.92, independent_three A 0.93. **Status** active
+
+### Issue
+
+Two equal bars can have different labels. A formatter receiving only the amount cannot distinguish them.
+
+| | **A — Text by slot** | B — Separate layer | C — Format the amount |
+|---|---|---|---|
+| Alignment | **Reuses selection and placement** | Another layout pass | Ambiguous for repeated amounts |
+| Cost | One optional buffer | New geometry and hit tests | No API change |
+
+### Decision
+
+**Adopt A.** Accept optional comparable text by original bar slot, independent of the amount formatter. Retain the original numeric amount for geometry, selection and hover. An absent or empty slot with this source skips that label and hit. Avoid clipping adjacent segments on stacks. Preserve old behavior without this option.
+
+### Why
+
+All three traced the need to carry paired values into the same layout. Verify refresh and equality, repeated amounts, missing slots, stack fit and hits. Revisit B for multiple simultaneous readings on a mark.

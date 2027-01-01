@@ -99,6 +99,14 @@ impl Recording {
         self.plots.column_clipped
     }
 
+    /// A stack withheld a nonempty slot reading or drew an explicitly
+    /// requested inside label outside its own segment. Excludes unselected
+    /// observations, blank readings and automatic counts omitted for fit.
+    #[must_use]
+    pub fn bar_readings_overflow(&self) -> bool {
+        self.plots.bar_readings_overflow
+    }
+
     /// A visible text callout exceeded its plot area or covered the anchor
     /// of a requested connector. The measured note includes padding and icons.
     #[must_use]

@@ -300,7 +300,10 @@ where
             let Some(label_config) = &series.label else {
                 continue;
             };
-            if label_config.inside_only || label_config.position == Position::Column {
+            if label_config.inside_only
+                || label_config.position == Position::Column
+                || label_config.contained(self.data.layout).is_some()
+            {
                 continue;
             }
             let is_above = label_config.position == Position::Above;
@@ -739,6 +742,7 @@ where
                 };
 
                 let label_size = label_config.text.size.map(|p| p.0).unwrap_or(default_size);
+                let contained = label_config.contained(self.data.layout);
 
                 rects
                     .iter()
@@ -770,7 +774,7 @@ where
                                 height: text_height,
                             });
                         }
-                        if label_config.inside_only {
+                        if label_config.inside_only || contained.is_some() {
                             if !widths.is_empty()
                                 && !label_config.custom_format
                                 && let Some(key) = count(series, bar_idx, label)
@@ -779,12 +783,15 @@ where
                                 text_width = width + 2. * CROSS_SLACK;
                             }
                             let center = rect.center();
-                            let padded = Rectangle {
+                            let mut padded = Rectangle {
                                 x: center.x - text_width / 2.,
                                 y: center.y - text_height / 2.,
                                 width: text_width,
                                 height: text_height,
                             };
+                            if let Some(position) = contained {
+                                stack::align(&mut padded, rect, position, self.data.direction, state.zero);
+                            }
                             return (padded.is_within(rect) && padded.is_within(&state.plot_bounds)).then_some(padded);
                         }
                         let label_extent = if is_horizontal { bounds.width } else { bounds.height };
@@ -879,7 +886,7 @@ where
             for (bar_idx, point) in slots {
                 let paragraph = &mut labels[bar_idx];
                 let content = point
-                    .map(|point| label_config.format_value(point.y))
+                    .map(|point| label_config.format_slot(bar_idx, point.y))
                     .unwrap_or_default();
                 if content.is_empty() {
                     if !paragraph.content().is_empty() {
@@ -1253,9 +1260,14 @@ where
             {
                 let is_horizontal = self.data.direction == crate::mark::bar::Direction::Horizontal;
 
-                let fixed = label_config.inside_only || label_config.position == Position::Column;
+                let contained = label_config.contained(self.data.layout);
+                let fixed =
+                    label_config.inside_only || label_config.position == Position::Column || contained.is_some();
                 for (bar_idx, (rect, point)) in rects.iter().zip(series.points.iter()).enumerate() {
                     let Some(slot) = state.label_rects[series_idx][bar_idx] else {
+                        if contained.is_some() && !state.labels[series_idx][bar_idx].content().is_empty() {
+                            crate::record::Recorder::bar_readings_overflow(renderer);
+                        }
                         continue;
                     };
                     let paragraph = &state.labels[series_idx][bar_idx];
@@ -1267,7 +1279,11 @@ where
                             slot.center_x() - bounds.width / 2.,
                             slot.center_y() - bounds.height / 2.,
                         );
-                        (Rectangle::new(at, bounds) + translation, label_config.position, at)
+                        (
+                            Rectangle::new(at, bounds) + translation,
+                            contained.unwrap_or(label_config.position),
+                            at,
+                        )
                     } else {
                         let (extent, cross) = if is_horizontal {
                             (bounds.width, bounds.height)
@@ -1305,6 +1321,15 @@ where
                         (glyphs, position, anchor)
                     };
 
+                    // An explicit inside request may have been promoted to
+                    // an outside label. Report the actual painted placement.
+                    if is_stacked
+                        && !fixed
+                        && matches!(label_config.position, Position::End | Position::Base | Position::Center)
+                        && !(glyphs - translation).is_within(rect)
+                    {
+                        crate::record::Recorder::bar_readings_overflow(renderer);
+                    }
                     let mut crossed = state.crossed.contains(&(series_idx, bar_idx));
                     let bar = if position == Position::Column {
                         None

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -37,6 +38,7 @@ pub struct Label {
     pub(crate) position: Position,
     show: Show,
     missing: BTreeSet<usize>,
+    slot_text: Option<Arc<[Option<String>]>>,
     pub(crate) inside_only: bool,
     pub(crate) custom_format: bool,
     pub(crate) format: Arc<dyn Fn(f64) -> String + Send + Sync>,
@@ -51,9 +53,10 @@ impl PartialEq for Label {
         self.position == other.position
             && self.show == other.show
             && self.missing == other.missing
+            && self.slot_text == other.slot_text
             && self.inside_only == other.inside_only
             && self.custom_format == other.custom_format
-            && (self.format)(1.0) == (other.format)(1.0)
+            && (self.slot_text.is_some() || (self.format)(1.0) == (other.format)(1.0))
             && self.color == other.color
             && self.text == other.text
             && self.fill == other.fill
@@ -66,6 +69,7 @@ impl std::fmt::Debug for Label {
             .field("position", &self.position)
             .field("show", &self.show)
             .field("missing", &self.missing)
+            .field("slot_text", &self.slot_text)
             .field("inside_only", &self.inside_only)
             .field("custom_format", &self.custom_format)
             .field("color", &self.color)
@@ -90,6 +94,7 @@ impl Default for Label {
             position: Position::Above,
             show: Show::Any,
             missing: BTreeSet::new(),
+            slot_text: None,
             inside_only: false,
             custom_format: false,
             format: Arc::new(default),
@@ -119,6 +124,34 @@ impl Label {
     pub fn without_slots(mut self, slots: impl IntoIterator<Item = usize>) -> Self {
         self.missing.extend(slots);
         self
+    }
+
+    /// Substitute text for the selected bars, in original series order.
+    /// Selection and geometry still use each bar's signed amount. A blank,
+    /// absent or out-of-range entry suppresses only its own label. On stacks,
+    /// these readings must fit inside their segment. Above becomes Center.
+    #[must_use]
+    pub fn with_slot_text(mut self, text: Vec<Option<String>>) -> Self {
+        self.slot_text = Some(text.into());
+        self.custom_format = true;
+        self
+    }
+
+    pub(crate) fn has_slot_text(&self) -> bool {
+        self.slot_text.is_some()
+    }
+
+    /// A stacked reading belongs to its own segment even when its neighbor
+    /// has space for an outside label.
+    pub(crate) fn contained(&self, layout: super::Layout) -> Option<Position> {
+        if !self.has_slot_text() || layout != super::Layout::Stacked {
+            return None;
+        }
+        match self.position {
+            Position::Above => Some(Position::Center),
+            Position::Column => None,
+            position => Some(position),
+        }
     }
 
     /// Retain the source indices used by bar geometry and picking.
@@ -239,10 +272,24 @@ impl Label {
 
     // === Property getters ===
 
-    /// Format a bar value exactly as it appears during label layout.
-    /// An empty string suppresses the label.
+    /// Format the numeric amount independently of any slot text.
     pub fn format_value(&self, value: f64) -> String {
         (self.format)(value)
+    }
+
+    /// Text for a selected bar, indexed by its original position.
+    /// An empty string suppresses the label.
+    #[must_use]
+    pub fn format_slot(&self, index: usize, value: f64) -> Cow<'_, str> {
+        match &self.slot_text {
+            None => Cow::Owned(self.format_value(value)),
+            Some(text) => Cow::Borrowed(
+                text.get(index)
+                    .and_then(Option::as_deref)
+                    .filter(|text| !text.trim().is_empty())
+                    .unwrap_or_default(),
+            ),
+        }
     }
 
     /// Returns the label position.

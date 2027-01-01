@@ -75,9 +75,6 @@ fn missing_stack_endpoints_stay_empty_but_a_real_zero_can_win() {
 
 #[test]
 fn a_sparse_column_measures_only_selected_rows_and_preserves_the_pick() {
-    use crate::core::{Event, Shell, shell, window};
-    use crate::{Action, Target};
-
     let column = Label::from(Position::Column)
         .with_show(Show::LastOnly)
         .with_format(|v| {
@@ -99,10 +96,16 @@ fn a_sparse_column_measures_only_selected_rows_and_preserves_the_pick() {
     let last = drawn.plot_hits()[7].bounds();
     assert!((value.center_y() - last.center_y()).abs() < 1.);
     assert!(value.x > last.x + last.width);
+    pick(&data, size, value, 1, 3);
+}
+
+fn pick(data: &crate::Data, size: Size, value: Rectangle, series: usize, index: usize) {
+    use crate::core::{Event, Shell, shell, window};
+    use crate::{Action, Target};
 
     let viewport = Rectangle::with_size(size);
     let renderer = Recorder::new(viewport);
-    let mut chart = crate::chart::<Action, Theme, Recorder>(&data)
+    let mut chart = crate::chart::<Action, Theme, Recorder>(data)
         .width(Length::Fill)
         .height(Length::Fill)
         .on_action(|a| a);
@@ -126,11 +129,7 @@ fn a_sparse_column_measures_only_selected_rows_and_preserves_the_pick() {
             &viewport,
         );
     }
-    let expected = Action::Clicked(Target::EntryLabel {
-        mark: 0,
-        series: 1,
-        index: 3,
-    });
+    let expected = Action::Clicked(Target::EntryLabel { mark: 0, series, index });
     assert!(bus.drain().any(|(action, _)| action == expected));
 }
 
@@ -188,8 +187,111 @@ fn reused_slots_release_old_text_insets_and_hit_targets() {
     assert_eq!(none.plot_bounds.width, full);
     assert!(none.labels[0].is_empty());
     assert!(none.label_rects[0].iter().all(Option::is_none));
+    let at = |text| {
+        bars.clone()
+            .data_labels(Label::from(Position::Column).with_slot_text(vec![text]))
+    };
+    let first = measure(&mut tree, at(Some("Wider reading".into())));
+    let narrow = first.plot_bounds.width;
+    let changed = measure(&mut tree, at(Some("New".into())));
+    assert_eq!(changed.labels[0][0].content(), "New");
+    assert!(narrow < changed.plot_bounds.width);
+    let cleared = measure(&mut tree, at(None));
+    assert_eq!(cleared.plot_bounds.width, full);
+    assert!(cleared.label_rects[0].iter().all(Option::is_none));
+    assert!(cleared.labels[0].iter().all(|p| p.content().is_empty()));
     measure(&mut tree, bars);
     let empty = measure(&mut tree, crate::bars(Vec::<f64>::new()));
     assert!(empty.series_rects.is_empty());
     assert!(empty.label_rects.is_empty());
+}
+
+#[test]
+fn separate_readings_distinguish_equal_amounts_without_changing_geometry() {
+    let labels = |last: &str| {
+        Label::new()
+            .with_format(|_| panic!("the amount is not a label"))
+            .with_slot_text(vec![Some("31%".into()), Some(last.into()), Some("Loss".into()), None])
+            .with_show(Show::MinMaxAll)
+    };
+    assert_eq!(labels("42%"), labels("42%"));
+    assert_ne!(labels("42%"), labels("43%"));
+    for horizontal in [false, true] {
+        let data = |label| {
+            let mut base = crate::bar([7, 12, -9, -11]);
+            base.label = None;
+            let mut reading = crate::bar([18, 18, -14, -14]);
+            reading.label = label;
+            let stack = crate::bars([base, reading]).stacked();
+            crate::data(if horizontal { stack.horizontal() } else { stack })
+                .x_axis(|axis| axis.reverse())
+                .y_axis(|axis| axis.reverse())
+                .animate(false)
+        };
+        let size = Size::new(720., 480.);
+        let bare = record_at(&data(None), size);
+        let chart = data(Some(labels("42%")));
+        let drawn = record_at(&chart, size);
+        assert!(!drawn.bar_readings_overflow());
+        assert_eq!(drawn.plot_bounds(), bare.plot_bounds());
+        assert_eq!(drawn.plot_hits().len(), 8);
+        for (before, after) in bare.plot_hits().iter().zip(drawn.plot_hits()) {
+            assert_eq!(before.bounds(), after.bounds());
+        }
+        let readings = ["31%", "42%", "Loss"];
+        let actual = runs(&drawn)
+            .into_iter()
+            .map(|run| run.text())
+            .filter(|s| readings.contains(s));
+        assert_eq!(actual.collect::<Vec<_>>(), readings);
+        assert_eq!(drawn.data_label_bounds().len(), 3);
+        for (index, bounds) in drawn.data_label_bounds().iter().enumerate() {
+            assert!(bounds.is_within(&drawn.plot_hits()[4 + index].bounds()));
+        }
+        pick(&chart, size, drawn.data_label_bounds()[1], 1, 1);
+    }
+}
+
+#[test]
+fn missing_readings_never_reselect_an_extreme_or_fall_back_to_amounts() {
+    let draw = |show, text| {
+        let label = Label::new().with_slot_text(text).with_show(show);
+        record(&crate::data(crate::bars([9, 9, 3, 4]).stacked().data_labels(label)))
+    };
+    let text = vec![None, Some("Second".into()), Some(String::new())];
+    let first = draw(Show::MaxOnly, text.clone());
+    assert!(first.data_label_bounds().is_empty());
+    assert!(!first.bar_readings_overflow());
+    let all = draw(Show::Any, text);
+    assert_eq!(all.data_label_bounds().len(), 1);
+    assert!(runs(&all).iter().any(|run| run.text() == "Second"));
+    assert!(!all.bar_readings_overflow());
+}
+
+#[test]
+fn missing_stack_space_distinguishes_explicit_text_from_automatic_counts() {
+    for horizontal in [false, true] {
+        let draw = |label| {
+            let mut rest = crate::bar([99, 50]);
+            rest.label = None;
+            let bars = crate::bars([crate::bar([1, 50]).with_labels(label), rest]).stacked();
+            record(&crate::data(if horizontal { bars.horizontal() } else { bars }))
+        };
+        let auto = draw(Label::new().fit_inside());
+        assert_eq!(auto.data_label_bounds().len(), 1);
+        assert!(!auto.bar_readings_overflow());
+        for position in [Position::Center, Position::Base, Position::End] {
+            let labels = Label::from(position).with_format(|value| format!("{value}%"));
+            let explicit = draw(labels.clone());
+            assert!(explicit.bar_readings_overflow());
+            assert_eq!(explicit.data_label_bounds().len(), 2);
+            let bound = labels.with_slot_text(vec![Some("0.1%".into()), Some("53%".into())]);
+            let one = draw(bound.clone());
+            assert!(one.bar_readings_overflow());
+            assert_eq!(one.data_label_bounds().len(), 1);
+            assert!(one.data_label_bounds()[0].is_within(&one.plot_hits()[1].bounds()));
+            assert!(runs(&one).iter().any(|run| run.text() == "53%"));
+            assert!(!draw(bound.with_show(Show::MaxOnly)).bar_readings_overflow());
+        }
+    }
 }

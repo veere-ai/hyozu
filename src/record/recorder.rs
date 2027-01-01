@@ -107,6 +107,12 @@ impl Recorder {
         }
     }
 
+    pub(crate) fn bar_readings_overflow<R: text::Renderer>(renderer: &mut R) {
+        if let Some(recorder) = (renderer as &mut dyn Any).downcast_mut::<Self>() {
+            recorder.plots.bar_readings_overflow = true;
+        }
+    }
+
     /// Record the final layout once per guide, including rotated labels.
     pub(crate) fn axis<R: text::Renderer>(
         renderer: &mut R,

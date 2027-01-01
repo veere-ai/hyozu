@@ -127,6 +127,7 @@ impl Strip {
 pub(super) struct Plots {
     pub bounds: Vec<Rectangle>,
     pub column_clipped: bool,
+    pub bar_readings_overflow: bool,
     pub callout_overflow: bool,
     pub data_rows_overflow: bool,
     pub hits: Vec<Hit>,
